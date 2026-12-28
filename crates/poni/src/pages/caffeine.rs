@@ -738,6 +738,7 @@ fn draw_chart(ui: &mut Ui, st: &mut AppState, lay: &Layout, field: Rect, c: &Cha
         let picked = Some(id) == pick;
         let centre = Point::new(x_of(at), lay.cups);
         let resp = ui.button(cup_id(id), Rect::from_center(centre, 16.0, 24.0));
+        ui.draggable(cup_id(id));
         // A tap (a touchpad's, down and up between two frames) picks it too.
         if resp.clicked {
             s.pick = Some(id);

@@ -188,6 +188,7 @@ fn run(selftest_dir: Option<String>) -> Result<i32> {
 
     let (tx, rx) = mpsc::channel();
     let sink = EventSink::new(tx, SendHwnd::new(hwnd));
+    crate::events::set_ui_window(hwnd);
     let app = App::new(hwnd, helper, sink, rx, settings, store, selftest_dir, s_out.writable(), d_out.writable())?;
     APP.with(|c| *c.borrow_mut() = Some(app));
     with_app(|app| app.start());
@@ -287,7 +288,11 @@ unsafe extern "system" fn island_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
         return LRESULT(recorder_message(hwnd, wp, lp) as isize);
     }
     let mut deferred = Vec::new();
-    let res = with_app(|app| app.handle_island(msg, wp, lp, &mut deferred));
+    let res = with_app(|app| {
+        let r = app.handle_island(msg, wp, lp, &mut deferred);
+        app.after_message();
+        r
+    });
     for d in deferred {
         run_deferred(d);
     }
@@ -301,7 +306,11 @@ unsafe extern "system" fn island_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
 
 unsafe extern "system" fn helper_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let mut deferred = Vec::new();
-    let res = with_app(|app| app.handle_helper(msg, wp, lp, &mut deferred));
+    let res = with_app(|app| {
+        let r = app.handle_helper(msg, wp, lp, &mut deferred);
+        app.after_message();
+        r
+    });
     for d in deferred {
         run_deferred(d);
     }
@@ -344,6 +353,8 @@ fn run_deferred(d: Deferred) {
             let Some((helper, items)) = with_app(|app| {
                 // Right-clicked on the open island (the tray's menu leaves it as it is).
                 app.menu_open = app.expanded && app.hovering;
+                // The menu takes the arrows while it is up.
+                app.after_message();
                 (app.helper, tray::menu_items(&app.st.settings, app.st.pinned, &app.st.oyenza.link, crate::services::recorder::installed(), crate::updates::menu_line(&app.st, app.updater.is_some())))
             }) else {
                 return;
@@ -557,6 +568,14 @@ pub struct App {
     /// Notifications' listener while it is on; None while it's
     /// off, in the download (no package identity) and in the self-test.
     notify: Option<services::notifications::Listener>,
+    /// Fingers on the island (`app_touch.rs`).
+    touch: touch::Touch,
+    /// Left / Right are Poni's just now (`app_keys.rs`).
+    arrows: bool,
+    /// The Control page's worker was told the page shows.
+    quick_open: bool,
+    /// The screen time was last told nobody is at the PC.
+    away: bool,
 }
 
 /// The island window: position and size in screen pixels.
@@ -643,7 +662,7 @@ impl App {
         st.now = clock::mono();
         st.local = clock::local_now();
         st.unix = clock::unix_now();
-        st.accent = theme_accent(st.settings.theme);
+        st.accent = activities::pick_accent(&st.settings, theme_accent(st.settings.theme));
         // Notifications only where Windows lets this copy read them (the Store copy).
         st.notify_can = crate::autostart::packaged();
         let mode = Mode::Idle;
@@ -762,6 +781,10 @@ impl App {
             grab: None,
             updater: None,
             notify: None,
+            touch: Default::default(),
+            arrows: false,
+            quick_open: false,
+            away: false,
         })
     }
 
@@ -799,6 +822,7 @@ impl App {
             if self.st.notes_on() {
                 self.notes_restore();
             }
+            services::screentime::start();
             self.try_add_tray();
             services::power::register_session(self.helper);
             if !crate::autostart::packaged() {
@@ -829,6 +853,9 @@ impl App {
         self.frames = None;
         self.set_peek_hotkey(false);
         self.set_script_hotkey(false);
+        self.set_arrows(false);
+        self.end_touch_hold();
+        self.stop_helpers();
         self.glass.stop(self.hwnd, &mut self.gfx);
         if let Some(p) = self.phone.take() {
             p.stop();
@@ -872,7 +899,7 @@ impl App {
     /// start and whenever the scale, the monitor or the expanded width changes.
     fn layout_surface(&mut self) {
         let tallest = PageKind::ALL.iter().map(|p| pages::content_height(*p, &self.st)).fold(0.0f32, f32::max);
-        self.layout_surface_for(self.st.settings.expanded_width, pages::HEADER_H + tallest + pages::PAD);
+        self.layout_surface_for(self.widest_page(), pages::HEADER_H + tallest + pages::PAD);
         // The band Step aside watches follows the monitor and its scale.
         self.sync_top_watch();
     }
@@ -891,6 +918,11 @@ impl App {
         if let Some(s) = &self.services {
             s.watch_top(band);
         }
+    }
+
+    /// The widest open island: the Terminal page has a width of its own.
+    fn widest_page(&self) -> f32 {
+        self.st.settings.expanded_width.max(pages::terminal::WIDTH)
     }
 
     /// Lay the window out for an island body up to `body_w`×`body_h` DIPs.
@@ -1028,7 +1060,7 @@ impl App {
             let tallest = PageKind::ALL.iter().map(|p| pages::content_height(*p, &self.st)).fold(0.0f32, f32::max);
             let body_h = (pages::HEADER_H + tallest + pages::PAD).max(bh / OVERSHOOT * 1.1);
             pinfo!("island outgrew the window; growing it to fit {bw:.0}x{bh:.0} DIP");
-            self.layout_surface_for(self.st.settings.expanded_width.max(bw / OVERSHOOT * 1.1), body_h);
+            self.layout_surface_for(self.widest_page().max(bw / OVERSHOOT * 1.1), body_h);
         }
     }
 
@@ -1118,6 +1150,10 @@ impl App {
     // ------------------------------------------------------------ messages
 
     fn handle_island(&mut self, msg: u32, wp: WPARAM, lp: LPARAM, deferred: &mut Vec<Deferred>) -> Option<LRESULT> {
+        // The terminal's keys, and touch.
+        if let Some(r) = self.terminal_message(msg, wp).or_else(|| self.touch_message(msg, wp, lp, deferred)) {
+            return r;
+        }
         match msg {
             WM_APP_FRAME => {
                 // Clear `pending` after the frame so a slow frame can't keep the
@@ -1125,6 +1161,14 @@ impl App {
                 let tick = self.clock.tick();
                 self.frame(deferred, Some(tick));
                 self.clock.frame_handled();
+                Some(LRESULT(0))
+            }
+            WM_APP_EVENT if wp.0 == crate::events::WAKE_ONLY => {
+                // Only a frame is wanted (`events::wake_ui`); a closed or
+                // unseen island has nothing of it to show.
+                if self.expanded && !self.locked && !self.display_off && !self.fullscreen_hidden {
+                    self.request_frame();
+                }
                 Some(LRESULT(0))
             }
             WM_APP_EVENT => {
@@ -1143,6 +1187,7 @@ impl App {
             }
             WM_MOUSEMOVE => {
                 let p = self.mouse_dip(lp);
+                self.real_mouse_moved();
                 if self.grab.is_some() {
                     self.input.mouse = Some(p);
                     self.drag_island(lp);
@@ -1353,16 +1398,7 @@ impl App {
             WM_MOUSEACTIVATE => Some(LRESULT(if self.text_focus { MA_ACTIVATE as isize } else { MA_NOACTIVATE as isize })),
             WM_CHAR => {
                 if self.text_focus {
-                    let u = wp.0 as u32;
-                    let c = if (0xD800..0xDC00).contains(&u) {
-                        self.high_surrogate = Some(u as u16);
-                        None
-                    } else if (0xDC00..0xE000).contains(&u) {
-                        self.high_surrogate.take().and_then(|h| char::decode_utf16([h, u as u16]).next().and_then(|r| r.ok()))
-                    } else {
-                        self.high_surrogate = None;
-                        char::from_u32(u)
-                    };
+                    let c = self.decode_char(wp.0 as u32);
                     if let Some(c) = c.filter(|c| !c.is_control()) {
                         self.input.keys.push(KeyInput::Char(c));
                         self.request_frame();
@@ -1417,10 +1453,10 @@ impl App {
                     self.glass.app_light = services::apps_use_light_theme();
                 }
                 if msg == WM_SETTINGCHANGE && self.st.settings.theme == Theme::Glass {
-                    self.st.accent = theme_accent(Theme::Glass);
+                    self.st.accent = activities::pick_accent(&self.st.settings, theme_accent(Theme::Glass));
                 } else if msg == WM_SETTINGCHANGE && !oyen::on(self.st.settings.theme) && self.st.settings.theme != Theme::Diorama {
                     if let Some(a) = services::system_accent() {
-                        self.st.accent = a;
+                        self.st.accent = activities::pick_accent(&self.st.settings, a);
                     }
                 }
                 Some(LRESULT(0))
@@ -1506,6 +1542,7 @@ impl App {
                 self.request_frame();
                 Some(LRESULT(0))
             }
+            WM_HOTKEY if self.arrow_hotkey(wp.0) => Some(LRESULT(0)),
             WM_HOTKEY if wp.0 == HOTKEY_PEEK as usize => {
                 self.toggle_readout();
                 self.request_frame();
@@ -1524,6 +1561,7 @@ impl App {
                 // trace session now, or it would outlive the sign-in.
                 if wp.0 != 0 {
                     self.frames = None;
+                    self.stop_helpers();
                 }
                 Some(LRESULT(0))
             }
@@ -1771,6 +1809,10 @@ impl App {
     }
 
     fn on_timer(&mut self, id: usize) {
+        if id == touch::TIMER_TOUCH {
+            self.touch_timed_out();
+            return;
+        }
         match id {
             TIMER_HOVER => {
                 unsafe {
@@ -2286,8 +2328,8 @@ impl App {
         // Show over games and Hide in full-screen apps follow each other.
         self.st.settings.pair_game_stats(before);
         let now = &self.st.settings;
-        if before.theme != now.theme {
-            self.st.accent = theme_accent(now.theme);
+        if before.theme != now.theme || before.accent != now.accent {
+            self.st.accent = activities::pick_accent(now, theme_accent(now.theme));
         }
         if before.hide_in_fullscreen != now.hide_in_fullscreen {
             // Apply at once: show the island over the full-screen app, or hide it.
@@ -2870,6 +2912,7 @@ impl App {
     fn collapse(&mut self) {
         if self.expanded {
             self.expanded = false;
+            self.end_touch_hold();
             if self.text_focus {
                 self.blur_text();
             }
@@ -2899,7 +2942,7 @@ impl App {
     /// Nothing holds the open island: no pointer on it, no pin, typing,
     /// file drag, press or Phone drop.
     fn free_to_collapse(&self) -> bool {
-        !self.hovering && !self.st.pinned && !self.text_focus && !self.drag_hover && !self.menu_open && self.input.pressed_id.is_none() && !self.phone_holds()
+        !self.hovering && !self.st.pinned && !self.text_focus && !self.drag_hover && !self.menu_open && self.input.pressed_id.is_none() && !self.phone_holds() && !self.touch_holds()
     }
 
     /// The right-click menu closed: the island stays open with the pointer
@@ -2944,7 +2987,7 @@ impl App {
 
     /// A hold ended (see [`HOLD_GRACE_MS`]): close soon unless the pointer is on the island.
     fn maybe_schedule_collapse(&mut self) {
-        if self.expanded && !self.hovering && !self.st.pinned && !self.text_focus && !self.drag_hover && !self.menu_open && !self.phone_holds() {
+        if self.expanded && !self.hovering && !self.st.pinned && !self.text_focus && !self.drag_hover && !self.menu_open && !self.phone_holds() && !self.touch_holds() {
             unsafe {
                 SetTimer(self.hwnd, TIMER_COLLAPSE, HOLD_GRACE_MS.max(self.st.settings.collapse_delay_ms), None);
             }
@@ -3646,6 +3689,7 @@ impl App {
     /// Draw and show one frame. `tick` is the vblank that triggered it (None
     /// for self-test captures, which run off the clock).
     fn frame(&mut self, deferred: &mut Vec<Deferred>, tick: Option<FrameTick>) {
+        crate::events::wake_handled();
         if self.fullscreen_hidden {
             // Nothing is drawn, but timers, chimes and commands keep working.
             // Glass stops copying the screen: nobody sees the island.
@@ -3702,7 +3746,7 @@ impl App {
             }
             if let (Mode::Expanded(a), Mode::Expanded(b)) = (self.mode, target) {
                 if a != b {
-                    let dir = if b.tab_index() > a.tab_index() { 1.0 } else { -1.0 };
+                    let dir = pages::slide_dir(a, b, &self.st);
                     self.page_anim = Some((a, now, dir));
                 }
             }
@@ -3733,6 +3777,7 @@ impl App {
             dt = dt.min(period);
         }
         let dt = dt.clamp(0.0, 0.05) as f32;
+        let springing = self.spring_swipe(dt);
         // Today's tiles need the readings only while they show (signed out it has the sign-in card, signed in the day).
         self.set_stats(self.mode == Mode::Expanded(PageKind::Today) && pages::today::shows_tiles(&self.st));
         self.set_sysmon(self.mode == Mode::Expanded(PageKind::System));
@@ -3844,7 +3889,7 @@ impl App {
                 if let Some(p) = glass.as_ref() {
                     canvas.glass(p, canvas_r);
                 } else {
-                    let island_color = if hidden_idle { Color::black(1.0 / 255.0) } else { palette::ISLAND };
+                    let island_color = if hidden_idle { Color::black(1.0 / 255.0) } else { palette::ISLAND.with_alpha(self.st.settings.background_opacity) };
                     let border = if hidden_idle { None } else { Some(canvas.look().border) };
                     if floating {
                         // Hidden floats nothing: its band takes the mouse.
@@ -3944,6 +3989,7 @@ impl App {
             }
         }
         self.input.end_frame();
+        let lifted = self.forget_lifted_finger();
 
         // Present. A renderer switch (GPU lost, or back) leaves the other
         // renderer's content in the window's bitmap: push the hit mask in
@@ -3999,6 +4045,8 @@ impl App {
             || !self.st.cmds.is_empty()
             || self.outgoing.is_some()
             || self.page_anim.is_some()
+            || springing
+            || lifted
             || self.settings_moving();
         // The display mode's rate, not the measured period: a divisor that
         // flips between 1 and 2 would be the uneven cadence it exists to avoid.
@@ -5789,6 +5837,14 @@ fn paired_phones(pairs: Vec<poni_core::pairdrop::Pair>) -> Vec<PairedPhone> {
 fn files_label(n: usize) -> String {
     format!("{n} {}", if n == 1 { "file" } else { "files" })
 }
+
+// The terminal's keys and the Left / Right shortcuts.
+#[path = "app_keys.rs"]
+mod keys;
+
+// Touch: swipes, taps and how long a touched island stays open.
+#[path = "app_touch.rs"]
+mod touch;
 
 // The Downloads page's commands and yt-dlp's reports.
 #[path = "app_downloads.rs"]

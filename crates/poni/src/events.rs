@@ -11,6 +11,7 @@ use poni_core::agenda;
 use poni_core::oyenza::{Activity, Arrival, Bill, Saved};
 use poni_core::romanize::Ruby;
 use poni_core::timeline::Timeline;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::mpsc::Sender;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
@@ -19,6 +20,40 @@ pub const WM_APP_EVENT: u32 = WM_APP + 1;
 pub const WM_APP_FRAME: u32 = WM_APP + 2;
 pub const WM_APP_TRAY: u32 = WM_APP + 3;
 pub const WM_APP_APPBAR: u32 = WM_APP + 4;
+
+/// `wParam` of a `WM_APP_EVENT` posted by [`wake_ui`]: nothing is in the
+/// channel, something on screen only wants a frame.
+pub const WAKE_ONLY: usize = 1;
+
+/// The island window, for [`wake_ui`] (0 before it exists).
+static UI_WINDOW: AtomicIsize = AtomicIsize::new(0);
+/// A wake is posted and no frame has been drawn since.
+static WAKE_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// The window [`wake_ui`] wakes.
+pub fn set_ui_window(hwnd: HWND) {
+    UI_WINDOW.store(hwnd.0 as isize, Ordering::Release);
+}
+
+/// Ask the island to draw a frame, from any thread. Cheap to call thousands
+/// of times a second (terminal output): at most one message is queued until
+/// the island has drawn. The app ignores it while the island is closed or
+/// nobody can see it; opening it draws the latest state anyway.
+pub fn wake_ui() {
+    let h = UI_WINDOW.load(Ordering::Acquire);
+    if h == 0 || WAKE_PENDING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let posted = unsafe { PostMessageW(SendHwnd(h).hwnd(), WM_APP_EVENT, WPARAM(WAKE_ONLY), LPARAM(0)) };
+    if posted.is_err() {
+        WAKE_PENDING.store(false, Ordering::Release);
+    }
+}
+
+/// The island is drawing a frame: the next [`wake_ui`] posts again.
+pub fn wake_handled() {
+    WAKE_PENDING.store(false, Ordering::Release);
+}
 
 /// An HWND that can cross threads (only used for PostMessage).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

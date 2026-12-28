@@ -25,6 +25,10 @@ serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+# The Terminal page's screen model (services/terminal): parses what the
+# program in the pseudo console writes. Small, and only fed while a terminal
+# is running.
+vt100 = "0.16"
 windows-core = "=0.58.0"
 
 [target.'cfg(windows)'.dependencies.windows]
@@ -55,6 +59,14 @@ features = [
     "Web_Http_Headers",
     "Devices_Enumeration",
     "Devices_Bluetooth",
+    # The Control page (services/quick.rs): Wi-Fi and Bluetooth radios, brightness.
+    "Devices_Radios",
+    "Win32_NetworkManagement_WiFi",
+    "Win32_System_Wmi",
+    # The Terminal page's pipes to its pseudo console.
+    "Win32_System_Pipes",
+    # Touch on the island (app_touch.rs).
+    "Win32_UI_Input_Pointer",
     "UI",
     # The Notifications add-on: Windows' notification listener (services/notifications.rs).
     "UI_Notifications",

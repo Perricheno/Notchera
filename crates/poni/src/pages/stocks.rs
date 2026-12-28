@@ -506,6 +506,7 @@ fn draw_row(ui: &mut Ui, v: RowView, r: Rect, card: Option<(Rect, f32)>) -> RowA
         // The handle: three bars to drag the row by.
         let h = Rect::new(right - 36.0, r.y + 4.0, 36.0, r.h - 8.0);
         let hr = ui.button(handle_id(v.code), h);
+        ui.draggable(handle_id(v.code));
         let hc = if hr.hovered || hr.pressed || v.dragged { palette::TEXT } else { palette::TEXT_FAINT };
         for j in 0..3 {
             ui.c.fill_rrect(Rect::new(h.right() - 22.0, h.center().y - 5.0 + j as f32 * 5.0 - 0.75, 16.0, 1.5), 0.75, hc);

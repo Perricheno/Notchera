@@ -62,7 +62,7 @@ use crate::state::{
     AgendaState, AppState, CityFile, FpsAccess, GameState, Hud, HudKind, InlineAction, Locate, LyricsState, LyricsStatus, MediaSession, Notice, NoticeAction, OyenzaLink,
     OyenzaState, PhoneAsk, PairedPhone, PhoneDrop, PhoneTransfer, PhoneView, PowerState, PrayerState, SysStats, VolumeState,
 };
-use crate::ui::wid;
+use crate::ui::{wid, wid_n};
 use poni_core::addons::{Status as AddonStatus, CAFFEINE, DOWNLOADER, HEALTH, IELTS, JAPANESE_READINGS, MEETING_NOTES, PRAYER_TIMES, SCRIPT_READER, STOCKS, SYSTEM};
 use poni_core::notifications::NotificationSettings;
 use poni_core::datetime::{days_from_civil, LocalDateTime};
@@ -1440,7 +1440,7 @@ const SAMPLE_SCRIPT: &str = "Hi everyone, this one takes two minutes. Today I'll
 Drop any file on the island and it waits on the Shelf. Press the phone button, scan the code, and the file is on your phone. \
 No cable, no account, nothing to install on the phone.\n\nThat's it. Thanks for watching.";
 
-const SCENES: [Scene; 151] = [
+const SCENES: [Scene; 153] = [
     Scene::IdleClock,
     Scene::IdleEyes,
     Scene::Media,
@@ -1645,6 +1645,9 @@ const SCENES: [Scene; 151] = [
     Scene::NotesLive,
     Scene::NotesLiveAgain,
     Scene::NotesLiveSwitch,
+    // Not the Terminal page: drawing it starts a real shell.
+    Scene::Page(PageKind::Control),
+    Scene::Page(PageKind::ScreenTime),
 ];
 
 impl Scene {
@@ -3257,7 +3260,7 @@ impl SelfTest {
                 // depends on how wide the clock and date are).
                 let (what, at, want) = match SCENES[i] {
                     Scene::GearClick => ("the gear", app.selftest_hit_center(wid(pages::GEAR_ID)), PageKind::Settings),
-                    _ => ("the first header tab", Some(first_tab_point(app.island_body())), PageKind::ALL[0]),
+                    _ => ("the first header tab", app.selftest_hit_center(wid_n("tab", 0)), PageKind::ALL[0]),
                 };
                 match at {
                     Some(p) => {
@@ -5184,11 +5187,6 @@ fn lyric_line_check(st: &AppState) -> Check {
 /// CI's small runners (the window glides at the display's rate; 144 Hz
 /// leaves 6.94 ms).
 const SETTINGS_FRAME_BUDGET_MS: f64 = 12.0;
-
-fn first_tab_point(body: Rect) -> Point {
-    let header = crate::pages::header_rect(body);
-    Point::new(header.x + 15.0, header.center().y)
-}
 
 fn mid_blink() -> bool {
     let phase = clock::mono() % BLINK_PERIOD;

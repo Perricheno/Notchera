@@ -17,10 +17,6 @@ use crate::state::AppState;
 use crate::ui::Ui;
 use poni_core::geom::Rect;
 
-/// The card's corner radius, all four corners (spec 6.1: ref1's 0.25 x its
-/// height would be 44 at Pill's content scale; 40, so tall pages don't read
-/// as capsules).
-pub const RADIUS: f32 = 40.0;
 
 /// The tab row starts this much further in than Classic's (from 12 to 16
 /// DIPs): the first tab's round end (radius 14) then clears the corner's
@@ -35,7 +31,7 @@ pub fn geom(p: PageKind, st: &AppState) -> Option<Geom> {
     // Classic's size (header, page, bottom padding), so the window laid out
     // for the tallest page fits the card as well.
     let h = pages::HEADER_H + pages::content_height(p, st) + pages::PAD;
-    Some(Geom::new(st.settings.expanded_width, h.round(), RADIUS))
+    Some(Geom::new(crate::activities::open_width(p, st), h.round(), st.settings.corner_radius))
 }
 
 /// The header row inside the card `body`: Classic's row with the tabs moved
@@ -59,7 +55,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect, page: PageKind, transiti
     // outline masks them while it runs. At rest every page stays inside its
     // padding, so the mask (a layer) costs nothing then.
     if tr.is_some() {
-        ui.c.push_outline_mask(&super::shape::segments(body, RADIUS));
+        ui.c.push_outline_mask(&super::shape::segments(body, st.settings.corner_radius));
     }
     pages::draw_pages(ui, st, body, header, page, tr);
     if tr.is_some() {
@@ -67,19 +63,19 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect, page: PageKind, transiti
     }
     // Hover labels sit on top of the page, outside the content clip.
     if let Some(tip) = tip {
-        draw_tip(ui, body, header, &tip);
+        draw_tip(ui, body, header, &tip, st.settings.corner_radius);
     }
     true
 }
 
 /// A hover label: a capsule centred under the hovered tab, the pin or the
 /// gear, its text kept half its height in from the round ends.
-fn draw_tip(ui: &mut Ui, body: Rect, header: Rect, tip: &Tip) {
+fn draw_tip(ui: &mut Ui, body: Rect, header: Rect, tip: &Tip, radius: f32) {
     let scale = ui.c.scale().max(0.5);
     let st = TextStyle::footnote().center();
     let tw = ui.c.measure(tip.text, &st, 300.0).0;
     let w = pages::snap((tw + pages::TIP_H).ceil(), scale);
-    let r = tip_rect(body, header, tip.anchor, w, scale);
+    let r = tip_rect(body, header, tip.anchor, w, radius, scale);
     ui.c.with_alpha(tip.alpha, |c| {
         c.fill_rrect(r, pages::TIP_H / 2.0, pages::TIP_FILL);
         c.text(tip.text, r, &st);
@@ -89,9 +85,9 @@ fn draw_tip(ui: &mut Ui, body: Rect, header: Rect, tip: &Tip) {
 /// Where a hover label `w` wide goes: under the header row, centred on
 /// `anchor`, inside the header's width and clear of the card's rounded
 /// corners at the label's height.
-fn tip_rect(body: Rect, header: Rect, anchor: Rect, w: f32, scale: f32) -> Rect {
+fn tip_rect(body: Rect, header: Rect, anchor: Rect, w: f32, radius: f32, scale: f32) -> Rect {
     let y = pages::snap(header.bottom() + TIP_GAP, scale);
-    let side = corner_inset(body, RADIUS, y, y + pages::TIP_H);
+    let side = corner_inset(body, radius, y, y + pages::TIP_H);
     let (lo, hi) = (header.x.max(body.x + side), header.right().min(body.right() - side));
     let x = (anchor.center().x - w / 2.0).clamp(lo, (hi - w).max(lo));
     Rect::new(pages::snap(x, scale), y, w, pages::TIP_H)
@@ -109,7 +105,7 @@ fn corner_inset(body: Rect, radius: f32, y0: f32, y1: f32) -> f32 {
 mod tests {
     use super::*;
     use crate::activities::{self, Mode};
-    use poni_core::settings::{Settings, Theme};
+    use poni_core::settings::{Settings, Theme, CORNER_RADIUS_RANGE};
     use poni_core::store::Store;
 
     fn state(theme: Theme) -> AppState {
@@ -123,9 +119,12 @@ mod tests {
             let g = activities::geom(&Mode::Expanded(p), &st);
             // The window is laid out for the tallest page with Classic's sum.
             let h = (pages::HEADER_H + pages::content_height(p, &st) + pages::PAD).round();
-            assert_eq!((g.w, g.h, g.r), (st.settings.expanded_width, h, RADIUS), "{p:?}");
+            assert_eq!((g.w, g.h, g.r), (activities::open_width(p, &st), h, st.settings.corner_radius), "{p:?}");
         }
     }
+
+    /// The roundest corner Settings allows.
+    const RADIUS: f32 = CORNER_RADIUS_RANGE.1;
 
     #[test]
     fn the_first_tab_sits_inside_the_corner_arc() {
@@ -146,7 +145,7 @@ mod tests {
         let h = header_rect(body);
         for scale in [1.0, 1.25, 1.5, 2.0] {
             for anchor_x in [body.x - 40.0, body.x, h.x, body.center().x, body.right() - 20.0, body.right() + 40.0] {
-                let r = tip_rect(body, h, Rect::new(anchor_x, h.y, 30.0, 28.0), 90.0, scale);
+                let r = tip_rect(body, h, Rect::new(anchor_x, h.y, 30.0, 28.0), 90.0, RADIUS, scale);
                 let side = corner_inset(body, RADIUS, r.y, r.bottom());
                 assert!(r.x >= body.x + side - 0.5 && r.right() <= body.right() - side + 0.5, "{r:?} at {scale}");
                 assert!(r.y >= h.bottom() && r.bottom() <= body.bottom(), "{r:?}");

@@ -61,6 +61,10 @@ pub struct Hit {
     pub id: WidgetId,
     pub rect: Rect,
     pub cursor: CursorKind,
+    /// Dragging on it is its own gesture (a slider, a row to reorder): a
+    /// finger that moves there drags it instead of swiping or scrolling the
+    /// page ([`Ui::draggable`]).
+    pub drag: bool,
 }
 
 /// Input state owned by the app and shared with widgets.
@@ -211,7 +215,7 @@ impl<'a, 'g> Ui<'a, 'g> {
 
     /// Register an interactive region and get its state.
     pub fn interact(&mut self, id: WidgetId, r: Rect, cursor: CursorKind) -> Resp {
-        self.hits.push(Hit { id, rect: r, cursor });
+        self.hits.push(Hit { id, rect: r, cursor, drag: false });
         let hovered = self.hovered(r);
         let pressed = self.input.down && self.input.pressed_id == Some(id);
         let clicked = self.input.clicked == Some((id, MouseButton::Left));
@@ -228,6 +232,14 @@ impl<'a, 'g> Ui<'a, 'g> {
             None
         };
         Resp { hovered, pressed, clicked, rclicked, drag }
+    }
+
+    /// Say that the widget `id`, registered just before, is dragged (see
+    /// [`Hit::drag`]).
+    pub fn draggable(&mut self, id: WidgetId) {
+        if let Some(h) = self.hits.iter_mut().rev().find(|h| h.id == id) {
+            h.drag = true;
+        }
     }
 
     /// Invisible clickable area.
@@ -471,6 +483,9 @@ impl<'a, 'g> Ui<'a, 'g> {
     pub fn progress_bar(&mut self, id: WidgetId, r: Rect, progress: f32, fill: Color, seekable: bool) -> Scrub {
         let hit = Rect::new(r.x, r.y - 6.0, r.w, r.h + 12.0);
         let resp = if seekable { self.button(id, hit) } else { Resp::default() };
+        if seekable {
+            self.draggable(id);
+        }
         let frac = |x: f32| if r.w > 0.0 { ((x - r.x) / r.w).clamp(0.0, 1.0) } else { 0.0 };
         let held = if resp.pressed { self.input.mouse.map(|m| frac(m.x)) } else { None };
         let began = resp.pressed && self.input.just_pressed;

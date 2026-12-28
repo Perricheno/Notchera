@@ -165,11 +165,18 @@ pub struct TextStyle {
     pub vcenter: bool,
     /// Uniform line height as a multiple of the size (0 = font default).
     pub line: f32,
+    /// A fixed-pitch face (the Terminal page's grid): Cascadia Mono, else
+    /// Consolas, whatever the look's own font is.
+    pub mono: bool,
 }
 
 impl TextStyle {
     pub fn new(size: f32) -> Self {
-        Self { size, weight: Weight::Regular, color: poni_core::geom::palette::TEXT, align: Align::Left, tabular: false, wrap: false, vcenter: true, line: 0.0 }
+        Self { size, weight: Weight::Regular, color: poni_core::geom::palette::TEXT, align: Align::Left, tabular: false, wrap: false, vcenter: true, line: 0.0, mono: false }
+    }
+    pub fn mono(mut self) -> Self {
+        self.mono = true;
+        self
     }
     pub fn caption() -> Self {
         Self::new(ts::CAPTION)
@@ -721,6 +728,7 @@ struct LayoutKey {
     line: u32,
     w: u32,
     h: u32,
+    mono: bool,
 }
 
 const PREMUL_BGRA: D2D1_PIXEL_FORMAT = D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED };
@@ -820,6 +828,19 @@ fn pick_font_family(dwrite: &IDWriteFactory) -> Vec<u16> {
         }
     }
     wide("Segoe UI").into_iter().chain(Some(0)).collect()
+}
+
+/// The fixed-pitch family for [TextStyle::mono].
+fn pick_mono_family(dwrite: &IDWriteFactory) -> Vec<u16> {
+    let wide0 = |name: &str| -> Vec<u16> { wide(name).into_iter().chain(Some(0)).collect() };
+    let mut coll: Option<IDWriteFontCollection> = None;
+    if unsafe { dwrite.GetSystemFontCollection(&mut coll, false) }.is_ok() {
+        let cascadia = wide0("Cascadia Mono");
+        if coll.is_some_and(|c| has_family(&c, &cascadia)) {
+            return cascadia;
+        }
+    }
+    wide0("Consolas")
 }
 
 /// Fonts shipped inside the exe: Outfit (SIL Open Font License 1.1, see
@@ -1428,15 +1449,18 @@ impl Gfx {
         Ok(l)
     }
 
-    fn format(&mut self, size: f32, weight: Weight, wrap: bool) -> Result<IDWriteTextFormat> {
-        let key = ((size * 100.0) as u32, weight, wrap);
+    fn format(&mut self, size: f32, weight: Weight, wrap: bool, mono: bool) -> Result<IDWriteTextFormat> {
+        // The top bit of the size marks the fixed-pitch face.
+        let key = ((size * 100.0) as u32 | if mono { 1 << 31 } else { 0 }, weight, wrap);
         if let Some(f) = self.formats.get(&key) {
             return Ok(f.clone());
         }
-        let coll = if self.family != self.system_family { self.embedded.clone() } else { None };
+        let mono_family = if mono { Some(pick_mono_family(&self.dwrite)) } else { None };
+        let coll = if !mono && self.family != self.system_family { self.embedded.clone() } else { None };
+        let family = mono_family.as_ref().unwrap_or(&self.family);
         let f = unsafe {
             let f = self.dwrite.CreateTextFormat(
-                PCWSTR(self.family.as_ptr()),
+                PCWSTR(family.as_ptr()),
                 coll.as_ref(),
                 weight.dwrite(),
                 DWRITE_FONT_STYLE_NORMAL,
@@ -1471,13 +1495,14 @@ impl Gfx {
             line: st.line.to_bits(),
             w: w.to_bits(),
             h: h.to_bits(),
+            mono: st.mono,
         };
         let frame = self.frame_no;
         if let Some((l, used)) = self.layouts.get_mut(&key) {
             *used = frame;
             return Ok(l.clone());
         }
-        let fmt = self.format(st.size, st.weight, st.wrap)?;
+        let fmt = self.format(st.size, st.weight, st.wrap, st.mono)?;
         let text = wide(s);
         let layout = unsafe {
             let layout = self.dwrite.CreateTextLayout(&text, &fmt, w, h)?;

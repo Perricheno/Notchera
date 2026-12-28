@@ -12,6 +12,8 @@
 pub mod addons;
 pub mod caffeine;
 pub mod card;
+#[cfg(windows)]
+pub mod control;
 pub mod downloads;
 pub mod downloads_offer;
 pub mod focus;
@@ -23,12 +25,16 @@ pub mod notifications;
 pub mod oyenza;
 pub mod prayer;
 pub mod record;
+#[cfg(windows)]
+pub mod screentime;
 pub mod script;
 pub mod settings;
 pub mod shelf;
 pub mod stocks;
 pub mod system;
 pub mod tasks;
+#[cfg(windows)]
+pub mod terminal;
 pub mod today;
 pub mod usage;
 
@@ -58,10 +64,17 @@ pub fn header_rect(body: Rect) -> Rect {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PageKind {
     Media,
+    /// Quick settings: Wi-Fi, Bluetooth, sound, brightness (`pages::control`;
+    /// Windows).
+    Control,
+    /// A terminal in the island (`pages::terminal`; Windows).
+    Terminal,
     Today,
     Shelf,
     Tasks,
     Focus,
+    /// How long the PC and its apps were used (`pages::screentime`; Windows).
+    ScreenTime,
     /// AI usage: how much of each AI coding plan is left (`pages::usage`).
     /// Part of Studio Pro: in the row with it, until switched off.
     Ai,
@@ -107,12 +120,15 @@ pub enum PageKind {
 impl PageKind {
     /// The tab row's order: the island's own pages, Oyenza, then the
     /// add-ons' pages and the "+".
-    pub const ALL: [PageKind; 20] = [
+    pub const ALL: [PageKind; 23] = [
         PageKind::Media,
+        PageKind::Control,
+        PageKind::Terminal,
         PageKind::Today,
         PageKind::Shelf,
         PageKind::Tasks,
         PageKind::Focus,
+        PageKind::ScreenTime,
         PageKind::Ai,
         PageKind::Oyenza,
         PageKind::Health,
@@ -133,6 +149,9 @@ impl PageKind {
     pub fn key(self) -> &'static str {
         match self {
             PageKind::Media => "media",
+            PageKind::Control => "control",
+            PageKind::Terminal => "terminal",
+            PageKind::ScreenTime => "screentime",
             PageKind::Focus => "focus",
             PageKind::Ai => "ai",
             PageKind::Health => "health",
@@ -164,6 +183,9 @@ impl PageKind {
     pub fn title(self) -> &'static str {
         match self {
             PageKind::Media => "Music",
+            PageKind::Control => "Control",
+            PageKind::Terminal => "Terminal",
+            PageKind::ScreenTime => "Screen time",
             PageKind::Focus => "Focus",
             PageKind::Ai => "AI",
             PageKind::Health => "Health",
@@ -189,6 +211,9 @@ impl PageKind {
     pub fn icon(self) -> Icon {
         match self {
             PageKind::Media => Icon::Music,
+            PageKind::Control => Icon::Sliders,
+            PageKind::Terminal => Icon::Terminal,
+            PageKind::ScreenTime => Icon::Hourglass,
             PageKind::Focus => Icon::Timer,
             PageKind::Ai => Icon::Ai,
             PageKind::Health => Icon::Steps,
@@ -211,12 +236,15 @@ impl PageKind {
         }
     }
 
+    // The Mac app's slide direction; Windows uses [`slide_dir`].
+    #[cfg(any(not(windows), test))]
     fn index(self) -> usize {
         Self::ALL.iter().position(|p| *p == self).unwrap_or(0)
     }
 
     /// Position in the tab row (for slide direction). Settings comes last:
     /// its gear sits right of the tabs.
+    #[cfg(any(not(windows), test))]
     pub fn tab_index(self) -> usize {
         self.index()
     }
@@ -230,6 +258,20 @@ impl PageKind {
     /// Notifications, which goes off with its tab (it's offered only where
     /// the copy can read notifications). Oyenza stays; the add-ons' pages come
     /// and go with their switches, AI's with Studio Pro.
+    #[cfg(windows)]
+    pub const HIDEABLE: [PageKind; 9] = [
+        PageKind::Media,
+        PageKind::Control,
+        PageKind::Terminal,
+        PageKind::Today,
+        PageKind::Shelf,
+        PageKind::Tasks,
+        PageKind::Focus,
+        PageKind::ScreenTime,
+        // Last: [`hideable_tabs`] drops it where it isn't offered.
+        PageKind::Notifications,
+    ];
+    #[cfg(not(windows))]
     pub const HIDEABLE: [PageKind; 6] = [PageKind::Media, PageKind::Today, PageKind::Shelf, PageKind::Tasks, PageKind::Focus, PageKind::Notifications];
 
     pub fn hideable(self) -> bool {
@@ -269,8 +311,48 @@ pub fn first_tab(st: &AppState) -> PageKind {
     row(st, None)[0]
 }
 
+/// Every page in the person's order (`Settings::tab_order`, page keys, see
+/// [`poni_core::settings::ordered`]); Add-ons last whatever it says, and
+/// Settings (behind the gear) after it.
+fn ordered(st: &AppState) -> Vec<PageKind> {
+    // The two that never move are the last of `ALL`.
+    let movable = &PageKind::ALL[..PageKind::ALL.len() - 2];
+    let mut out = poni_core::settings::ordered(movable, |p| p.key(), &st.settings.tab_order);
+    out.extend([PageKind::Addons, PageKind::Settings]);
+    out
+}
+/// Which way pages slide from `from` to `to`: +1 when `to` sits to the right.
+pub fn slide_dir(from: PageKind, to: PageKind, st: &AppState) -> f32 {
+    let order = ordered(st);
+    let at = |p| order.iter().position(|t| *t == p);
+    if at(to) > at(from) {
+        1.0
+    } else {
+        -1.0
+    }
+}
+
+/// A finger's swipe across the open page, `dx` / `dy` DIPs from where it
+/// landed, lifting at `vx` DIPs per second across: `Some(true)` steps to the
+/// next page (swiped left), `Some(false)` to the one before, `None` stays.
+/// A long swipe steps, and so does a short quick flick; flicking back before
+/// lifting takes it back.
+pub fn swipe_step(dx: f32, dy: f32, vx: f32) -> Option<bool> {
+    const FAR: f32 = 60.0;
+    const SHORT: f32 = 20.0;
+    const FLICK: f32 = 500.0;
+    if dx.abs() < SHORT || dx.abs() <= dy.abs() * 1.2 {
+        return None;
+    }
+    let flick = vx.abs() >= FLICK;
+    if flick && vx.signum() != dx.signum() {
+        return None;
+    }
+    (dx.abs() >= FAR || flick).then_some(dx < 0.0)
+}
+
 fn row(st: &AppState, open: Option<PageKind>) -> Vec<PageKind> {
-    PageKind::ALL
+    ordered(st)
         .into_iter()
         .filter(|&p| match p {
             PageKind::Health => st.health_on(),
@@ -285,6 +367,8 @@ fn row(st: &AppState, open: Option<PageKind>) -> Vec<PageKind> {
             PageKind::Downloads => st.downloader_on(),
             PageKind::Record => st.record_on(),
             PageKind::Notifications => st.notifications_on(),
+            // Windows only for now.
+            PageKind::Control | PageKind::Terminal | PageKind::ScreenTime if !cfg!(windows) => false,
             p if p.hideable() => !st.tab_hidden(p) || open == Some(p),
             p => p.tabbed(),
         })
@@ -302,6 +386,14 @@ pub fn step_tab(p: PageKind, st: &AppState, forward: bool) -> PageKind {
 pub fn content_height(p: PageKind, st: &AppState) -> f32 {
     match p {
         PageKind::Media => media::height(st),
+        #[cfg(windows)]
+        PageKind::Control => control::height(st),
+        #[cfg(windows)]
+        PageKind::Terminal => terminal::height(st),
+        #[cfg(windows)]
+        PageKind::ScreenTime => screentime::height(st),
+        #[cfg(not(windows))]
+        PageKind::Control | PageKind::Terminal | PageKind::ScreenTime => 0.0,
         PageKind::Focus => focus::height(st),
         PageKind::Ai => usage::height(st),
         PageKind::Health => health::height(st),
@@ -331,6 +423,12 @@ pub fn content_height(p: PageKind, st: &AppState) -> f32 {
 pub fn next_wake(page: PageKind, st: &AppState) -> Option<f64> {
     let wake = match page {
         PageKind::Tasks => tasks::next_wake(st),
+        #[cfg(windows)]
+        PageKind::Control => control::next_wake(st),
+        #[cfg(windows)]
+        PageKind::Terminal => terminal::next_wake(st),
+        #[cfg(windows)]
+        PageKind::ScreenTime => screentime::next_wake(st),
         PageKind::Shelf => shelf::next_wake(st),
         PageKind::Oyenza => oyenza::next_wake(st),
         PageKind::Settings => settings::next_wake(st),
@@ -407,6 +505,11 @@ pub(crate) fn draw_pages(ui: &mut Ui, st: &mut AppState, body: Rect, header: Rec
     // not their line box, sits on the content top) but never into the tabs.
     let clip_top = header.bottom() + 2.0;
     ui.c.clip(Rect::new(body.x, clip_top, body.w, (body.bottom() - clip_top).max(0.0)));
+    // The page follows a swiping finger a little.
+    let unswiped = ui.c.save_transform();
+    if st.ui.swipe_dx != 0.0 {
+        ui.c.translate(st.ui.swipe_dx, 0.0);
+    }
     match tr {
         Some(tr) => {
             // Overlapping smoothstep fades: the summed opacity stays at or
@@ -439,12 +542,21 @@ pub(crate) fn draw_pages(ui: &mut Ui, st: &mut AppState, body: Rect, header: Rec
         }
         None => draw_page(ui, st, area, page),
     }
+    ui.c.restore_transform(unswiped);
     ui.c.unclip();
 }
 
 pub(crate) fn draw_page(ui: &mut Ui, st: &mut AppState, area: Rect, page: PageKind) {
     match page {
         PageKind::Media => media::draw(ui, st, area),
+        #[cfg(windows)]
+        PageKind::Control => control::draw(ui, st, area),
+        #[cfg(windows)]
+        PageKind::Terminal => terminal::draw(ui, st, area),
+        #[cfg(windows)]
+        PageKind::ScreenTime => screentime::draw(ui, st, area),
+        #[cfg(not(windows))]
+        PageKind::Control | PageKind::Terminal | PageKind::ScreenTime => {}
         PageKind::Focus => focus::draw(ui, st, area),
         PageKind::Ai => usage::draw(ui, st, area),
         PageKind::Health => health::draw(ui, st, area),
@@ -502,6 +614,12 @@ const PIN_GAP: f32 = 10.0;
 const PIN: f32 = 28.0;
 const GEAR: f32 = 28.0;
 const GEAR_GAP: f32 = 2.0;
+/// The previous / next page buttons at the ends of the tab row, shown where
+/// there is room, and when the row holds more tabs than fit.
+const CHEVRON_W: f32 = 24.0;
+const CHEVRON_GAP: f32 = 2.0;
+/// A scrolled tab row keeps this much of the neighbouring tab in sight.
+const TAB_PEEK: f32 = 24.0;
 /// His theme: Oyen peeks up beside the pin, as he does beside the clock when
 /// the island is closed.
 const OYEN_W: f32 = 24.0;
@@ -540,6 +658,16 @@ fn tab_layout(ui: &mut Ui, x0: f32, tabs: &[PageKind], active: PageKind, label_s
         .collect()
 }
 
+/// How far a tab row `total` wide, seen through `view`, is scrolled so that
+/// the tab at `x`..`x + w` (from the row's start) shows: as little as that
+/// takes from `scroll`, where it is now.
+fn tab_scroll(scroll: f32, x: f32, w: f32, total: f32, view: f32) -> f32 {
+    let most = (total - view).max(0.0);
+    let lowest = x + w + TAB_PEEK - view;
+    let highest = x - TAB_PEEK;
+    scroll.max(lowest).min(highest).clamp(0.0, most)
+}
+
 /// Tabs on the left; pin, date and clock on the right. During a page switch
 /// the tabs re-flow, the selection pill slides and the labels cross-fade.
 /// Returns the hover label to paint once the page is drawn.
@@ -550,14 +678,67 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
     let from = tr.map_or(page, |t| t.from);
     let e = tr.map_or(1.0, |t| ease_out_cubic(t.t / TABS_END));
     let row = self::tabs(st);
-    let lay_from = tab_layout(ui, r.x, &row, from, &label_st, scale);
-    let lay_to = if from == page { lay_from.clone() } else { tab_layout(ui, r.x, &row, page, &label_st, scale) };
-    let tabs: Vec<Rect> =
-        (0..row.len()).map(|i| Rect::new(lerp(lay_from[i].0, lay_to[i].0, e), cy - TAB_H / 2.0, lerp(lay_from[i].1, lay_to[i].1, e), TAB_H)).collect();
+    let mut lay_from = tab_layout(ui, 0.0, &row, from, &label_st, scale);
+    let mut lay_to = if from == page { lay_from.clone() } else { tab_layout(ui, 0.0, &row, page, &label_st, scale) };
     // A page that isn't in the row (Oyenza right after signing out) counts as the first tab.
     let place = |p: PageKind| row.iter().position(|t| *t == p).unwrap_or(0);
     let (fi, pi) = (place(from), place(page));
-    let tabs_end = tabs[tabs.len() - 1].right();
+
+    // Right side: the clock ends on the content column's right edge (where
+    // every page's trailing control ends). Today already shows the date
+    // large, so the header leaves it out there; a full tab row does too.
+    let right = r.right() - 6.0;
+    let time = fmt_clock(&st.local, st.settings.use_24h);
+    let time_st = TextStyle::body().weight(Weight::Semibold).tabular().right();
+    let tw = ui.c.measure(&time, &time_st, 200.0).0;
+    let date = fmt_date_short(&st.local);
+    let date_st = TextStyle::footnote().color(palette::TEXT_DIM).right();
+    let dw = ui.c.measure(&date, &date_st, 200.0).0;
+
+    let width = |lay: &[(f32, f32)]| lay.last().map_or(0.0, |s| s.0 + s.1);
+    let (total_from, total_to) = (width(&lay_from), width(&lay_to));
+    let natural = total_from.max(total_to);
+    // What the row may take beside the pin, the gear and the clock.
+    let room = (right - tw - PIN_GAP - GEAR - GEAR_GAP - PIN - 10.0 - r.x).max(0.0);
+    let date_fits = natural + DATE_GAP + dw <= room;
+    let room = if date_fits { room - DATE_GAP - dw } else { room };
+    // The previous / next buttons: where they fit, and on a row that has to
+    // scroll (which they also say).
+    let chevrons_w = 2.0 * (CHEVRON_W + CHEVRON_GAP);
+    let chevrons = natural + chevrons_w <= room || natural > room;
+    let view_w = if chevrons { (room - chevrons_w).max(TAB_W) } else { room };
+    let view_x = snap(r.x + if chevrons { CHEVRON_W + CHEVRON_GAP } else { 0.0 }, scale);
+    // Scrolled just enough to show the open page's tab (on Settings, as it was).
+    let scroll_at = |lay: &[(f32, f32)], i: usize, p: PageKind, total: f32| {
+        let (x, w) = lay.get(i).copied().unwrap_or((0.0, TAB_W));
+        if p.tabbed() {
+            tab_scroll(st.ui.tab_scroll, x, w, total, view_w)
+        } else {
+            st.ui.tab_scroll.clamp(0.0, (total - view_w).max(0.0))
+        }
+    };
+    let (scroll_from, scroll_to) = (scroll_at(&lay_from, fi, from, total_from), scroll_at(&lay_to, pi, page, total_to));
+    if tr.is_none() {
+        st.ui.tab_scroll = scroll_to;
+    }
+    let scroll = snap(lerp(scroll_from, scroll_to, e), scale);
+    for s in lay_from.iter_mut().chain(lay_to.iter_mut()) {
+        s.0 += view_x - scroll;
+    }
+    let view = Rect::new(view_x, r.y, view_w.min(lerp(total_from, total_to, e)), r.h);
+    let scrolls = natural > view_w;
+    let tabs: Vec<Rect> =
+        (0..row.len()).map(|i| Rect::new(lerp(lay_from[i].0, lay_to[i].0, e), cy - TAB_H / 2.0, lerp(lay_from[i].1, lay_to[i].1, e), TAB_H)).collect();
+    let tabs_end = if chevrons { view.right() + CHEVRON_GAP + CHEVRON_W } else { view.right() };
+    if chevrons {
+        for (id, x, icon, forward) in [("tabs.prev", r.x, Icon::ChevronLeft, false), ("tabs.next", view.right() + CHEVRON_GAP, Icon::ChevronRight, true)] {
+            let at = Rect::new(snap(x, scale), cy - TAB_H / 2.0, CHEVRON_W, TAB_H);
+            if ui.icon_button(wid(id), at, icon, palette::TEXT_FAINT, 12.0).clicked {
+                st.cmd(Command::SetPage(step_tab(page, st, forward)));
+            }
+        }
+    }
+
     // How much the selection sits on the gear (Settings) rather than on a tab.
     let on_gear = |p: PageKind| if p.tabbed() { 0.0 } else { 1.0 };
     let gear_k = lerp(on_gear(from), on_gear(page), e);
@@ -566,6 +747,9 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
     // Settings it stays on its tab and fades while the gear takes it.
     let (a, b) = (if from.tabbed() { fi } else { pi }, if page.tabbed() { pi } else { fi });
     let pill = Rect::new(lerp(lay_from[a].0, lay_to[b].0, e), cy - TAB_H / 2.0, lerp(lay_from[a].1, lay_to[b].1, e), TAB_H);
+    if scrolls {
+        ui.c.clip(view);
+    }
     if gear_k < 1.0 {
         ui.c.with_alpha(1.0 - gear_k, |c| c.fill_rrect(pill, TAB_H / 2.0, Color::white(0.14)));
     }
@@ -577,7 +761,12 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
     let mut hover: Option<(usize, Rect)> = None;
     for (i, &p) in row.iter().enumerate() {
         let tr = tabs[i];
-        let resp = ui.button(wid_n("tab", i as u64), tr);
+        let (x0, x1) = (tr.x.max(view.x), tr.right().min(view.right()));
+        if scrolls && x1 - x0 < 8.0 {
+            continue;
+        }
+        let shows = if scrolls { Rect::new(x0, tr.y, x1 - x0, tr.h) } else { tr };
+        let resp = ui.button(wid_n("tab", i as u64), shows);
         let active = p == page;
         if resp.hovered && !active {
             ui.c.fill_rrect(tr, TAB_H / 2.0, palette::SURFACE);
@@ -593,6 +782,9 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
         }
         if resp.clicked && !active {
             st.cmd(Command::SetPage(p));
+            if p == PageKind::Terminal {
+                st.ui.focus_terminal = true;
+            }
             if p == PageKind::Oyenza {
                 st.ui.oyen_tab = Some((crate::oyen::TabMove::Picked, ui.now));
             }
@@ -604,24 +796,17 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
     if page.tabbed() {
         draw_tab_label(ui, page, tabs[pi], &label_st, e);
     }
+    if scrolls {
+        ui.c.unclip();
+    }
 
-    // Right side: the clock ends on the content column's right edge (where
-    // every page's trailing control ends). Today already shows the date
-    // large, so the header leaves it out there.
-    let right = r.right() - 6.0;
-    let time = fmt_clock(&st.local, st.settings.use_24h);
-    let time_st = TextStyle::body().weight(Weight::Semibold).tabular().right();
-    let tw = ui.c.measure(&time, &time_st, 200.0).0;
-    ui.c.text(&time, Rect::new(right - tw - 4.0, r.y, tw + 4.0, r.h), &time_st);
     let mut left = right - tw;
+    ui.c.text(&time, Rect::new(right - tw - 4.0, r.y, tw + 4.0, r.h), &time_st);
 
     let shows_date = |p: PageKind| if p == PageKind::Today { 0.0 } else { 1.0 };
     let date_k = lerp(shows_date(from), shows_date(page), e);
-    let date = fmt_date_short(&st.local);
-    let date_st = TextStyle::footnote().color(palette::TEXT_DIM).right();
-    let dw = ui.c.measure(&date, &date_st, 200.0).0;
-    let date_left = left - DATE_GAP - dw;
-    if date_k > 0.0 && date_left > tabs_end + 40.0 {
+    if date_k > 0.0 && date_fits {
+        let date_left = left - DATE_GAP - dw;
         let date_r = Rect::new(date_left - 2.0, r.y, dw + 2.0, r.h);
         ui.c.with_alpha(date_k, |c| c.text(&date, date_r, &date_st));
         left = lerp(left, date_left, date_k);
@@ -773,16 +958,16 @@ mod tests {
         // with Studio Pro; Oyenza last, signed in or not.
         use PageKind::*;
         let mut st = state();
-        assert_eq!(tabs(&st), [Media, Today, Shelf, Tasks, Focus, Oyenza, Addons]);
+        assert_eq!(tabs(&st), [Media, Control, Terminal, Today, Shelf, Tasks, Focus, ScreenTime, Oyenza, Addons]);
         st.oyenza.link = OyenzaLink::Connected { account: "a•••@example.com".into() };
-        assert_eq!(tabs(&st), [Media, Today, Shelf, Tasks, Focus, Oyenza, Addons]);
+        assert_eq!(tabs(&st), [Media, Control, Terminal, Today, Shelf, Tasks, Focus, ScreenTime, Oyenza, Addons]);
         st.oyenza.pro = Some(true);
-        assert_eq!(tabs(&st), [Media, Today, Shelf, Tasks, Focus, Ai, Oyenza, Addons]);
+        assert_eq!(tabs(&st), [Media, Control, Terminal, Today, Shelf, Tasks, Focus, ScreenTime, Ai, Oyenza, Addons]);
         // The add-ons' pages come after Oyenza (Health, Oyenza's steps, first), before the "+".
         for id in ["system", "script", "health"] {
             st.addons.insert(id, poni_core::addons::Status::Ready);
         }
-        assert_eq!(&tabs(&st)[6..], [Oyenza, Health, System, Script, Addons]);
+        assert_eq!(&tabs(&st)[9..], [Oyenza, Health, System, Script, Addons]);
         // Clipboard left the app: an island last open there opens on Music.
         assert_eq!(PageKind::from_key("clipboard"), Media);
     }
@@ -794,12 +979,12 @@ mod tests {
         st.settings.hidden_tabs = vec!["today".into(), "tasks".into(), "oyenza".into(), "addons".into()];
         st.page = Focus;
         // Oyenza and the "+" can't be hidden.
-        assert_eq!(tabs(&st), [Media, Shelf, Focus, Oyenza, Addons]);
+        assert_eq!(tabs(&st), [Media, Control, Terminal, Shelf, Focus, ScreenTime, Oyenza, Addons]);
         assert_eq!(first_tab(&st), Media);
         // Opened from elsewhere (a meeting's notice opens Today): its tab
         // shows while it's open, and stepping on leaves it behind.
         st.page = Today;
-        assert_eq!(tabs(&st), [Media, Today, Shelf, Focus, Oyenza, Addons]);
+        assert_eq!(tabs(&st), [Media, Control, Terminal, Today, Shelf, Focus, ScreenTime, Oyenza, Addons]);
         st.page = step_tab(Today, &st, true);
         assert_eq!(st.page, Shelf);
         assert!(!tabs(&st).contains(&Today));
@@ -813,7 +998,56 @@ mod tests {
         settings.start_page = "today".into();
         settings.remember_page = false;
         settings.hidden_tabs = vec!["media".into(), "today".into()];
-        assert_eq!(AppState::new(settings, Store::default()).page, Shelf);
+        assert_eq!(AppState::new(settings, Store::default()).page, Control);
+    }
+
+    #[test]
+    fn a_picked_order_moves_tabs_their_slides_and_their_steps() {
+        use PageKind::*;
+        let mut st = state();
+        // Focus and Music trade places; Add-ons and Settings stay where they
+        // are whatever the list says, and unknown keys are ignored.
+        st.settings.tab_order = ["addons", "focus", "nonsense", "media", "settings"].map(String::from).to_vec();
+        let row = tabs(&st);
+        assert_eq!(row[0], Focus);
+        assert_eq!(row.iter().position(|p| *p == Media), Some(6), "{row:?}");
+        assert_eq!(row.last(), Some(&Addons));
+        assert_eq!(first_tab(&st), Focus);
+        assert_eq!(step_tab(Focus, &st, true), Control);
+        assert_eq!(step_tab(Focus, &st, false), Addons);
+        assert_eq!(slide_dir(Focus, Media, &st), 1.0);
+        assert_eq!(slide_dir(Media, Focus, &st), -1.0);
+        assert_eq!(slide_dir(Addons, Settings, &st), 1.0);
+    }
+
+    #[test]
+    fn a_long_swipe_or_a_flick_steps_one_page() {
+        // Left goes on, right goes back.
+        assert_eq!(swipe_step(-80.0, 5.0, 0.0), Some(true));
+        assert_eq!(swipe_step(80.0, -5.0, 0.0), Some(false));
+        // Short and slow stays; short and quick is a flick.
+        assert_eq!(swipe_step(-40.0, 0.0, -100.0), None);
+        assert_eq!(swipe_step(-40.0, 0.0, -900.0), Some(true));
+        assert_eq!(swipe_step(-10.0, 0.0, -900.0), None, "a shaky tap");
+        // Flicked back before lifting: never mind.
+        assert_eq!(swipe_step(-120.0, 0.0, 900.0), None);
+        // Mostly up or down is a scroll, not a page.
+        assert_eq!(swipe_step(-80.0, 90.0, -900.0), None);
+    }
+
+    #[test]
+    fn a_full_tab_row_scrolls_just_enough_to_show_the_open_tab() {
+        // Ten 30 DIP tabs, 2 apart, seen through 200.
+        let (total, view) = (318.0, 200.0);
+        let at = |i: usize| i as f32 * 32.0;
+        assert_eq!(tab_scroll(0.0, at(0), 30.0, total, view), 0.0);
+        assert_eq!(tab_scroll(0.0, at(3), 30.0, total, view), 0.0, "already in sight");
+        let last = tab_scroll(0.0, at(9), 30.0, total, view);
+        assert_eq!(last, total - view);
+        assert_eq!(tab_scroll(last, at(6), 30.0, total, view), last, "stays put while it shows");
+        assert_eq!(tab_scroll(last, at(0), 30.0, total, view), 0.0);
+        // Room for them all: never scrolled.
+        assert_eq!(tab_scroll(50.0, at(9), 30.0, total, 400.0), 0.0);
     }
 
     #[test]
@@ -909,7 +1143,7 @@ mod tests {
         // The download can't read other apps' notifications: no tab, nothing listens.
         let mut st = state();
         assert!(!st.notifications_on() && !tabs(&st).contains(&PageKind::Notifications));
-        assert_eq!(hideable_tabs(&st), &PageKind::HIDEABLE[..5], "Settings doesn't offer it");
+        assert_eq!(hideable_tabs(&st), &PageKind::HIDEABLE[..PageKind::HIDEABLE.len() - 1], "Settings doesn't offer it");
         // The Store copy: on for everyone, without an add-on to switch on.
         st.notify_can = true;
         assert!(st.notifications_on() && tabs(&st).contains(&PageKind::Notifications));
@@ -987,7 +1221,7 @@ mod tests {
         assert!(!tabs(&st).contains(&Ielts), "off for everyone until switched on");
         st.addons.insert("ielts", poni_core::addons::Status::Ready);
         st.addons.insert("health", poni_core::addons::Status::Ready);
-        assert_eq!(&tabs(&st)[5..], [Oyenza, Health, Ielts, Addons]);
+        assert_eq!(&tabs(&st)[8..], [Oyenza, Health, Ielts, Addons]);
         // Signed out it shows the sign-in card; signed in, every state is as
         // tall, and never taller than System: the window keeps its size.
         let signed_out = content_height(Ielts, &st);

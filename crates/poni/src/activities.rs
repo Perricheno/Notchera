@@ -17,7 +17,7 @@ use poni_core::datetime::{fmt_clock, fmt_countdown};
 use poni_core::frames::fmt_fps;
 use poni_core::geom::{clamp01, palette, Color, Point, Rect};
 use poni_core::pomodoro::Phase;
-use poni_core::settings::IdleStyle;
+use poni_core::settings::{ClosedSize, IdleStyle};
 use poni_core::svgpath::Seg;
 use poni_core::sysmon::fmt_pct;
 
@@ -260,9 +260,68 @@ fn clock_badge(st: &AppState) -> Option<ClockBadge> {
 }
 
 pub fn geom(m: &Mode, st: &AppState) -> Geom {
-    if let Some(g) = crate::pill::geom(m, st) {
-        return g;
+    let g = crate::pill::geom(m, st).unwrap_or_else(|| classic_geom(m, st));
+    closed_sized(m, st, g)
+}
+
+/// The least a closed island measures at the chosen size, and the bottom
+/// corner of a hanging one: (width, height, radius). None keeps every size as
+/// its content makes it (Compact, and a Mac, whose island follows its notch).
+fn closed_least(st: &AppState) -> Option<(f32, f32, f32)> {
+    if cfg!(not(windows)) {
+        return None;
     }
+    let floating = crate::pill::on(st.settings.theme);
+    match st.settings.closed_size {
+        ClosedSize::Compact => None,
+        ClosedSize::Mac if floating => Some((190.0, 36.0, 18.0)),
+        ClosedSize::Mac => Some((200.0, 36.0, 12.0)),
+        ClosedSize::Large if floating => Some((230.0, 42.0, 21.0)),
+        ClosedSize::Large => Some((240.0, 42.0, 14.0)),
+    }
+    // The person's fine adjustment, and no corner rounder than the open island's.
+    .map(|(w, h, r): (f32, f32, f32)| (w + st.settings.closed_extra_w, h + st.settings.closed_extra_h, r.min(st.settings.corner_radius)))
+}
+
+/// The accent colour: the one picked in Settings, else the theme's own.
+pub(crate) fn pick_accent(settings: &poni_core::settings::Settings, theme: Color) -> Color {
+    settings.accent.rgb().map_or(theme, Color::hex)
+}
+
+/// `g` at least as big as the chosen closed size: what rests (not the Hidden
+/// strip, nor Diorama's picture, drawn at its own size) and the live
+/// activities, so music starting never shrinks the island. Pop-ups, notices
+/// and the open island keep theirs.
+fn closed_sized(m: &Mode, st: &AppState, g: Geom) -> Geom {
+    let applies = match m {
+        Mode::Idle => st.settings.idle_style != IdleStyle::Hidden && !crate::pill::diorama::shows(st),
+        Mode::Activity(_) => true,
+        _ => false,
+    };
+    let Some((w, h, r)) = closed_least(st).filter(|_| applies) else { return g };
+    let tall = g.h.max(h);
+    let r = if crate::pill::on(st.settings.theme) {
+        tall / 2.0
+    } else if g.h > h {
+        // Two rows of lyrics keep their rounder corners.
+        g.r
+    } else {
+        r
+    };
+    Geom { w: g.w.max(w), h: tall, r, ..g }
+}
+
+/// The open island's width on page `p`: the Terminal brings its own.
+pub(crate) fn open_width(p: PageKind, st: &AppState) -> f32 {
+    #[cfg(windows)]
+    if p == PageKind::Terminal {
+        return pages::terminal::WIDTH;
+    }
+    let _ = p;
+    st.settings.expanded_width
+}
+
+fn classic_geom(m: &Mode, st: &AppState) -> Geom {
     match m {
         Mode::Idle => match st.settings.idle_style {
             // The status bar is the Pill theme's; the other themes show the clock.
@@ -316,7 +375,7 @@ pub fn geom(m: &Mode, st: &AppState) -> Geom {
         Mode::Notice => Geom::new(372.0, 52.0, 24.0),
         Mode::Expanded(p) => {
             let h = pages::HEADER_H + pages::content_height(*p, st) + pages::PAD;
-            Geom::new(st.settings.expanded_width, h.round(), 30.0)
+            Geom::new(open_width(*p, st), h.round(), st.settings.corner_radius)
         }
         Mode::Aside => hidden_strip(),
     }
@@ -533,7 +592,9 @@ fn peek_alpha(st: &AppState, w: f32) -> f32 {
     if p <= 0.0 || st.now >= p + PEEK_TAIL {
         return 0.0;
     }
-    clamp01((w - MEDIA_W) / (MEDIA_PEEK_W - MEDIA_W))
+    // From the resting music pill's width, which the closed size may widen.
+    let rest = closed_least(st).map_or(MEDIA_W, |(w, ..)| w.max(MEDIA_W));
+    clamp01((w - rest) / (MEDIA_PEEK_W - rest))
 }
 
 /// "Title · artist" between `x0` and `x1`, title first; the artist only
@@ -618,7 +679,13 @@ fn draw_activity(ui: &mut Ui, st: &mut AppState, a: Activity, body: Rect) {
                 ui.c.icon(Icon::Coffee, glyph, col);
             }
             let text = fmt_countdown(p.remaining(st.now));
-            ui.c.text(&text, Rect::new(body.x + 40.0, body.y, 64.0, body.h), &countdown_style(col, paused));
+            // In a widened pill the digits sit at the right end, not beside
+            // the ring with the rest of the pill empty.
+            if closed_least(st).is_some() {
+                ui.c.text(&text, Rect::new(body.right() - 14.0 - 80.0, body.y, 80.0, body.h), &countdown_style(col, paused).right());
+            } else {
+                ui.c.text(&text, Rect::new(body.x + 40.0, body.y, 64.0, body.h), &countdown_style(col, paused));
+            }
         }
         Activity::Prayer => {
             // No Oyen here, in any theme: the moon, the minutes and OK only.
@@ -1047,9 +1114,53 @@ mod tests {
     use poni_core::store::Store;
     use poni_core::timeline::Timeline;
 
+    /// Today's sizes: the ones most of these tests pin.
+    fn compact() -> Settings {
+        Settings { closed_size: ClosedSize::Compact, ..Settings::default() }
+    }
+
+    #[test]
+    fn mac_and_large_sizes_grow_what_rests_and_what_is_live() {
+        use poni_core::settings::Theme;
+        let sizes = |size, theme| {
+            let mut st = AppState::new(Settings { theme, closed_size: size, ..Settings::default() }, Store::default());
+            st.power.has_battery = false;
+            st
+        };
+        for (size, theme, w, h, r) in [
+            (ClosedSize::Mac, Theme::Classic, 200.0, 36.0, 12.0),
+            (ClosedSize::Mac, Theme::Pill, 190.0, 36.0, 18.0),
+            (ClosedSize::Large, Theme::Classic, 240.0, 42.0, 14.0),
+            (ClosedSize::Large, Theme::Pill, 230.0, 42.0, 21.0),
+        ] {
+            let mut st = sizes(size, theme);
+            for look in [IdleStyle::Clock, IdleStyle::Minimal, IdleStyle::Eyes] {
+                st.settings.idle_style = look;
+                let g = geom(&Mode::Idle, &st);
+                assert_eq!((g.w, g.h, g.r), (w, h, r), "{size:?} {theme:?} {look:?}");
+            }
+            // Music and the timer are never smaller than the island at rest.
+            for a in [Activity::Media, Activity::Timer, Activity::MediaTimer, Activity::Recording, Activity::Download] {
+                let g = geom(&Mode::Activity(a), &st);
+                assert!(g.w >= w && g.h == h, "{size:?} {theme:?} {a:?}: {g:?}");
+            }
+            // The Hidden look's strip, pop-ups and notices keep their sizes.
+            st.settings.idle_style = IdleStyle::Hidden;
+            assert_eq!(geom(&Mode::Idle, &st), hidden_strip());
+            assert_eq!(geom(&Mode::Aside, &st), hidden_strip());
+            let mut small = sizes(ClosedSize::Compact, theme);
+            small.settings.idle_style = IdleStyle::Hidden;
+            for m in [Mode::Hud(HudTag::Volume), Mode::Notice] {
+                assert_eq!(geom(&m, &st), geom(&m, &small), "{m:?}");
+            }
+        }
+        // Diorama rests as its picture, at the picture's own size.
+        let st = sizes(ClosedSize::Large, Theme::Diorama);
+        assert_eq!(geom(&Mode::Idle, &st).h, 38.0);
+    }
     /// Music playing 12 s into a song, with these lyrics found for it.
     fn playing(lrc: Option<&str>) -> AppState {
-        let mut st = AppState::new(Settings::default(), Store::default());
+        let mut st = AppState::new(compact(), Store::default());
         let key = MediaSession::make_track_key("Paper Boats", "The Lanterns", "");
         st.media = Some(MediaSession {
             app_id: "Spotify.exe".into(),
@@ -1159,7 +1270,7 @@ mod tests {
 
     #[test]
     fn a_notice_that_stays_waits_under_a_volume_change_and_a_games_readout() {
-        let mut st = AppState::new(Settings::default(), Store::default());
+        let mut st = AppState::new(compact(), Store::default());
         st.notify(Icon::Download, palette::GREEN, "Update available", "", f64::INFINITY, None);
         assert!(st.notice.as_ref().is_some_and(|n| n.stays()));
         assert_eq!(collapsed_mode(&st), Mode::Notice);
@@ -1179,7 +1290,7 @@ mod tests {
 
     #[test]
     fn a_notice_that_stays_waits_under_a_recording() {
-        let mut st = AppState::new(Settings::default(), Store::default());
+        let mut st = AppState::new(compact(), Store::default());
         st.recorder = true;
         st.store.recorder_island = true;
         st.notify(Icon::Download, palette::GREEN, "Update available", "", f64::INFINITY, None);
@@ -1198,7 +1309,7 @@ mod tests {
     #[test]
     fn stepped_aside_what_rests_waits_and_what_happens_still_shows() {
         let media = Mode::Activity(Activity::Media);
-        let mut idle = AppState::new(Settings::default(), Store::default());
+        let mut idle = AppState::new(compact(), Store::default());
         assert_eq!(collapsed_mode(&idle), Mode::Idle);
         idle.aside = true;
         assert_eq!(collapsed_mode(&idle), Mode::Aside);
@@ -1247,7 +1358,7 @@ mod tests {
 
     #[test]
     fn downloads_show_while_nothing_else_is_live() {
-        let mut st = with_downloads(AppState::new(Settings::default(), Store::default()), 1);
+        let mut st = with_downloads(AppState::new(compact(), Store::default()), 1);
         assert_eq!(current_activity(&st), Some(Activity::Download));
         // Music and the timer keep the island while downloads run.
         let song = with_downloads(playing(None), 1);
@@ -1263,11 +1374,11 @@ mod tests {
         st.game.active = true;
         assert_eq!(current_activity(&st), Some(Activity::Game));
         // Where the Downloader isn't offered (the Mac, for now): never.
-        let mut mac = with_downloads(AppState::new(Settings::default(), Store::default()), 1);
+        let mut mac = with_downloads(AppState::new(compact(), Store::default()), 1);
         mac.downloader_offered = false;
         assert_eq!(current_activity(&mac), None);
         // Nor for an account without Studio Pro.
-        let mut free = with_downloads(AppState::new(Settings::default(), Store::default()), 1);
+        let mut free = with_downloads(AppState::new(compact(), Store::default()), 1);
         free.oyenza.pro = Some(false);
         assert_eq!(current_activity(&free), None);
     }
@@ -1276,7 +1387,7 @@ mod tests {
     fn the_download_pill_never_moves_and_goes_once_its_file_is_saved() {
         use poni_core::settings::Theme;
         let m = Mode::Activity(Activity::Download);
-        let mut st = with_downloads(AppState::new(Settings::default(), Store::default()), 1);
+        let mut st = with_downloads(AppState::new(compact(), Store::default()), 1);
         for theme in [Theme::Classic, Theme::Oyen, Theme::Glass, Theme::Pill, Theme::Diorama] {
             st.settings.theme = theme;
             assert!(!is_live(&m, &st), "{theme:?}");
@@ -1295,7 +1406,7 @@ mod tests {
         use poni_core::settings::Theme;
         use poni_core::ytdlp::Line;
         let m = Mode::Activity(Activity::Download);
-        let mut st = with_downloads(AppState::new(Settings::default(), Store::default()), 0);
+        let mut st = with_downloads(AppState::new(compact(), Store::default()), 0);
         let id = add(&mut st, "https://video.blender.org/w/sprite-fright");
         st.downloads.starting(id);
         assert_eq!(download_view(&st), DownloadView { fraction: None, count: 1 }, "no size yet");
@@ -1323,7 +1434,7 @@ mod tests {
     fn diorama_rests_as_its_picture_and_is_pill_in_everything_else() {
         use poni_core::settings::Theme;
         let state = |theme| {
-            let mut st = AppState::new(Settings { theme, ..Settings::default() }, Store::default());
+            let mut st = AppState::new(Settings { theme, ..compact() }, Store::default());
             st.power.has_battery = false;
             st
         };

@@ -21,6 +21,102 @@ pub enum IdleStyle {
     Status,
 }
 
+/// How big the closed island is: the clock or other idle look, and the live
+/// activities (Windows; a Mac's island follows its notch). The Hidden look's
+/// strip is the same in all of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClosedSize {
+    /// As small as its content.
+    Compact,
+    /// About a MacBook's notch.
+    #[default]
+    Mac,
+    /// Roomier still.
+    Large,
+}
+
+/// The accent colour: the theme's own (Windows' accent in most themes), or one
+/// picked from a small palette.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccentChoice {
+    #[default]
+    Theme,
+    Blue,
+    Purple,
+    Pink,
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Graphite,
+}
+
+impl AccentChoice {
+    pub const ALL: [AccentChoice; 9] = [
+        AccentChoice::Theme,
+        AccentChoice::Blue,
+        AccentChoice::Purple,
+        AccentChoice::Pink,
+        AccentChoice::Red,
+        AccentChoice::Orange,
+        AccentChoice::Yellow,
+        AccentChoice::Green,
+        AccentChoice::Graphite,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            AccentChoice::Theme => "Theme",
+            AccentChoice::Blue => "Blue",
+            AccentChoice::Purple => "Purple",
+            AccentChoice::Pink => "Pink",
+            AccentChoice::Red => "Red",
+            AccentChoice::Orange => "Orange",
+            AccentChoice::Yellow => "Yellow",
+            AccentChoice::Green => "Green",
+            AccentChoice::Graphite => "Graphite",
+        }
+    }
+
+    /// The colour as 0xRRGGBB (Windows' dark-mode accents); None follows the theme.
+    pub fn rgb(self) -> Option<u32> {
+        match self {
+            AccentChoice::Theme => None,
+            AccentChoice::Blue => Some(0x0A84FF),
+            AccentChoice::Purple => Some(0xBF5AF2),
+            AccentChoice::Pink => Some(0xFF375F),
+            AccentChoice::Red => Some(0xFF453A),
+            AccentChoice::Orange => Some(0xFF9F0A),
+            AccentChoice::Yellow => Some(0xFFD60A),
+            AccentChoice::Green => Some(0x30D158),
+            AccentChoice::Graphite => Some(0x98989D),
+        }
+    }
+}
+
+/// The open island's corner radius (DIPs): the default and its limits. 26 keeps
+/// the header's round tabs (radius 14, 12 in) concentric with the outline.
+pub const CORNER_RADIUS: f32 = 26.0;
+pub const CORNER_RADIUS_RANGE: (f32, f32) = (8.0, 40.0);
+/// Fine adjustment of the closed island over its size preset (DIPs).
+pub const CLOSED_EXTRA_W_RANGE: (f32, f32) = (-40.0, 80.0);
+pub const CLOSED_EXTRA_H_RANGE: (f32, f32) = (-4.0, 8.0);
+/// The island's background, no more see-through than text stays readable on.
+pub const OPACITY_RANGE: (f32, f32) = (0.75, 1.0);
+
+/// `items` as the person ordered them: those named in `order` (by key) swap
+/// among the places they hold by default, in that order. Keys nothing has are
+/// ignored, and items not named keep their default places.
+pub fn ordered<T: Copy>(items: &[T], key: impl Fn(T) -> &'static str, order: &[String]) -> Vec<T> {
+    let rank = |t: T| order.iter().position(|k| k == key(t));
+    let mut named: Vec<(usize, T)> = items.iter().filter_map(|&t| rank(t).map(|r| (r, t))).collect();
+    named.sort_by_key(|&(r, _)| r);
+    let mut next = named.into_iter();
+    items.iter().map(|&t| if rank(t).is_some() { next.next().map_or(t, |(_, n)| n) } else { t }).collect()
+}
+
 /// How the island looks. Pages and live activities work the same in every theme.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -68,6 +164,18 @@ pub struct Settings {
     pub settings_version: u32,
     pub theme: Theme,
     pub idle_style: IdleStyle,
+    /// The closed island's size. Missing in older files: Mac.
+    pub closed_size: ClosedSize,
+    /// Fine adjustment of the closed island's width and height (Mac and Large).
+    pub closed_extra_w: f32,
+    pub closed_extra_h: f32,
+    /// The open island's corner radius.
+    pub corner_radius: f32,
+    pub accent: AccentChoice,
+    /// The island's background (1 = solid; the Glass theme has its own).
+    pub background_opacity: f32,
+    /// Tabs in the order picked, by page key ([`ordered`]). Empty: the default.
+    pub tab_order: Vec<String>,
     pub use_24h: bool,
     /// Delay before hover expands the island.
     pub hover_delay_ms: u32,
@@ -268,6 +376,13 @@ impl Default for Settings {
             settings_version: SETTINGS_VERSION,
             theme: Theme::Classic,
             idle_style: IdleStyle::Clock,
+            closed_size: ClosedSize::Mac,
+            closed_extra_w: 0.0,
+            closed_extra_h: 0.0,
+            corner_radius: CORNER_RADIUS,
+            accent: AccentChoice::Theme,
+            background_opacity: 1.0,
+            tab_order: Vec::new(),
             use_24h: true,
             hover_delay_ms: 220,
             collapse_delay_ms: 0,
@@ -318,6 +433,34 @@ impl Settings {
         } else {
             self.hide_in_fullscreen = false;
         }
+    }
+
+    /// The appearance's numbers within their limits, the tab order without repeats.
+    pub fn sanitize_appearance(&mut self) {
+        let within = |v: f32, (lo, hi): (f32, f32), or: f32| if v.is_finite() { v.clamp(lo, hi) } else { or };
+        self.corner_radius = within(self.corner_radius, CORNER_RADIUS_RANGE, CORNER_RADIUS);
+        self.closed_extra_w = within(self.closed_extra_w, CLOSED_EXTRA_W_RANGE, 0.0);
+        self.closed_extra_h = within(self.closed_extra_h, CLOSED_EXTRA_H_RANGE, 0.0);
+        self.background_opacity = within(self.background_opacity, OPACITY_RANGE, 1.0);
+        let mut seen: Vec<String> = Vec::new();
+        for k in std::mem::take(&mut self.tab_order) {
+            if seen.len() < 64 && !seen.contains(&k) {
+                seen.push(k);
+            }
+        }
+        self.tab_order = seen;
+    }
+
+    /// Back to the default look (the theme, the idle look and the tabs stay).
+    pub fn reset_appearance(&mut self) {
+        let d = Settings::default();
+        self.closed_size = d.closed_size;
+        self.closed_extra_w = d.closed_extra_w;
+        self.closed_extra_h = d.closed_extra_h;
+        self.corner_radius = d.corner_radius;
+        self.accent = d.accent;
+        self.background_opacity = d.background_opacity;
+        self.expanded_width = d.expanded_width;
     }
 
     /// Is the add-on `id` switched on? One taken down for now
@@ -402,6 +545,7 @@ impl Settings {
             self.expanded_width = 620.0;
         }
         self.expanded_width = self.expanded_width.clamp(480.0, 900.0);
+        self.sanitize_appearance();
         self.island_x = self.island_x.filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 1.0));
         let p = &mut self.pomodoro;
         p.focus_min = p.focus_min.clamp(1, 180);
@@ -508,6 +652,50 @@ mod tests {
         // file doesn't parse, and `store::load_json` sets it aside for its
         // backup (or the defaults), as it does a damaged file.
         assert!(serde_json::from_str::<Settings>(r#"{"theme":"snowglobe"}"#).is_err());
+    }
+
+    #[test]
+    fn the_closed_island_is_mac_sized_unless_picked_otherwise() {
+        assert_eq!(Settings::default().closed_size, ClosedSize::Mac);
+        // Files from before the setting load, and get the new default.
+        let old: Settings = serde_json::from_str(r#"{"settings_version":5,"theme":"oyen"}"#).unwrap();
+        assert_eq!(old.sanitized().closed_size, ClosedSize::Mac);
+        for (size, name) in [(ClosedSize::Compact, "compact"), (ClosedSize::Mac, "mac"), (ClosedSize::Large, "large")] {
+            let j = serde_json::to_string(&Settings { closed_size: size, ..Settings::default() }).unwrap();
+            assert!(j.contains(&format!(r#""closed_size":"{name}""#)), "{j}");
+            let back: Settings = serde_json::from_str(&j).unwrap();
+            assert_eq!(back.sanitized().closed_size, size);
+        }
+    }
+
+    #[test]
+    fn appearance_is_clamped_and_old_files_get_the_defaults() {
+        let old: Settings = serde_json::from_str(r#"{"settings_version":5}"#).unwrap();
+        let old = old.sanitized();
+        assert_eq!((old.corner_radius, old.closed_extra_w, old.closed_extra_h, old.background_opacity), (CORNER_RADIUS, 0.0, 0.0, 1.0));
+        assert_eq!(old.accent, AccentChoice::Theme);
+        assert!(old.tab_order.is_empty());
+        let wild = r#"{"corner_radius":500,"closed_extra_w":-999,"closed_extra_h":999,"background_opacity":0.0,"tab_order":["tasks","media","tasks"],"accent":"pink"}"#;
+        let s = serde_json::from_str::<Settings>(wild).unwrap().sanitized();
+        assert_eq!((s.corner_radius, s.closed_extra_w, s.closed_extra_h, s.background_opacity), (40.0, -40.0, 8.0, 0.75));
+        assert_eq!(s.tab_order, ["tasks", "media"]);
+        assert_eq!(s.accent, AccentChoice::Pink);
+        let nan = Settings { corner_radius: f32::NAN, background_opacity: f32::INFINITY, ..Settings::default() }.sanitized();
+        assert_eq!((nan.corner_radius, nan.background_opacity), (CORNER_RADIUS, 1.0));
+        let mut r = s.clone();
+        r.reset_appearance();
+        assert_eq!((r.corner_radius, r.accent, r.background_opacity, r.expanded_width), (CORNER_RADIUS, AccentChoice::Theme, 1.0, 620.0));
+        assert_eq!(r.tab_order, s.tab_order);
+    }
+
+    #[test]
+    fn tabs_keep_default_places_unless_named() {
+        let items = ["media", "control", "today", "shelf", "addons"];
+        let order = |o: &[&str]| ordered(&items, |k| k, &o.iter().map(|k| k.to_string()).collect::<Vec<_>>());
+        assert_eq!(order(&[]), items);
+        assert_eq!(order(&["shelf", "control", "today", "media"]), ["shelf", "control", "today", "media", "addons"]);
+        // Unknown keys are ignored; tabs not named stay where they are.
+        assert_eq!(order(&["future", "today", "media"]), ["today", "control", "media", "shelf", "addons"]);
     }
 
     #[test]

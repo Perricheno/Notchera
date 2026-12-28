@@ -30,7 +30,7 @@ use crate::ui::{wid, wid_n, CursorKind, Hit, Input, MouseButton, PillStyle, Ui, 
 use crate::version::VERSION;
 use poni_core::caffeine;
 use poni_core::geom::{palette, Color, Point, Rect};
-use poni_core::settings::{IdleStyle, MonitorChoice, PrayerFollow, PrayerSound, Theme};
+use poni_core::settings::{self as prefs, AccentChoice, ClosedSize, IdleStyle, MonitorChoice, PrayerFollow, PrayerSound, Theme};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -67,6 +67,12 @@ const SEG_PAD: f32 = 11.0;
 const KNOB_INSET: f32 = 2.0;
 const STEP_BTN: f32 = 26.0;
 const STEP_VALUE_W: f32 = 84.0;
+/// A slider's bar and knob, and the room for its value.
+const SLIDER_W: f32 = 160.0;
+const SLIDER_VALUE_W: f32 = 52.0;
+const SLIDER_KNOB: f32 = 14.0;
+/// Between a row's up and down buttons.
+const MOVE_GAP: f32 = 8.0;
 /// The Appearance section's theme cards: three to a row, each a column of
 /// the content wide, so the rows end where the groups under them do.
 const THEME_COLS: usize = 3;
@@ -279,6 +285,15 @@ pub enum Key {
     Clock24,
     SystemHistory,
     IdleLook,
+    ClosedSize,
+    ClosedWidth,
+    ClosedHeight,
+    CornerRadius,
+    Accent,
+    Opacity,
+    ResetAppearance,
+    /// A tab's place in the row.
+    Order(PageKind),
     HoverDelay,
     CloseDelay,
     Width,
@@ -331,6 +346,10 @@ pub enum Ctl {
     Stepper(String),
     /// A button with this label.
     Button(&'static str),
+    /// A bar to drag: where its knob is (0 to 1000) and the value beside it.
+    Slider(u16, String),
+    /// Up and down buttons.
+    Move,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -372,6 +391,8 @@ pub enum Act {
     Toggle,
     Pick(usize),
     Step(i32),
+    /// A slider dragged to here (0 to 1000).
+    Slide(u16),
     Press,
 }
 
@@ -379,8 +400,46 @@ pub enum Act {
 const HOVER: [(u32, &str); 3] = [(120, "Quick"), (220, "Normal"), (450, "Slow")];
 /// How long it stays open after the pointer leaves (ms).
 const CLOSE: [(u32, &str); 3] = [(0, "At once"), (400, "Short"), (1000, "Long")];
+/// The sliders' steps (DIPs, and a share of opacity).
+const RADIUS_STEP: f32 = 1.0;
+const EXTRA_W_STEP: f32 = 4.0;
+const EXTRA_H_STEP: f32 = 1.0;
+const OPACITY_STEP: f32 = 0.05;
+
+/// Where `v` sits on a slider over `range` (0 to 1000).
+fn slider_at(v: f32, (lo, hi): (f32, f32)) -> u16 {
+    (((v - lo) / (hi - lo)).clamp(0.0, 1.0) * 1000.0).round() as u16
+}
+
+/// The value at `at` on a slider over `range`, on a grid of `step`.
+fn slider_value(at: u16, (lo, hi): (f32, f32), step: f32) -> f32 {
+    let v = lo + (hi - lo) * f32::from(at.min(1000)) / 1000.0;
+    ((v / step).round() * step).clamp(lo, hi)
+}
+
+fn slider(key: Key, label: &str, sub: Option<&str>, v: f32, range: (f32, f32), text: String) -> Item {
+    item(key, label, sub, Ctl::Slider(slider_at(v, range), text))
+}
+
+/// The Appearance group's rows (Windows; a Mac's island follows its notch).
+fn appearance_rows(s: &prefs::Settings) -> Vec<Item> {
+    let mut rows = vec![item(Key::ClosedSize, "Size when closed", Some("Mac is about a MacBook's notch"), Ctl::Choice(names(&CLOSED_SIZES), chosen(&CLOSED_SIZES, s.closed_size)))];
+    if s.closed_size != ClosedSize::Compact {
+        rows.push(slider(Key::ClosedWidth, "Closed width", None, s.closed_extra_w, prefs::CLOSED_EXTRA_W_RANGE, format!("{:+.0}", s.closed_extra_w)));
+        rows.push(slider(Key::ClosedHeight, "Closed height", None, s.closed_extra_h, prefs::CLOSED_EXTRA_H_RANGE, format!("{:+.0}", s.closed_extra_h)));
+    }
+    rows.push(slider(Key::CornerRadius, "Corner radius", Some("How round the island is"), s.corner_radius, prefs::CORNER_RADIUS_RANGE, format!("{:.0}", s.corner_radius)));
+    rows.push(item(Key::Accent, "Accent colour", None, Ctl::Stepper(s.accent.name().to_string())));
+    if s.theme != Theme::Glass {
+        rows.push(slider(Key::Opacity, "Background opacity", None, s.background_opacity, prefs::OPACITY_RANGE, format!("{:.0} %", s.background_opacity * 100.0)));
+    }
+    rows.push(item(Key::ResetAppearance, "Reset appearance", Some("Sizes, corners, colour and opacity"), Ctl::Button("Reset")));
+    rows
+}
+
 const DISPLAYS: [(MonitorChoice, &str); 2] = [(MonitorChoice::Primary, "Main display"), (MonitorChoice::Cursor, "Under the pointer")];
 const FULLSCREEN: [(bool, &str); 2] = [(true, "Hide"), (false, "Stay on top")];
+const CLOSED_SIZES: [(ClosedSize, &str); 3] = [(ClosedSize::Compact, "Compact"), (ClosedSize::Mac, "Mac"), (ClosedSize::Large, "Large")];
 const SOUNDS: [(PrayerSound, &str); 3] = [(PrayerSound::Adzan, "Adzan"), (PrayerSound::Tone, "Tone"), (PrayerSound::Silent, "Silent")];
 /// Whose times and Hijri dates (the Prayer page's place picker has the same).
 const FOLLOWS: [(PrayerFollow, &str); 2] = [(PrayerFollow::Kemenag, "Kemenag"), (PrayerFollow::Muhammadiyah, "Muhammadiyah (KHGT)")];
@@ -435,6 +494,35 @@ fn start_pages(st: &AppState) -> Vec<PageKind> {
     crate::pages::tabs(st).into_iter().filter(|p| *p != PageKind::Addons).collect()
 }
 
+/// The tabs in the row that can be moved: all but Add-ons, which stays last.
+fn movable_tabs(st: &AppState) -> Vec<PageKind> {
+    crate::pages::tabs(st).into_iter().filter(|p| *p != PageKind::Addons).collect()
+}
+
+/// Move `p` one place up (`d` < 0) or down the row. False at an end.
+fn move_tab(st: &mut AppState, p: PageKind, d: i32) -> bool {
+    let row = movable_tabs(st);
+    let Some(i) = row.iter().position(|t| *t == p) else { return false };
+    let Some(&other) = usize::try_from(i as i32 + d.signum()).ok().and_then(|j| row.get(j)) else { return false };
+    if other == p {
+        return false;
+    }
+    let old = std::mem::take(&mut st.settings.tab_order);
+    let mut keys: Vec<String> = prefs::ordered(&PageKind::ALL, |p| p.key(), &old).iter().map(|p| p.key().to_string()).collect();
+    let at = |keys: &[String], p: PageKind| keys.iter().position(|k| k == p.key());
+    if let (Some(a), Some(b)) = (at(&keys, p), at(&keys, other)) {
+        keys.swap(a, b);
+    }
+    // A newer version's tabs stay in the file.
+    for k in old {
+        if !keys.contains(&k) {
+            keys.push(k);
+        }
+    }
+    st.settings.tab_order = keys;
+    true
+}
+
 fn minutes(m: u32) -> String {
     format!("{m} min")
 }
@@ -475,13 +563,12 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             let looks = status::looks(s.theme);
             let look_names = looks.iter().map(|l| idle_name(*l, s.theme)).collect();
             let shown = status::shown(s.theme, s.idle_style);
-            vec![
-                Block::Themes,
-                Block::Group(
-                    Some("Island at rest"),
-                    vec![item(Key::IdleLook, "Idle look", Some("What the closed island shows"), Ctl::Choice(look_names, looks.iter().position(|l| *l == shown)))],
-                ),
-            ]
+            let rest = vec![item(Key::IdleLook, "Idle look", Some("What the closed island shows"), Ctl::Choice(look_names, looks.iter().position(|l| *l == shown)))];
+            let mut all = vec![Block::Themes, Block::Group(Some("Island at rest"), rest)];
+            if cfg!(windows) {
+                all.push(Block::Group(Some("Appearance"), appearance_rows(s)));
+            }
+            all
         }
         Section::Island => {
             // The Mac's island goes where the notch is; the game readout is Windows'.
@@ -541,7 +628,13 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
                     item(Key::Tab(p), p.title(), sub, Ctl::Switch(Some(!st.tab_hidden(p))))
                 })
                 .collect();
-            vec![Block::Group(Some("When the island opens"), open), Block::Group(Some("Tabs in the island"), tabs), Block::Note("Oyenza and the add-ons' pages always have a tab.")]
+            let order = movable_tabs(st).into_iter().map(|p| item(Key::Order(p), p.title(), None, Ctl::Move)).collect();
+            vec![
+                Block::Group(Some("When the island opens"), open),
+                Block::Group(Some("Tabs in the island"), tabs),
+                Block::Note("Oyenza and the add-ons' pages always have a tab."),
+                Block::Group(Some("Tab order"), order),
+            ]
         }
         Section::Addons => vec![Block::Addons],
         Section::Focus => {
@@ -709,6 +802,12 @@ fn step_half_life(h: f32, d: i32) -> f32 {
 /// Carry out `act` on the row `key`. Settings save through
 /// `Command::SaveSettings`, as the island's pages save them.
 pub fn apply(st: &mut AppState, key: Key, act: Act) {
+    if let Key::Order(p) = key {
+        if matches!(act, Act::Step(d) if move_tab(st, p, d)) {
+            st.cmd(Command::SaveSettings);
+        }
+        return;
+    }
     let theme = st.settings.theme;
     let s = &mut st.settings;
     let step = if let Act::Step(d) = act { d } else { 0 };
@@ -729,6 +828,32 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
                 _ => return,
             }
         }
+        Key::ClosedSize => match act {
+            Act::Pick(i) if i < CLOSED_SIZES.len() => s.closed_size = CLOSED_SIZES[i].0,
+            _ => return,
+        },
+        Key::ClosedWidth | Key::ClosedHeight | Key::CornerRadius | Key::Opacity => {
+            let Act::Slide(at) = act else { return };
+            let (field, range, by) = match key {
+                Key::ClosedWidth => (&mut s.closed_extra_w, prefs::CLOSED_EXTRA_W_RANGE, EXTRA_W_STEP),
+                Key::ClosedHeight => (&mut s.closed_extra_h, prefs::CLOSED_EXTRA_H_RANGE, EXTRA_H_STEP),
+                Key::CornerRadius => (&mut s.corner_radius, prefs::CORNER_RADIUS_RANGE, RADIUS_STEP),
+                _ => (&mut s.background_opacity, prefs::OPACITY_RANGE, OPACITY_STEP),
+            };
+            let v = slider_value(at, range, by);
+            // A drag reports every frame: save only what changed.
+            if (*field - v).abs() < 1e-4 {
+                return;
+            }
+            *field = v;
+        }
+        Key::Accent => {
+            let all = AccentChoice::ALL;
+            let at = all.iter().position(|a| *a == s.accent).unwrap_or(0) as i32;
+            s.accent = all[(at + step).rem_euclid(all.len() as i32) as usize];
+        }
+        Key::ResetAppearance => s.reset_appearance(),
+        Key::Order(_) => return,
         Key::HoverDelay => match act {
             Act::Pick(i) if i < HOVER.len() => s.hover_delay_ms = HOVER[i].0,
             _ => return,
@@ -1398,6 +1523,8 @@ fn draw_row(ui: &mut Ui, it: &Item, at: (usize, usize), row: Rect, view: Rect, a
         Ctl::Choice(names, _) => picker_width(ui, names),
         Ctl::Stepper(_) => 2.0 * STEP_BTN + STEP_VALUE_W,
         Ctl::Button(label) => ui.pill_width(label, true, true),
+        Ctl::Slider(..) => SLIDER_W + SLIDER_VALUE_W,
+        Ctl::Move => 2.0 * STEP_BTN + MOVE_GAP,
     };
     let ctl_x = inner.right() - ctl_w;
     match &it.ctl {
@@ -1463,17 +1590,66 @@ fn draw_row(ui: &mut Ui, it: &Item, at: (usize, usize), row: Rect, view: Rect, a
         Ctl::Button(label) => {
             let r = Rect::new(ctl_x, row.center().y - PILL_SMALL / 2.0, ctl_w, PILL_SMALL);
             let clicked = match visible(r, view).filter(|v| v.h >= r.h - 0.5) {
-                Some(_) => ui.pill(id("button"), r, label, Some(Icon::Open), PillStyle::Utility).clicked,
+                Some(_) => ui.pill(id("button"), r, label, Some(button_icon(it.key)), PillStyle::Utility).clicked,
                 None => {
                     let mut none = Input::default();
                     let mut no_hits = Vec::new();
                     let mut ghost = Ui::new(&mut *ui.c, &mut none, &mut no_hits, 0.0);
-                    ghost.pill(0, r, label, Some(Icon::Open), PillStyle::Utility);
+                    ghost.pill(0, r, label, Some(button_icon(it.key)), PillStyle::Utility);
                     false
                 }
             };
             if clicked {
                 act = Some(Act::Press);
+            }
+        }
+        Ctl::Slider(at, value) => {
+            let cy = row.center().y;
+            let bar = Rect::new(ctl_x + SLIDER_KNOB / 2.0, cy - 2.0, SLIDER_W - SLIDER_KNOB, 4.0);
+            let sid = id("slider");
+            let hit = Rect::new(ctl_x, cy - 16.0, SLIDER_W, 32.0);
+            let resp = match visible(hit, view) {
+                Some(seen) => ui.button(sid, seen),
+                None => Default::default(),
+            };
+            let mut at = *at;
+            if resp.pressed {
+                if let Some(p) = ui.input.mouse {
+                    let to = (((p.x - bar.x) / bar.w).clamp(0.0, 1.0) * 1000.0).round() as u16;
+                    if to != at {
+                        at = to;
+                        act = Some(Act::Slide(to));
+                    }
+                }
+            }
+            m.cover(row);
+            let k = f32::from(at) / 1000.0;
+            ui.c.fill_rrect(bar, 2.0, palette::TRACK);
+            ui.c.fill_rrect(Rect::new(bar.x, bar.y, (bar.w * k).max(4.0), bar.h), 2.0, accent);
+            ui.c.fill_circle(Point::new(bar.x + bar.w * k, cy), SLIDER_KNOB / 2.0, palette::ON_ACCENT);
+            let vr = Rect::new(inner.right() - SLIDER_VALUE_W, row.y, SLIDER_VALUE_W, row.h);
+            ui.c.text(value, vr, &TextStyle::body().weight(Weight::Semibold).tabular().right());
+        }
+        Ctl::Move => {
+            let cy = row.center().y;
+            for (x, icon, d, what) in [(ctl_x, Icon::ChevronUp, -1, "up"), (inner.right() - STEP_BTN, Icon::ChevronDown, 1, "down")] {
+                let r = Rect::new(x, cy - STEP_BTN / 2.0, STEP_BTN, STEP_BTN);
+                let bid = id(what);
+                let resp = match visible(r, view) {
+                    Some(hit) => ui.button(bid, hit),
+                    None => Default::default(),
+                };
+                let to = if resp.pressed { 1.0 } else if resp.hovered { 0.5 } else { 0.0 };
+                let lit = m.fade(mkey(bid, K_WASH), to, WASH);
+                if lit != to {
+                    m.cover(r.inset(-1.0, -1.0));
+                }
+                let fill = Color::lerp(palette::SURFACE, palette::SURFACE_PRESSED, lit);
+                ui.c.fill_circle(r.center(), STEP_BTN / 2.0, fill);
+                ui.c.icon(icon, Rect::from_center(r.center(), 12.0, 12.0), palette::TEXT);
+                if resp.clicked {
+                    act = Some(Act::Step(d));
+                }
             }
         }
     }
@@ -1488,6 +1664,14 @@ fn draw_row(ui: &mut Ui, it: &Item, at: (usize, usize), row: Rect, view: Rect, a
         None => ui.c.text(&it.label, Rect::new(inner.x, row.y, tw, row.h), &TextStyle::body()),
     }
     act
+}
+
+fn button_icon(key: Key) -> Icon {
+    if key == Key::ResetAppearance {
+        Icon::Reset
+    } else {
+        Icon::Open
+    }
 }
 
 /// A switch `k` of the way on (0 off, 1 on): the knob slides across and
@@ -1820,11 +2004,17 @@ mod tests {
         for s in Section::ALL {
             for it in rows(s, &st) {
                 st.cmds.clear();
+                // A tab hidden by the switches above, or already last, can't move down.
+                if matches!(it.key, Key::Order(p) if movable_tabs(&st).iter().position(|t| *t == p).map_or(true, |i| i + 1 == movable_tabs(&st).len())) {
+                    continue;
+                }
                 let act = match it.ctl {
                     Ctl::Switch(_) => Act::Toggle,
                     Ctl::Choice(..) => Act::Pick(0),
                     Ctl::Stepper(_) => Act::Step(1),
                     Ctl::Button(_) => Act::Press,
+                    Ctl::Slider(at, _) => Act::Slide(if at < 500 { 1000 } else { 0 }),
+                    Ctl::Move => Act::Step(1),
                 };
                 apply(&mut st, it.key, act);
                 let saved = st.cmds.iter().any(|c| matches!(c, Command::SaveSettings));
@@ -2136,13 +2326,47 @@ mod tests {
     }
 
     #[test]
-    fn appearance_fits_the_window_at_its_full_height_without_scrolling() {
+    fn sliders_move_in_steps_within_their_limits_and_save_only_changes() {
+        let mut st = state();
+        apply(&mut st, Key::CornerRadius, Act::Slide(0));
+        assert_eq!(st.settings.corner_radius, prefs::CORNER_RADIUS_RANGE.0);
+        apply(&mut st, Key::CornerRadius, Act::Slide(1000));
+        assert_eq!(st.settings.corner_radius, prefs::CORNER_RADIUS_RANGE.1);
+        st.cmds.clear();
+        apply(&mut st, Key::CornerRadius, Act::Slide(999));
+        assert!(st.cmds.is_empty(), "the same step");
+        apply(&mut st, Key::Opacity, Act::Slide(0));
+        assert!((st.settings.background_opacity - 0.75).abs() < 1e-4);
+        apply(&mut st, Key::Accent, Act::Step(-1));
+        assert_eq!(st.settings.accent, AccentChoice::Graphite);
+        apply(&mut st, Key::ResetAppearance, Act::Press);
+        assert_eq!((st.settings.corner_radius, st.settings.accent, st.settings.background_opacity), (prefs::CORNER_RADIUS, AccentChoice::Theme, 1.0));
+    }
+
+    #[test]
+    fn tabs_move_up_and_down_the_row() {
+        let mut st = state();
+        let before = movable_tabs(&st);
+        apply(&mut st, Key::Order(before[0]), Act::Step(-1));
+        assert!(st.cmds.is_empty() && st.settings.tab_order.is_empty(), "already first");
+        st.settings.tab_order = vec!["from-a-newer-one".into()];
+        apply(&mut st, Key::Order(before[1]), Act::Step(-1));
+        let after = movable_tabs(&st);
+        assert_eq!((after[0], after[1]), (before[1], before[0]));
+        assert_eq!(after[2..], before[2..]);
+        assert!(st.settings.tab_order.iter().any(|k| k == "from-a-newer-one"));
+        assert_eq!(crate::pages::tabs(&st).last(), Some(&PageKind::Addons));
+    }
+
+    #[test]
+    fn the_themes_and_idle_look_show_without_scrolling() {
         let mut st = state();
         // In every theme: Pill's fifth idle look is one more choice in its
         // row, not one more row.
         for (theme, _, _) in THEMES {
             st.settings.theme = theme;
-            let content: f32 = blocks(Section::Appearance, &st).iter().map(|b| block_h(&st, b) + GROUP_GAP).sum();
+            // The Appearance group under them scrolls.
+            let content: f32 = blocks(Section::Appearance, &st).iter().take(2).map(|b| block_h(&st, b) + GROUP_GAP).sum();
             // What the card shows under its title, less the room the scroll
             // keeps under the last block.
             assert!(content + 16.0 <= CARD_H - CONTENT_Y - 1.0, "{theme:?}: {content}");

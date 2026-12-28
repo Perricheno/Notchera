@@ -321,6 +321,14 @@ impl PhoneDrop {
 /// Transient per-page UI state (scroll offsets, text being typed, …).
 #[derive(Clone, Debug, Default)]
 pub struct PageUiState {
+    /// How far the header's tab row is scrolled (DIPs), once it holds more
+    /// tabs than fit.
+    pub tab_scroll: f32,
+    /// The Terminal tab was clicked or tapped: its view takes the keyboard as
+    /// it draws. Arrows and swipes don't set this, so paging goes on past it.
+    pub focus_terminal: bool,
+    /// How far the open page follows a swiping finger (DIPs); springs back.
+    pub swipe_dx: f32,
     pub task_input: String,
     pub task_scroll: f32,
     pub shelf_scroll: f32,
