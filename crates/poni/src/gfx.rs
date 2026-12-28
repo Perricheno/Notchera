@@ -56,6 +56,8 @@ pub struct ImageData {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u8>,
+    /// [`ImageData::light_palette`], worked out once.
+    light: std::sync::OnceLock<poni_core::artlight::Palette>,
 }
 
 impl std::fmt::Debug for ImageData {
@@ -71,7 +73,13 @@ static NEXT_IMAGE_ID: AtomicU64 = AtomicU64::new(1);
 impl ImageData {
     pub fn new(width: u32, height: u32, pixels: Vec<u8>) -> Image {
         debug_assert_eq!(pixels.len(), (width * height * 4) as usize);
-        Arc::new(ImageData { id: NEXT_IMAGE_ID.fetch_add(1, Ordering::Relaxed), width, height, pixels })
+        Arc::new(ImageData { id: NEXT_IMAGE_ID.fetch_add(1, Ordering::Relaxed), width, height, pixels, light: Default::default() })
+    }
+
+    /// The colours of the Music page's light, kept with the picture. The
+    /// media thread asks first, so the UI thread only reads them.
+    pub fn light_palette(&self) -> poni_core::artlight::Palette {
+        *self.light.get_or_init(|| poni_core::artlight::pick(&self.pixels))
     }
 
     /// A saturated, reasonably bright colour from the image (for accents),
@@ -784,6 +792,8 @@ pub struct Gfx {
     /// (made on `main`, so they start over with it).
     shadows: HashMap<u64, (ID2D1RadialGradientBrush, ID2D1LinearGradientBrush)>,
     frame_no: u64,
+    /// Counts new render targets: brushes and bitmaps kept outside start over.
+    target_generation: u32,
     /// Pixels the software present copies this frame.
     dirty: RECT,
     /// The next software present must copy the whole surface.
@@ -950,6 +960,7 @@ impl Gfx {
                 layers_used: 0,
                 shadows: HashMap::new(),
                 frame_no: 0,
+                target_generation: 0,
                 dirty: RECT::default(),
                 soft_full: true,
                 capture: None,
@@ -1076,6 +1087,7 @@ impl Gfx {
         self.bitmaps.clear();
         self.layers.clear();
         self.shadows.clear();
+        self.target_generation = self.target_generation.wrapping_add(1);
         Ok(())
     }
 
@@ -1687,6 +1699,21 @@ impl<'a> Canvas<'a> {
 
     pub fn alpha(&self) -> f32 {
         self.alpha
+    }
+
+    /// Where drawing goes now, for a painter that keeps its own brushes (the
+    /// Music page's light), and which target they were made for.
+    pub fn target(&self) -> ID2D1RenderTarget {
+        self.g.rt.clone()
+    }
+
+    pub fn target_generation(&self) -> u32 {
+        self.g.target_generation
+    }
+
+    /// A closed, filled outline to keep between frames.
+    pub fn geometry(&self, segs: &[Seg]) -> Option<ID2D1PathGeometry> {
+        self.g.path_geometry(segs, true).ok()
     }
 
     pub fn set_alpha(&mut self, a: f32) {

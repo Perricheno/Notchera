@@ -3033,6 +3033,12 @@ impl SelfTest {
         st.power = fake_power(false);
         st.stats = fake_stats();
         self.use_24h = st.settings.use_24h;
+        // PONI_SELFTEST_LIGHT=waves|off: the Music page's other lights.
+        match std::env::var("PONI_SELFTEST_LIGHT").map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            Ok("waves") => st.settings.music_light = poni_core::settings::MusicLight::Waves,
+            Ok("off") => st.settings.music_light = poni_core::settings::MusicLight::Off,
+            _ => {}
+        }
 
         // Album art + lyrics.
         let art = ImageData::new(ART_PX, ART_PX, make_art(ART_PX));

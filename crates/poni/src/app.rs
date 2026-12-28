@@ -423,6 +423,10 @@ pub struct App {
     ielts_turn: bool,
     /// The glass was still changing on the last frame (turning light or dark).
     glass_moving: bool,
+    /// The Music page's light, and Windows' Animation effects switched off
+    /// (it holds still then).
+    light: crate::music_light::Light,
+    animations_off: bool,
     /// Animation time of the last frame (the vblank it was shown on).
     last_frame_t: f64,
     /// The window: a fixed-size surface the island is drawn in, centred on
@@ -711,6 +715,8 @@ impl App {
             in_selftest: selftest.is_some(),
             ielts_turn: false,
             glass_moving: false,
+            light: Default::default(),
+            animations_off: crate::settings_host::animations_off(),
             last_frame_t: 0.0,
             surface: Surface::default(),
             cx: 0.0,
@@ -1451,6 +1457,8 @@ impl App {
                 self.refresh_monitor();
                 if msg == WM_SETTINGCHANGE {
                     self.glass.app_light = services::apps_use_light_theme();
+                    self.animations_off = crate::settings_host::animations_off();
+                    self.request_frame();
                 }
                 if msg == WM_SETTINGCHANGE && self.st.settings.theme == Theme::Glass {
                     self.st.accent = activities::pick_accent(&self.st.settings, theme_accent(Theme::Glass));
@@ -3874,6 +3882,24 @@ impl App {
             self.gfx.set_look(pill::look(&self.st, false));
             None
         };
+        // The Music page's light: under the content, fading with the island
+        // and the page.
+        let media = Mode::Expanded(PageKind::Media);
+        let light_alpha = if mode == media {
+            content_alpha * transition.filter(|tr| tr.from != PageKind::Media).map_or(1.0, |tr| tr.t.clamp(0.0, 1.0))
+        } else if let Some((_, t0, _, from)) = self.outgoing.filter(|o| o.0 == media) {
+            from * outgoing_left(now - t0)
+        } else {
+            0.0
+        };
+        let light = crate::music_light::Place {
+            body,
+            radius: geom.r,
+            floating,
+            alpha: light_alpha,
+            still: mode != media || self.animations_off || self.locked || self.display_off || self.fullscreen_hidden || self.st.power.saver,
+        };
+        let mut light_live = false;
         let (repaint, anim, focus, ui_live) = match self.gfx.begin(dirty) {
             Ok(mut canvas) => {
                 if self.expanded && !canvas.on_gpu() {
@@ -3900,6 +3926,8 @@ impl App {
                         canvas.notch(body, geom.r, SHOULDER, island_color, border);
                     }
                 }
+
+                light_live = self.light.draw(&mut canvas, &self.st, &light);
 
                 // Content scales about the top centre, where the island hangs
                 // (floating, about the middle of the pill end of the morph).
@@ -4035,7 +4063,7 @@ impl App {
         // near 30) and pauses while the session is locked or the display off.
         let ambient_ok = !self.locked && !self.display_off;
         let eq_live = ambient_ok && activities::is_live(&self.mode, &self.st);
-        let drift_live = ambient_ok && ui_live;
+        let drift_live = ambient_ok && (ui_live || light_live);
         self.glass_moving = glass_moving;
         let moving = !self.island.settled()
             || anim
