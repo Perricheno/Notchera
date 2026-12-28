@@ -759,7 +759,7 @@ fn seed_notifications(st: &mut AppState, scene: Scene) {
     st.notify_access = match scene {
         Scene::NotifyAsk => NotifyAccess::Ask,
         Scene::NotifyNoPackage => NotifyAccess::NoPackage,
-        Scene::Page(PageKind::Notifications) | Scene::MessageNotice | Scene::MessageHidden => NotifyAccess::Allowed,
+        Scene::Page(PageKind::Notifications) | Scene::MessageNotice | Scene::MessageHidden | Scene::MailPageStore => NotifyAccess::Allowed,
         _ => NotifyAccess::Unknown,
     };
     let n = &mut st.settings.notifications;
@@ -1345,6 +1345,11 @@ enum Scene {
     CaffeineEmpty,
     /// Caffeine: a late day over the limit, its usual drink too strong for bed.
     CaffeineLate,
+    MailCard,
+    MailCardHidden,
+    MailCardCopied,
+    MailPage,
+    MailPageStore,
 }
 
 /// A later release than this build, as the update file describes one.
@@ -1435,12 +1440,39 @@ fn under_wine() -> bool {
     unsafe { GetModuleHandleW(w!("ntdll.dll")).is_ok_and(|h| GetProcAddress(h, s!("wine_get_version")).is_some()) }
 }
 
+/// PONI_SELFTEST_ONLY=mail takes just the mail scenes and the Settings
+/// window: a debug build's run reaches its deadline before the last ones.
+fn first_scene() -> usize {
+    if std::env::var("PONI_SELFTEST_ONLY").is_ok_and(|v| v.trim() == "mail") {
+        SCENES.iter().position(|&s| s == Scene::MailCard).unwrap_or(0)
+    } else {
+        0
+    }
+}
+
+/// Made-up one-time codes for the mail scenes (none elsewhere); the first
+/// one's id.
+fn sample_codes(st: &mut AppState, scene: Scene, now: f64) -> Option<u32> {
+    use poni_core::mail::CodeShow;
+    st.codes = Default::default();
+    st.settings.codes = if scene == Scene::MailCardHidden { CodeShow::Hover } else { CodeShow::On };
+    if !matches!(scene, Scene::MailCard | Scene::MailCardHidden | Scene::MailCardCopied | Scene::MailPage | Scene::MailPageStore) {
+        return None;
+    }
+    st.codes.codes.add("Example Bank", "7731".into(), now);
+    let id = st.codes.codes.add("Steam", "482913".into(), now)?;
+    if scene == Scene::MailCardCopied {
+        st.codes.codes.copied(id, now);
+    }
+    Some(id)
+}
+
 /// What the Script page reads in its self-test scenes.
 const SAMPLE_SCRIPT: &str = "Hi everyone, this one takes two minutes. Today I'll show you the Shelf, and how to send a file to your phone.\n\n\
 Drop any file on the island and it waits on the Shelf. Press the phone button, scan the code, and the file is on your phone. \
 No cable, no account, nothing to install on the phone.\n\nThat's it. Thanks for watching.";
 
-const SCENES: [Scene; 153] = [
+const SCENES: [Scene; 158] = [
     Scene::IdleClock,
     Scene::IdleEyes,
     Scene::Media,
@@ -1648,6 +1680,12 @@ const SCENES: [Scene; 153] = [
     // Not the Terminal page: drawing it starts a real shell.
     Scene::Page(PageKind::Control),
     Scene::Page(PageKind::ScreenTime),
+    // One-time codes: kept last (PONI_SELFTEST_ONLY=mail starts here).
+    Scene::MailCard,
+    Scene::MailCardHidden,
+    Scene::MailCardCopied,
+    Scene::MailPage,
+    Scene::MailPageStore,
 ];
 
 impl Scene {
@@ -1782,6 +1820,11 @@ impl Scene {
             Scene::CaffeineAdd => "page-caffeine-add".into(),
             Scene::CaffeineEmpty => "page-caffeine-empty".into(),
             Scene::CaffeineLate => "page-caffeine-late".into(),
+            Scene::MailCard => "mail-card".into(),
+            Scene::MailCardHidden => "mail-card-hidden".into(),
+            Scene::MailCardCopied => "mail-card-copied".into(),
+            Scene::MailPage => "mail-page-codes".into(),
+            Scene::MailPageStore => "mail-page-codes-store".into(),
         }
     }
 
@@ -1823,7 +1866,7 @@ impl Scene {
             Scene::RecordLive => Some(PageKind::Record),
             Scene::AddonsRecorder | Scene::AddonsDownloader | Scene::AddonsPro | Scene::AddonsAbout | Scene::AddonsAboutSignedIn | Scene::AddonsProUntil => Some(PageKind::Addons),
             Scene::DownloadsEmpty => Some(PageKind::Downloads),
-            Scene::NotifyAsk | Scene::NotifyNoPackage => Some(PageKind::Notifications),
+            Scene::NotifyAsk | Scene::NotifyNoPackage | Scene::MailPage | Scene::MailPageStore => Some(PageKind::Notifications),
             Scene::Ai(_) => Some(PageKind::Ai),
             Scene::IeltsSignedOut | Scene::IeltsTalking | Scene::IeltsRecording | Scene::IeltsCueCard | Scene::IeltsResult | Scene::IeltsMicDenied | Scene::IeltsProRequired => {
                 Some(PageKind::Ielts)
@@ -2953,7 +2996,7 @@ impl SelfTest {
         Self {
             dir: PathBuf::from(dir),
             t0: Instant::now(),
-            phase: if rests_only { Phase::Rests { k: 0, since: 0.0, steps: 0, stable: 0 } } else { Phase::Settle { i: 0, since: 0.0, steps: 0, stable: 0 } },
+            phase: if rests_only { Phase::Rests { k: 0, since: 0.0, steps: 0, stable: 0 } } else { Phase::Settle { i: first_scene(), since: 0.0, steps: 0, stable: 0 } },
             art: None,
             art_color: None,
             lyrics: LyricsState { track_key: track_key.clone(), ..Default::default() },
@@ -3329,6 +3372,7 @@ impl SelfTest {
                 // then General and Appearance light.
                 let mut list: Vec<_> = crate::settings_window::sections(&app.st).into_iter().map(|s| (s, false)).collect();
                 list.extend([(crate::settings_window::Section::General, true), (crate::settings_window::Section::Appearance, true)]);
+                list.push((crate::settings_window::Section::Mail, true));
                 // AI usage takes Studio Pro: its section as an account with Pro has it.
                 let ai = crate::settings_window::Section::Ai;
                 if !list.contains(&(ai, false)) {
@@ -3350,6 +3394,18 @@ impl SelfTest {
                         if section == prayer {
                             app.st.addons.insert(PRAYER_TIMES.id, AddonStatus::Ready);
                             app.st.prayer.places.get_or_insert_with(|| std::sync::Arc::new(PlaceList::parse(SAMPLE_PLACES).expect("sample places")));
+                        }
+                        // Mail: the sign-in form with made-up input (dark), and
+                        // an account connected (light).
+                        if section == crate::settings_window::Section::Mail {
+                            app.st.codes = Default::default();
+                            if light {
+                                app.st.codes.account = Some("someone@example.com".into());
+                                app.st.codes.status = poni_core::mail::MailStatus::Connected;
+                            } else {
+                                app.st.codes.address = "someone@example.com".into();
+                                app.st.codes.password = "abcd efgh ijkl mnop".into();
+                            }
                         }
                         let (w, h, px) = app.selftest_settings_shot(section, light);
                         (app.st.oyenza.link, app.st.oyenza.pro) = was;
@@ -3923,6 +3979,17 @@ impl SelfTest {
                 inline: Some(InlineAction::ShowAmount),
                 reveal: Some("Rp 54.990".into()),
             }),
+            Scene::MailCard | Scene::MailCardHidden | Scene::MailCardCopied => sample_codes(st, scene, now).map(|id| Notice {
+                icon: Icon::Lock,
+                color: st.accent,
+                title: "Steam".into(),
+                title_dim: String::new(),
+                subtitle: "One-time code".into(),
+                until,
+                action: Some(NoticeAction::CopyCode(id)),
+                inline: None,
+                reveal: None,
+            }),
             Scene::AiNotice | Scene::AiNoticeOut => ai_alert(st, scene == Scene::AiNoticeOut).map(|a| crate::state::usage_notice(&a, st.accent, until)),
             _ => None,
         };
@@ -3957,7 +4024,10 @@ impl SelfTest {
         // Notifications (on by default, but only in the Store copy: the self-test
         // runs the download): as the Store copy for its page, its notices and
         // the Settings scene with its chip.
-        st.notify_can = scene.page() == Some(PageKind::Notifications) || matches!(scene, Scene::MessageNotice | Scene::MessageHidden | Scene::SettingsTabsStore);
+        if !matches!(scene, Scene::MailCard | Scene::MailCardHidden | Scene::MailCardCopied) {
+            sample_codes(st, scene, now);
+        }
+        st.notify_can = scene != Scene::MailPage && scene.page() == Some(PageKind::Notifications) || matches!(scene, Scene::MessageNotice | Scene::MessageHidden | Scene::SettingsTabsStore);
         let ielts = scene.page() == Some(PageKind::Ielts);
         // Meeting notes: on for its page and its pill.
         let notes = scene.page() == Some(PageKind::Notes) || scene == Scene::NotesActivity;

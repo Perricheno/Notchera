@@ -249,6 +249,8 @@ pub struct Settings {
     /// Notifications' choices: which apps the island shows, and
     /// whether who it's from and the message show at once.
     pub notifications: crate::notifications::NotificationSettings,
+    /// One-time codes from mail and notifications: shown, hidden, or off.
+    pub codes: crate::mail::CodeShow,
     /// How Oyen talks on the IELTS page (Sopan, Gaul or Ngegas, the default).
     pub ielts_spice: Spice,
     /// Meeting notes' live words (Studio Pro): the meeting's sound also goes
@@ -413,6 +415,7 @@ impl Default for Settings {
             usage: UsageSettings::default(),
             record: RecordSettings::default(),
             notifications: crate::notifications::NotificationSettings::default(),
+            codes: Default::default(),
             ielts_spice: Spice::default(),
             notes_live: false,
         }

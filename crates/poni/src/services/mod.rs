@@ -20,6 +20,8 @@ pub mod ielts;
 pub mod imaging;
 pub mod location;
 pub mod lyrics;
+pub mod mail;
+pub mod mail_tls;
 pub mod media;
 pub mod mic;
 pub mod notes;

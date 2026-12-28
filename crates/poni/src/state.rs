@@ -141,6 +141,8 @@ pub enum NoticeAction {
     /// Open the app another app's notification came from (its
     /// AppUserModelID; Notifications). The island stays closed.
     OpenApp(String),
+    /// A one-time code's card: a click copies it (`code_card.rs`).
+    CopyCode(u32),
 }
 
 /// A one-click action shown as a small pill inside a notice (doesn't expand).
@@ -847,6 +849,8 @@ pub struct AppState {
     /// The recorder's recording, as it last told the island.
     pub rec: RecView,
     /// Whether Windows lets the island read notifications.
+    /// One-time codes and the mail account (`app_mail.rs`).
+    pub codes: poni_core::mail::MailView,
     pub notify_access: NotifyAccess,
     /// This copy can read other apps' notifications: Windows lets only an app
     /// with a package identity, the Microsoft Store copy, do it. The download
@@ -936,6 +940,7 @@ impl AppState {
             downloads: poni_core::downloads::Jobs::default(),
             downloader_offered: false,
             rec: RecView::default(),
+            codes: Default::default(),
             notify_access: NotifyAccess::Unknown,
             notify_can: false,
             usage: UsageState::default(),
@@ -965,7 +970,7 @@ impl AppState {
             PageKind::Caffeine => !st.caffeine_on(),
             PageKind::Downloads => !st.downloader_on(),
             PageKind::Record => !st.record_on(),
-            PageKind::Notifications => !st.notifications_on(),
+            PageKind::Notifications => !st.bell_tab(),
             PageKind::Ielts => !st.ielts_on(),
             PageKind::Notes => !st.notes_on(),
             PageKind::Ai => !st.ai_usage_on(),
@@ -1052,6 +1057,11 @@ impl AppState {
     /// apps picked there show on the island. On by default wherever this copy
     /// can read them (`notify_can`); its chip in Settings' tabs row switches
     /// it off.
+    /// The bell tab is there: Notifications is on, or a code is held.
+    pub fn bell_tab(&self) -> bool {
+        self.notifications_on() || (!self.codes.codes.is_empty() && !self.tab_hidden(PageKind::Notifications))
+    }
+
     pub fn notifications_on(&self) -> bool {
         self.notify_can && !self.tab_hidden(PageKind::Notifications)
     }

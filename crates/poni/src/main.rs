@@ -29,6 +29,7 @@ mod autostart;
 #[cfg(windows)]
 mod clock;
 #[cfg(any(windows, target_os = "macos"))]
+mod code_card;
 mod commands;
 #[cfg(windows)]
 mod dragdrop;

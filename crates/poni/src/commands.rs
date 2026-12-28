@@ -75,6 +75,17 @@ pub enum OyenzaCmd {
     AccountOpened,
 }
 
+/// Requests for one-time codes (`app_mail.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MailCmd {
+    /// Sign in with what Settings' two fields hold.
+    Connect,
+    /// Stop, and erase the saved password.
+    Disconnect,
+    /// Copy this code.
+    Copy(u32),
+}
+
 /// Requests for Notifications (`services::notifications`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotifyCmd {
@@ -246,6 +257,8 @@ pub enum Command {
     GetCities(String),
     /// Notifications.
     Notify(NotifyCmd),
+    /// The mail account and one-time codes.
+    Mail(MailCmd),
     Usage(UsageCmd),
     /// The Downloads page (`pages::downloads`).
     Download(DownloadCmd),

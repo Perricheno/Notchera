@@ -221,6 +221,8 @@ pub enum AppEvent {
     /// Notifications: what Windows allows, and new notifications
     /// (`services::notifications`).
     Notify(crate::services::notifications::NotifyEvent),
+    /// The mail watcher's reports, with which watcher sent them.
+    Mail(u32, crate::services::mail::Report),
     /// The AI tab's readings, typed keys, inference.oyenza.com's link and
     /// heads-up notices (`services::usage`).
     Usage(crate::services::usage::UsageEvent),
