@@ -785,6 +785,10 @@ impl App {
         let fake = self.selftest.is_some();
         self.st.power = services::power::query();
         services::power::register(self.helper);
+        if fake {
+            // The self-test never reads or records the clipboard.
+            services::cliphistory::set_fake();
+        }
         if !fake {
             self.services = Some(Services::start(&self.sink, self.hwnd, self.helper, &self.st.settings));
             self.sync_top_watch();
@@ -803,6 +807,8 @@ impl App {
                 self.start_notify(false);
             }
             services::screentime::start();
+            // Listens only if the person turned the history on.
+            services::cliphistory::init();
             self.try_add_tray();
             services::power::register_session(self.helper);
             self.mail_start();
@@ -1943,6 +1949,8 @@ impl App {
         }
         pinfo!("apple music: token saved");
         services::clipboard::set_text(self.helper, "");
+        // A secret: the clipboard history lets it go too.
+        services::cliphistory::forget_text(&text);
         if let Some(s) = self.services.as_ref() {
             s.apple_music_token_changed();
         }

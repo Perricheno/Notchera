@@ -11,6 +11,7 @@ pub mod agenda;
 pub mod applemusic;
 pub mod artlight;
 pub mod caffeine;
+pub mod cliphistory;
 pub mod codes;
 pub mod datetime;
 pub mod downloads;

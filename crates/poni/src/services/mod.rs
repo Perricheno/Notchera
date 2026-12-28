@@ -9,6 +9,8 @@ pub mod audio;
 pub mod backdrop;
 pub mod bluetooth;
 pub mod clipboard;
+pub mod clipboard_store;
+pub mod cliphistory;
 pub mod frames;
 pub mod fullscreen;
 pub mod cities;

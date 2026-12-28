@@ -149,5 +149,6 @@ impl App {
         services::quick::shutdown();
         services::terminal::shutdown();
         services::screentime::stop();
+        services::cliphistory::stop();
     }
 }

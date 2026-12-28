@@ -34,6 +34,8 @@ pub enum Icon {
     Close,
     Clipboard,
     Copy,
+    /// A magnifying glass: the Clipboard page's search.
+    Search,
     Calendar,
     Clock,
     Cpu,
@@ -192,6 +194,7 @@ pub fn parts(icon: Icon) -> &'static [Part] {
         Close => p![f(PH_CLOSE)],
         Clipboard => p![f(PH_CLIPBOARD)],
         Copy => p![f(PH_COPY)],
+        Search => p![f(PH_SEARCH)],
         Calendar => p![f(PH_CALENDAR)],
         Clock => p![f(PH_CLOCK)],
         Cpu => p![f(PH_CPU)],
@@ -347,7 +350,7 @@ mod tests {
     const ALL: &[Icon] = &[
         Icon::Play, Icon::Pause, Icon::Next, Icon::Prev, Icon::Music, Icon::Lyrics, Icon::Timer, Icon::Coffee, Icon::Steps,
         Icon::Tray, Icon::ListChecks, Icon::Check, Icon::CheckCircle, Icon::Circle, Icon::Plus, Icon::Minus,
-        Icon::Close, Icon::Clipboard, Icon::Copy, Icon::Calendar, Icon::Clock, Icon::Cpu, Icon::Memory, Icon::Disk,
+        Icon::Close, Icon::Clipboard, Icon::Copy, Icon::Search, Icon::Calendar, Icon::Clock, Icon::Cpu, Icon::Memory, Icon::Disk,
         Icon::Battery, Icon::Bolt, Icon::Bluetooth, Icon::Headphones, Icon::Volume, Icon::VolumeLow, Icon::VolumeMute,
         Icon::Pin, Icon::PinFill, Icon::Folder, Icon::File, Icon::Trash, Icon::Undo, Icon::Reset,
         Icon::Sliders, Icon::Open, Icon::Phone, Icon::Eye, 

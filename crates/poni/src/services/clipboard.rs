@@ -1,8 +1,7 @@
 //! Plain-text clipboard read and write, for pasting into the island's text
 //! fields, the Script page's Paste and the Apple Music token. Both stay on
 //! the UI thread: they are user actions that need the result right away.
-//! Nothing watches the clipboard (the history that did left the app after
-//! 0.2.8).
+//! The history that watches it is `services::cliphistory`, off until turned on.
 //!
 //! The clipboard is a shared, global lock: another process (a clipboard
 //! manager, Windows clipboard history, RDP) may hold it for a few
