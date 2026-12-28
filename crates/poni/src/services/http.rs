@@ -114,8 +114,7 @@ impl Drop for MtaGuard {
 /// Windows keeps an HTTP cache under it: a repeated GET whose answer had no
 /// `Cache-Control` comes back from that cache and never reaches the server
 /// (`cache_tests` below). A server whose answers change sends
-/// `Cache-Control: no-store`, as api.oyenza.app does on every `/island` route
-/// and oyenza.trade on the Stocks routes.
+/// `Cache-Control: no-store`.
 pub struct Client {
     http: HttpClient,
 }
@@ -529,7 +528,7 @@ mod pure {
 }
 
 /// Windows' HTTP cache, against a server of the test's own on 127.0.0.1 (CI's
-/// Windows unit tests): the same client and call as the Oyenza worker's.
+/// Windows unit tests).
 #[cfg(test)]
 mod cache_tests {
     use super::*;
@@ -554,11 +553,11 @@ mod cache_tests {
         });
         // A URL no earlier run asked for: the cache outlives the process.
         let run = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        let url = format!("http://127.0.0.1:{port}/island/bills?tz=%2B07%3A00&days=35&run={run}");
+        let url = format!("http://127.0.0.1:{port}/numbers?tz=%2B07%3A00&days=35&run={run}");
         let _com = MtaGuard::new();
-        let client = Client::new("OyenzaStudio/test").expect("a client");
+        let client = Client::new("Notchera/test").expect("a client");
         let bodies = (0..2)
-            .map(|_| client.send(Method::Get, &url, &[("Authorization", "Bearer oyzd_test")], None, DEFAULT_TIMEOUT).expect("an answer").body)
+            .map(|_| client.send(Method::Get, &url, &[("Authorization", "Bearer test")], None, DEFAULT_TIMEOUT).expect("an answer").body)
             .collect();
         (bodies, hits.load(Ordering::SeqCst))
     }
@@ -586,17 +585,14 @@ mod cache_tests {
 
     #[test]
     fn a_repeated_get_without_cache_headers_comes_from_windows_cache() {
-        // oyenza-studio#137's IELTS self-test found this. If it ever stops
-        // happening, the test below proves nothing: look at both again.
+        // If this ever stops happening, the test below proves nothing: look at both again.
         let (bodies, hits) = ask_twice("");
         assert_eq!((hits, bodies[1].as_str()), (1, r#"{"hit":1}"#), "answers {bodies:?}");
     }
 
     #[test]
     fn a_repeated_get_answered_with_no_store_reaches_the_server() {
-        // The headers api.oyenza.app sends on every /island route
-        // (catat-server's requirePc), so Today's bills, Health steps and
-        // money are asked for every time.
+        // What a server with changing answers sends.
         let (bodies, hits) = ask_twice("Cache-Control: no-store\r\nVary: Origin\r\n");
         assert_eq!((hits, bodies[1].as_str()), (2, r#"{"hit":2}"#), "answers {bodies:?}");
     }

@@ -117,7 +117,7 @@ pub fn main_entry() -> i32 {
         std::env::set_var("PONI_HOME", &home);
     }
     crate::plog::init(paths::log_path());
-    pinfo!("Poni {} starting (args: {:?})", env!("CARGO_PKG_VERSION"), &args[1..]);
+    pinfo!("Notchera {} starting (args: {:?})", env!("CARGO_PKG_VERSION"), &args[1..]);
     std::panic::set_hook(Box::new(|info| {
         perror!("panic: {info}");
     }));
@@ -126,7 +126,7 @@ pub fn main_entry() -> i32 {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     // Single instance (the self-test may run next to a normal instance).
-    let mutex_name = if selftest_dir.is_some() { w!("Local\\Poni.Island.SelfTest") } else { w!("Local\\Poni.Island") };
+    let mutex_name = if selftest_dir.is_some() { w!("Local\\Notchera.Island.SelfTest") } else { w!("Local\\Notchera.Island") };
     let _mutex = unsafe { CreateMutexW(None, true, mutex_name) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         pinfo!("another instance is running; exiting");
@@ -138,6 +138,10 @@ pub fn main_entry() -> i32 {
     }
     if crate::autostart::packaged() {
         pinfo!("running as the Microsoft Store package");
+    }
+    // The first start after the rename brings the old app's data over.
+    if selftest_dir.is_none() && std::env::var_os("PONI_HOME").is_none() {
+        bring_over_old_data();
     }
     // Install on next start: the new version's Setup, downloaded and checked
     // earlier, runs now, before any window, and opens the new version.
@@ -153,8 +157,28 @@ pub fn main_entry() -> i32 {
         }
     };
     unsafe { OleUninitialize() };
-    pinfo!("Poni exiting with code {code}");
+    pinfo!("Notchera exiting with code {code}");
     code
+}
+
+/// When there is no Notchera data folder yet: copy the settings, tasks and
+/// screen time the app kept under its old name, and move its "Start with
+/// Windows" entry to this copy. The old folder is left as it is.
+fn bring_over_old_data() {
+    match paths::copy_old_data(&paths::old_data_dir(), &paths::data_dir()) {
+        Ok(None) => {}
+        Ok(Some(files)) => {
+            pinfo!("first start: copied {files} files from the old data folder");
+            if !crate::autostart::packaged() {
+                match crate::autostart::take_over_old_entry() {
+                    Ok(true) => pinfo!("first start: Start with Windows now starts this copy"),
+                    Ok(false) => {}
+                    Err(e) => pwarn!("first start: couldn't move the Start with Windows entry: {e}"),
+                }
+            }
+        }
+        Err(e) => pwarn!("first start: couldn't copy the old data: {e}"),
+    }
 }
 
 fn run(selftest_dir: Option<String>) -> Result<i32> {
@@ -1859,7 +1883,7 @@ impl App {
         };
         if let Err(e) = services::secret::save(&paths::apple_music_token_path(), &token) {
             pwarn!("apple music: cannot save the token ({e})");
-            self.st.notify(Icon::Lyrics, palette::ORANGE, "Couldn't save the token", "Details in poni.log", 5.0, None);
+            self.st.notify(Icon::Lyrics, palette::ORANGE, "Couldn't save the token", "Details in notchera.log", 5.0, None);
             return;
         }
         pinfo!("apple music: token saved");
@@ -1874,7 +1898,7 @@ impl App {
     fn forget_apple_music_token(&mut self) {
         if let Err(e) = services::secret::delete(&paths::apple_music_token_path()) {
             pwarn!("apple music: cannot remove the token ({e})");
-            self.st.notify(Icon::Lyrics, palette::ORANGE, "Couldn't remove the token", "Details in poni.log", 5.0, None);
+            self.st.notify(Icon::Lyrics, palette::ORANGE, "Couldn't remove the token", "Details in notchera.log", 5.0, None);
             return;
         }
         pinfo!("apple music: token removed");
@@ -2144,7 +2168,7 @@ impl App {
                     }
                     Err(e) => {
                         pwarn!("settings.json not reloaded: {e}");
-                        self.st.notify(crate::icons::Icon::Sliders, palette::ORANGE, "Settings not reloaded", "settings.json has an error; see poni.log", 5.0, None);
+                        self.st.notify(crate::icons::Icon::Sliders, palette::ORANGE, "Settings not reloaded", "settings.json has an error; see notchera.log", 5.0, None);
                     }
                 }
             }

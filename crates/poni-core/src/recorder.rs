@@ -1,4 +1,4 @@
-//! Oyenza Studio Recorder, the screen recorder built from Cap, ships as its
+//! The screen recorder, built from Cap, ships as its
 //! own app (its recording engine is about 120 MB, the island 2.5 MB). The
 //! island is its face: the Record page starts recordings through the
 //! recorder's own `oyenza-recorder:` links, built here the same way on
@@ -204,7 +204,7 @@ mod tests {
     #[test]
     fn matches_the_link_the_recorder_parses() {
         // The value in the recorder's own test, parses_record_screen_action_url
-        // (apps/desktop-gpui/src/deeplink.rs in lucacadalora/oyen-rekam).
+        // (apps/desktop-gpui/src/deeplink.rs in the recorder's repository).
         assert_eq!(
             record_screen_link("Odyssey G93SC"),
             "oyenza-recorder://action?value=%7B%22record_screen%22%3A%7B%22screen%22%3A%22Odyssey%20G93SC%22%7D%7D"

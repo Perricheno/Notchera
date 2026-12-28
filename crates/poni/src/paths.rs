@@ -1,7 +1,7 @@
-//! Where Poni keeps its files.
+//! Where Notchera keeps its files.
 //!
-//! - Settings + data: `%APPDATA%\Poni\` (roams with the user profile)
-//! - Cache + log:     `%LOCALAPPDATA%\Poni\`
+//! - Settings + data: `%APPDATA%\Notchera\` (roams with the user profile)
+//! - Cache + log:     `%LOCALAPPDATA%\Notchera\`
 //!
 //! `PONI_HOME` overrides both (used by `--selftest` to stay isolated).
 
@@ -19,11 +19,37 @@ fn env_dir(var: &str) -> PathBuf {
 }
 
 pub fn data_dir() -> PathBuf {
-    home_override().unwrap_or_else(|| env_dir("APPDATA").join("Poni"))
+    home_override().unwrap_or_else(|| env_dir("APPDATA").join("Notchera"))
+}
+
+/// Where the app kept its settings and data under its old name.
+pub fn old_data_dir() -> PathBuf {
+    env_dir("APPDATA").join("Poni")
+}
+
+/// Copy the settings, tasks and screen time from `old` into `new`, only when
+/// `new` doesn't exist yet and `old` does. Returns how many files were copied
+/// (None: nothing to do). `old` is only read. The files are gathered beside
+/// `new` first, so a copy that fails part way is tried again next start.
+pub fn copy_old_data(old: &std::path::Path, new: &std::path::Path) -> std::io::Result<Option<usize>> {
+    if new.exists() || !old.is_dir() {
+        return Ok(None);
+    }
+    let staging = new.with_extension("copying");
+    std::fs::create_dir_all(&staging)?;
+    let mut copied = 0;
+    for name in ["settings.json", "data.json", "screentime.json"] {
+        if old.join(name).is_file() {
+            std::fs::copy(old.join(name), staging.join(name))?;
+            copied += 1;
+        }
+    }
+    std::fs::rename(&staging, new)?;
+    Ok(Some(copied))
 }
 
 pub fn cache_dir() -> PathBuf {
-    home_override().map(|h| h.join("cache")).unwrap_or_else(|| env_dir("LOCALAPPDATA").join("Poni"))
+    home_override().map(|h| h.join("cache")).unwrap_or_else(|| env_dir("LOCALAPPDATA").join("Notchera"))
 }
 
 pub fn settings_path() -> PathBuf {
@@ -35,7 +61,7 @@ pub fn store_path() -> PathBuf {
 }
 
 pub fn log_path() -> PathBuf {
-    cache_dir().join("poni.log")
+    cache_dir().join("notchera.log")
 }
 
 pub fn lyrics_cache_dir() -> PathBuf {
@@ -53,19 +79,14 @@ pub fn apple_music_web_token_path() -> PathBuf {
     cache_dir().join("apple-music-web.json")
 }
 
-/// Where files sent from a phone land: `Downloads\Oyenza Studio` (wherever the
-/// user moved Downloads to), or `Downloads\Oyen Poni` where an install from
-/// before the rename made it: Shelf items link to the files in it. Under
-/// `PONI_HOME` for the self-test.
+/// Where files sent from a phone land: `Downloads\Notchera` (wherever the
+/// user moved Downloads to). Under `PONI_HOME` for the self-test.
 pub fn phone_inbox_dir() -> PathBuf {
     if let Some(h) = home_override() {
         return h.join("phone-drop");
     }
-    let downloads = downloads_dir().unwrap_or_else(|| env_dir("USERPROFILE").join("Downloads"));
-    let before_rename = downloads.join("Oyen Poni");
-    if before_rename.is_dir() { before_rename } else { downloads.join("Oyenza Studio") }
+    downloads_dir().unwrap_or_else(|| env_dir("USERPROFILE").join("Downloads")).join("Notchera")
 }
-
 /// Where the Downloader saves videos and sound: the user's Downloads folder
 /// (wherever they moved it), as a browser would. Under `PONI_HOME` for the
 /// self-test.
@@ -113,4 +134,30 @@ pub fn addons_dir() -> PathBuf {
 /// key or uninstalling deletes it.
 pub fn usage_key_path(name: &str) -> PathBuf {
     cache_dir().join(format!("usage-{name}.bin"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_data_is_copied_once_and_left_in_place() {
+        let root = std::env::temp_dir().join(format!("notchera-move-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (old, new) = (root.join("Poni"), root.join("Notchera"));
+        assert_eq!(copy_old_data(&old, &new).unwrap(), None, "no old folder");
+        assert!(!new.exists());
+        std::fs::create_dir_all(&old).unwrap();
+        for name in ["settings.json", "data.json", "screentime.json", "other.bin"] {
+            std::fs::write(old.join(name), name).unwrap();
+        }
+        assert_eq!(copy_old_data(&old, &new).unwrap(), Some(3));
+        assert_eq!(std::fs::read_to_string(new.join("data.json")).unwrap(), "data.json");
+        assert!(!new.join("other.bin").exists());
+        assert!(old.join("settings.json").is_file() && old.join("other.bin").is_file());
+        std::fs::write(new.join("data.json"), "mine now").unwrap();
+        assert_eq!(copy_old_data(&old, &new).unwrap(), None, "only the first time");
+        assert_eq!(std::fs::read_to_string(new.join("data.json")).unwrap(), "mine now");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

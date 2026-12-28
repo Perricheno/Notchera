@@ -17,9 +17,11 @@ use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITH
 use windows::Win32::System::Registry::*;
 
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const VALUE: PCWSTR = w!("Poni");
+const VALUE: PCWSTR = w!("Notchera");
+/// The Run value of the app's old name.
+const OLD_VALUE: PCWSTR = w!("Poni");
 /// The StartupTask TaskId in installer/msix/AppxManifest.xml.
-const TASK_ID: &str = "PoniStartup";
+const TASK_ID: &str = "NotcheraStartup";
 /// Startup-task calls answer in milliseconds; never let one hang the UI thread.
 const TASK_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -71,10 +73,7 @@ pub fn set_enabled(on: bool) -> Result<()> {
     let key = open_run_key(KEY_READ | KEY_WRITE)?;
     let res = if on {
         let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-        let value = format!("\"{exe}\"");
-        let wide: Vec<u16> = value.encode_utf16().chain(Some(0)).collect();
-        let bytes = unsafe { std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2) };
-        unsafe { RegSetValueExW(key, VALUE, 0, REG_SZ, Some(bytes)).ok() }
+        write_value(key, &exe)
     } else {
         match unsafe { RegDeleteValueW(key, VALUE) }.ok() {
             Err(e) if e.code() == windows::Win32::Foundation::ERROR_FILE_NOT_FOUND.to_hresult() => Ok(()),
@@ -85,6 +84,36 @@ pub fn set_enabled(on: bool) -> Result<()> {
         let _ = RegCloseKey(key);
     }
     res
+}
+
+/// If "Start with Windows" was on under the old name, make it start this copy
+/// instead. True when there was such an entry.
+pub fn take_over_old_entry() -> Result<bool> {
+    let exe = std::env::current_exe().map_err(|e| Error::new(E_FAIL, e.to_string()))?;
+    take_over_in(RUN_KEY, &exe.to_string_lossy())
+}
+
+/// [`take_over_old_entry`] in the Run key at `path` (under HKCU).
+fn take_over_in(path: PCWSTR, exe: &str) -> Result<bool> {
+    let mut key = HKEY::default();
+    unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, path, 0, KEY_READ | KEY_WRITE, &mut key).ok()? };
+    let had = unsafe { RegQueryValueExW(key, OLD_VALUE, None, None, None, None) }.is_ok();
+    let res = if had {
+        write_value(key, exe).and_then(|()| unsafe { RegDeleteValueW(key, OLD_VALUE).ok() })
+    } else {
+        Ok(())
+    };
+    unsafe {
+        let _ = RegCloseKey(key);
+    }
+    res.map(|()| had)
+}
+
+fn write_value(key: HKEY, exe: &str) -> Result<()> {
+    let value = format!("\"{exe}\"");
+    let wide: Vec<u16> = value.encode_utf16().chain(Some(0)).collect();
+    let bytes = unsafe { std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2) };
+    unsafe { RegSetValueExW(key, VALUE, 0, REG_SZ, Some(bytes)).ok() }
 }
 
 /// How "Start with Windows" works in this copy, for the self-test report.
@@ -158,6 +187,42 @@ fn wait<T: RuntimeType + 'static>(op: IAsyncOperation<T>) -> Result<T> {
         Err(_) => {
             let _ = op.Cancel();
             Err(Error::new(ERROR_TIMEOUT.to_hresult(), "no answer from the startup task"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A made-up Run key of this test's own, never Windows' real one.
+    #[test]
+    fn an_old_entry_is_replaced_and_no_entry_is_made_without_one() {
+        let base = format!("Software\\NotcheraTest-{}", std::process::id());
+        let path = HSTRING::from(format!("{base}\\Run"));
+        let path = PCWSTR(path.as_ptr());
+        let base = HSTRING::from(base);
+        let mut key = HKEY::default();
+        unsafe { RegCreateKeyW(HKEY_CURRENT_USER, path, &mut key).ok() }.expect("a test key");
+        let has = |v: PCWSTR| unsafe { RegQueryValueExW(key, v, None, None, None, None) }.is_ok();
+
+        assert!(!take_over_in(path, r"C:\x\notchera.exe").unwrap());
+        assert!(!has(VALUE), "off stays off");
+
+        let old = [b'x', 0, 0, 0];
+        unsafe { RegSetValueExW(key, OLD_VALUE, 0, REG_SZ, Some(&old)).ok() }.unwrap();
+        assert!(take_over_in(path, r"C:\x\notchera.exe").unwrap());
+        assert!(has(VALUE) && !has(OLD_VALUE));
+
+        let mut data = [0u16; 64];
+        let mut size = std::mem::size_of_val(&data) as u32;
+        unsafe { RegQueryValueExW(key, VALUE, None, None, Some(data.as_mut_ptr().cast()), Some(&mut size)).ok() }.unwrap();
+        assert_eq!(String::from_utf16_lossy(&data[..size as usize / 2 - 1]), "\"C:\\x\\notchera.exe\"");
+
+        unsafe {
+            let _ = RegCloseKey(key);
+            let _ = RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(base.as_ptr()));
+            let _ = RegDeleteKeyW(HKEY_CURRENT_USER, PCWSTR(base.as_ptr()));
         }
     }
 }

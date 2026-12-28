@@ -55,9 +55,7 @@ pub enum Icon {
     Sliders,
     Open,
     Phone,
-    /// Oyenza: show a hidden sum.
     Eye,
-    /// Oyenza: signed out.
     Unlink,
     /// The header's Settings button.
     Gear,
