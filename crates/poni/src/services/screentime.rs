@@ -178,7 +178,7 @@ fn with(f: impl FnOnce(&mut Shared)) {
 /// Count up to now; `front` is in front from here on.
 fn step(s: &mut Shared, front: Option<App>) {
     let idle = idle_s();
-    let video = idle >= IDLE_LIMIT && display_required();
+    let video = watching(idle, display_required(), crate::services::quick::awake());
     s.tracker.step(&mut s.history, clock::mono(), &clock::local_now(), idle, video, front);
     s.dirty = true;
 }
@@ -222,6 +222,13 @@ fn idle_s() -> f64 {
         return 0.0;
     }
     f64::from(unsafe { GetTickCount() }.wrapping_sub(info.dwTime)) / 1000.0
+}
+
+/// Idle, but still looking: something else keeps the display on. Our own Keep
+/// awake does that too, and Windows doesn't say who asks, so while it is on
+/// idle time doesn't count.
+fn watching(idle: f64, display_on: bool, keep_awake: bool) -> bool {
+    idle >= IDLE_LIMIT && display_on && !keep_awake
 }
 
 /// Whether any program is keeping the display on. System-wide: Windows doesn't
@@ -416,6 +423,14 @@ fn run(ready: mpsc::Sender<u32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_under_our_keep_awake_is_not_watching() {
+        assert!(watching(IDLE_LIMIT, true, false));
+        assert!(!watching(IDLE_LIMIT, true, true));
+        assert!(!watching(IDLE_LIMIT, false, false));
+        assert!(!watching(0.0, true, false));
+    }
 
     #[test]
     fn shell_surfaces_are_not_apps() {
