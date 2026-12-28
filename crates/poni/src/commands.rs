@@ -246,6 +246,7 @@ pub enum Command {
     GetCities(String),
     /// Notifications.
     Notify(NotifyCmd),
+    Calendar(crate::pages::calendars::CalendarCmd),
     Usage(UsageCmd),
     /// The Downloads page (`pages::downloads`).
     Download(DownloadCmd),

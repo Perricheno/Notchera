@@ -201,6 +201,8 @@ pub enum AppEvent {
     FpsAccess(crate::state::FpsAccess),
     /// Phone drop's server: a phone opened the page, asked, sent, gave up.
     Phone(poni_core::phonedrop::Event),
+    /// One calendar link read (services/calendars.rs).
+    Calendar(crate::services::calendars::Done),
     /// Paired phones: pairing done, the list changed, files from a phone.
     Paired(poni_core::pairdrop::MeetEvent),
     Oyenza(OyenzaEvent),

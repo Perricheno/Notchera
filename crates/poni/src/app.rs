@@ -532,6 +532,7 @@ pub struct App {
     /// Session locked / display off: pause ambient animation.
     locked: bool,
     display_off: bool,
+    calendars: calendars::State,
     tray_retries: u32,
     /// Content of the previous mode, fading out while the outline morphs:
     /// (mode, start time, its geometry, the opacity it fades from).
@@ -766,6 +767,7 @@ impl App {
             page_switch_t: 0.0,
             locked: false,
             display_off: false,
+            calendars: Default::default(),
             tray_retries: 0,
             outgoing: None,
             page_anim: None,
@@ -823,6 +825,7 @@ impl App {
                 self.notes_restore();
             }
             services::screentime::start();
+            self.calendars_start();
             self.try_add_tray();
             services::power::register_session(self.helper);
             if !crate::autostart::packaged() {
@@ -1525,6 +1528,7 @@ impl App {
                 self.set_stocks_watch();
                 self.set_usage_watch();
                 self.update_due();
+                self.calendars_tick();
                 self.request_frame();
                 Some(LRESULT(1))
             }
@@ -1539,6 +1543,7 @@ impl App {
                 self.set_stocks_watch();
                 self.set_usage_watch();
                 self.update_due();
+                self.calendars_tick();
                 self.request_frame();
                 Some(LRESULT(0))
             }
@@ -1780,6 +1785,11 @@ impl App {
                 self.paint_settings(deferred);
                 None
             }
+            WM_CHAR | WM_KEYDOWN if w.view.input.focused.is_some() && w.view.section == Section::Calendar => {
+                calendars::settings_key(&mut w.view.input, self.hwnd, msg, wp);
+                self.paint_settings(deferred);
+                Some(LRESULT(0))
+            }
             WM_KEYDOWN => {
                 let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
                 if wp.0 == VK_ESCAPE.0 as usize || (ctrl && wp.0 == b'W' as usize) {
@@ -1887,6 +1897,7 @@ impl App {
             TIMER_MINUTE => {
                 self.schedule_minute_timer();
                 self.close_idle_phone();
+                self.calendars_tick();
             }
             TIMER_TRAY => {
                 unsafe {
@@ -2558,6 +2569,7 @@ impl App {
         // pill catches up then, as nothing else of it moves on its own.
         let unseen = matches!(ev, AppEvent::Download { line: poni_core::ytdlp::Line::Progress { .. }, .. }) && (self.locked || self.display_off);
         match ev {
+            AppEvent::Calendar(done) => self.calendar_done(done),
             AppEvent::Backdrop => {
                 if self.glass.on_backdrop(self.hwnd, &mut self.gfx) {
                     self.request_frame();
@@ -4969,6 +4981,7 @@ impl App {
                 Command::Collapse => self.collapse(),
                 Command::Play(s) => services::sound::play(s),
                 Command::OpenUrl(u) => shell::open(&u),
+                Command::Calendar(c) => self.calendar_cmd(c),
                 Command::OpenAccount => {
                     shell::open(poni_core::oyenza::ACCOUNT_PAGE);
                     self.st.await_pro();
@@ -5847,6 +5860,8 @@ mod keys;
 mod touch;
 
 // The Downloads page's commands and yt-dlp's reports.
+#[path = "app_calendars.rs"]
+mod calendars;
 #[path = "app_downloads.rs"]
 mod downloads;
 

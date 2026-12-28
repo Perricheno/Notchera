@@ -859,6 +859,8 @@ pub struct AppState {
     pub ielts: poni_core::ielts::Coach,
     /// The Notes page's meeting (the Meeting notes add-on).
     pub notes: poni_core::notes::Taker,
+    /// Calendar links: Settings' rows, and the events for the Today page.
+    pub calendars: crate::pages::calendars::Calendars,
     /// Side effects requested during the frame.
     pub cmds: Vec<Command>,
 }
@@ -941,6 +943,7 @@ impl AppState {
             usage: UsageState::default(),
             ielts: Default::default(),
             notes: Default::default(),
+            calendars: Default::default(),
             cmds: Vec::new(),
         };
         // A list from a hand-edited file keeps to codes, each once, ten at most.

@@ -11,6 +11,7 @@
 
 pub mod addons;
 pub mod caffeine;
+pub mod calendars;
 pub mod card;
 #[cfg(windows)]
 pub mod control;

@@ -3329,6 +3329,8 @@ impl SelfTest {
                 // then General and Appearance light.
                 let mut list: Vec<_> = crate::settings_window::sections(&app.st).into_iter().map(|s| (s, false)).collect();
                 list.extend([(crate::settings_window::Section::General, true), (crate::settings_window::Section::Appearance, true)]);
+                // Calendar with nothing added yet, light.
+                list.push((crate::settings_window::Section::Calendar, true));
                 // AI usage takes Studio Pro: its section as an account with Pro has it.
                 let ai = crate::settings_window::Section::Ai;
                 if !list.contains(&(ai, false)) {
@@ -3351,7 +3353,12 @@ impl SelfTest {
                             app.st.addons.insert(PRAYER_TIMES.id, AddonStatus::Ready);
                             app.st.prayer.places.get_or_insert_with(|| std::sync::Arc::new(PlaceList::parse(SAMPLE_PLACES).expect("sample places")));
                         }
+                        // Invented calendars (dark); none (light).
+                        let calendars_was = (section == crate::settings_window::Section::Calendar).then(|| std::mem::replace(&mut app.st.calendars, sample_calendars(!light, app.st.unix)));
                         let (w, h, px) = app.selftest_settings_shot(section, light);
+                        if let Some(was) = calendars_was {
+                            app.st.calendars = was;
+                        }
                         (app.st.oyenza.link, app.st.oyenza.pro) = was;
                         if section == prayer {
                             match prayer_was.0 {
@@ -5457,6 +5464,25 @@ fn backdrop_dip(dark: bool, x: f32, y: f32) -> [u8; 3] {
     c
 }
 
+/// Made-up calendars for the Settings window's pictures: nothing is read.
+fn sample_calendars(some: bool, now: i64) -> crate::pages::calendars::Calendars {
+    use crate::pages::calendars::{CalRow, Calendars};
+    let row = |id, name: &str, colour, host: &str, updated, error: Option<&str>, events| CalRow {
+        id,
+        name: name.into(),
+        colour,
+        masked: poni_core::callink::mask(&format!("https://{host}/private")),
+        updated,
+        error: error.map(str::to_string),
+        busy: false,
+        events,
+    };
+    let rows = vec![
+        row(1, "Work", 0, "calendar.example.com", Some(now - 420), None, 23),
+        row(2, "Family", 4, "p01-caldav.example.net", Some(now - 7200), Some("Couldn't reach the calendar. Check the internet connection."), 4),
+    ];
+    Calendars { rows: if some { rows } else { Vec::new() }, ..Calendars::default() }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

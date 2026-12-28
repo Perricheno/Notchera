@@ -358,7 +358,7 @@ fn read_body(content: &IHttpContent, deadline: Instant) -> Result<String, FetchE
     Ok(decode_body(&bytes))
 }
 
-fn buffer_bytes(buf: &IBuffer) -> Result<Vec<u8>, FetchError> {
+pub(super) fn buffer_bytes(buf: &IBuffer) -> Result<Vec<u8>, FetchError> {
     let len = buf.Length().map_err(|e| other("unreadable response body", &e))?;
     if len == 0 {
         return Ok(Vec::new());
@@ -371,7 +371,7 @@ fn buffer_bytes(buf: &IBuffer) -> Result<Vec<u8>, FetchError> {
     Ok(bytes)
 }
 
-fn header(resp: &HttpResponseMessage, name: &str) -> Option<String> {
+pub(super) fn header(resp: &HttpResponseMessage, name: &str) -> Option<String> {
     let headers = resp.Headers().ok()?;
     let key = HSTRING::from(name);
     // `Lookup` fails on a missing key, so ask first.
@@ -382,7 +382,7 @@ fn header(resp: &HttpResponseMessage, name: &str) -> Option<String> {
 }
 
 /// Block until `op` finishes or `deadline` passes (then cancel it).
-fn wait<T, P>(op: &IAsyncOperationWithProgress<T, P>, deadline: Instant) -> Result<T, FetchError>
+pub(super) fn wait<T, P>(op: &IAsyncOperationWithProgress<T, P>, deadline: Instant) -> Result<T, FetchError>
 where
     T: RuntimeType + 'static,
     P: RuntimeType + 'static,
@@ -413,7 +413,7 @@ where
     }
 }
 
-fn classify(e: windows::core::Error) -> FetchError {
+pub(super) fn classify(e: windows::core::Error) -> FetchError {
     let code = e.code().0 as u32;
     // WinINet / WinHTTP errors are Win32 codes 12001..=12199 (HRESULT 0x80072EE1..).
     let win32 = if code & 0xFFFF_0000 == 0x8007_0000 { code & 0xFFFF } else { 0 };
