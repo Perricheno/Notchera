@@ -122,7 +122,7 @@ An espresso drink is its shots times the beans' mg per shot. A shot is about 30 
 
 Your drinks and the add-on's settings stay on your computer, and nothing about them is sent anywhere: the add-on makes no request at all.
 
-- **Drinks:** `data.json`, under `caffeine`, in `%APPDATA%\Poni\` on Windows and `~/Library/Application Support/Poni/` on a Mac. For each drink: its kind, its shots or servings, the beans, the time, its mg and, for Your own, the name you typed. It keeps the last 14 days, at most 400 drinks; older ones are dropped as new ones come in.
+- **Drinks:** `data.json`, under `caffeine`, in `%APPDATA%\Notchera\` on Windows and `~/Library/Application Support/Notchera/` on a Mac. For each drink: its kind, its shots or servings, the beans, the time, its mg and, for Your own, the name you typed. It keeps the last 14 days, at most 400 drinks; older ones are dropped as new ones come in.
 - **Settings:** `settings.json` in the same folder, under `caffeine`: `bedtime` (minutes after midnight), `half_life` (hours), `bed_limit_mg`, `day_limit_mg`, `remind`, and `bean`, the beans the picker starts with.
 - **Switched off**, there's no Caffeine tab and no reminder, and nothing of the add-on runs. The drinks stay in `data.json`.
 

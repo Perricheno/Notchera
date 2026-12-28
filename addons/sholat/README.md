@@ -6,7 +6,7 @@ them. The code that works out the times (`crates/poni-core/src/prayer/`) is
 part of poni.exe and stays asleep until the add-on is on.
 
 The files are published, byte for byte, on the pre-release
-[`addon-sholat-3`](https://github.com/lucacadalora/oyenza-studio/releases/tag/addon-sholat-3).
+`addon-sholat-3` (address in `poni_core::addons::RELEASES`).
 Each one's size and SHA-256 are built into the app (`poni_core::addons`),
 and `cargo test -p poni-core addons` checks that they match the files here.
 Changing a file means a new tag (`addon-sholat-4`), new numbers in
@@ -45,7 +45,7 @@ never shipped.
 
 Cities outside Indonesia aren't in the add-on. The place picker looks them
 up online as you type, one small file at a time from the website
-(`site/places/1/`, built by `tools/make_world_places.py` from GeoNames, CC BY
+(`site/places/1/` in this repository, built by `tools/make_world_places.py` from GeoNames, CC BY
 4.0), and settings keep only the city picked, with its clock, so its times
 need nothing online afterwards.
 
@@ -58,7 +58,7 @@ need nothing online afterwards.
   exact, and every miss sits within seconds of a minute boundary.
 - Kanwil Kemenag Jawa Tengah's Ramadan 1447 H schedule for Kota Semarang,
   21 times, all exact.
-- Oyen Umroh's prayer engine (adhan-js with the same rules) on 18,225
+- A second prayer engine (adhan-js with the same rules) on 18,225
   place-days from 2026 to 2075, all identical to the minute.
 - adhan-js itself on 47 cities abroad (each country's method, Hanafi Ashar
   where the list says so), every 9 days of 2026 and 2027: identical to the

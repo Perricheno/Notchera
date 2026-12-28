@@ -6,9 +6,8 @@ The Downloader takes yt-dlp.exe and qjs.exe on Windows, and yt-dlp_macos on
 the Mac, from their own GitHub releases, unchanged, and keeps each only if
 its size and SHA-256 are the ones built into the app (`DOWNLOADER_WINDOWS`
 and `DOWNLOADER_MAC` in crates/poni-core/src/addons.rs). yt-dlp ships
-fixes most weeks, as sites (YouTube most of all) keep changing, so the
-Downloader pins workflow (.github/workflows/ytdlp-pin.yml) runs this every
-week and opens a pull request when the pin moves (docs/downloader-pins.md).
+fixes most weeks, as sites (YouTube most of all) keep changing, so run
+this now and then (docs/downloader-pins.md).
 
 It reads the tool's latest release from the GitHub API and takes the file's
 size from there, and its SHA-256 from two places that must agree:
@@ -80,7 +79,7 @@ def die(msg):
 def fetch(url, accept="application/vnd.github+json"):
     """GET with a few tries: GitHub's API hiccups now and then. The token goes
     to the API only, not on to the host a download is sent to."""
-    req = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": "oyenza-studio-downloader-pins"})
+    req = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": "notchera-downloader-pins"})
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if token and url.startswith("https://api.github.com/"):
         req.add_unredirected_header("Authorization", "Bearer " + token)
