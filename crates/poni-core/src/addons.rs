@@ -264,7 +264,7 @@ pub const DOWNLOADER_WINDOWS: Addon = Addon {
         },
         // tools/build-ffmpeg-min.sh's build (FFmpeg 9.0.2, the same bytes every time).
         AddonFile { name: "ffmpeg.exe", size: 2_298_880, sha256: "8a42638bc2c9bed20670a3e89ccb7117345a941e245d8151aa60066cac0b3993", url: None },
-        AddonFile { name: "NOTICE.txt", size: 32_590, sha256: "43412c9997f116c979ffb9dd639d1c4908c911896e6ac6b2a5205b19a0bf7cc0", url: None },
+        AddonFile { name: "NOTICE.txt", size: 32_585, sha256: "f83c660380356f370b2319cf09e9af544b92cf279fdc8499d7a3fddca4e094b1", url: None },
     ],
 };
 
@@ -287,7 +287,7 @@ pub const DOWNLOADER_MAC: Addon = Addon {
         // mac.yml's downloader-tools job (QuickJS-ng v0.17.0; FFmpeg 9.0.2, tools/build-ffmpeg-min.sh darwin).
         AddonFile { name: "qjs", size: 2_456_496, sha256: "d4526ffc81f4251e7e835d789a441e367b03ba1700bd111e9ce1a1a5bec0134a", url: None },
         AddonFile { name: "ffmpeg", size: 4_307_968, sha256: "fb47d9aa82cf1e61aa49b54d1989fffef98571d1cec3d0f9a5133e0b63468724", url: None },
-        AddonFile { name: "NOTICE.txt", size: 33_019, sha256: "48dedef4bca7555149069fb380b69f7b44daf8edbe9c90a9358e15544ffb8628", url: None },
+        AddonFile { name: "NOTICE.txt", size: 33_014, sha256: "a21c951a8a263f036c136b72919d9c1dbbc46ea1a248f0e156d97ae8ddcd37e6", url: None },
     ],
     ..DOWNLOADER_WINDOWS
 };

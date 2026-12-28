@@ -22,8 +22,8 @@ qjs
 ffmpeg
   A minimal build of FFmpeg 9.0.2, which yt-dlp runs to join a video's
   picture and sound into one file: the same build as the Windows add-on's
-  ffmpeg.exe, for Apple silicon and Intel and macOS 14 and later. Oyenza
-  Studio builds it from FFmpeg's source with tools/build-ffmpeg-min.sh (its
+  ffmpeg.exe, for Apple silicon and Intel and macOS 14 and later. Notchera
+  builds it from FFmpeg's source with tools/build-ffmpeg-min.sh (its
   darwin target) and publishes it with this file, under the LGPL v2.1 or
   later (below). addons/downloader/FFMPEG.md in
   https://github.com/Perricheno/Notchera says what is in it and how
