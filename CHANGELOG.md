@@ -1,0 +1,15 @@
+# Changelog
+
+## 0.1.0
+
+First Notchera release. Notchera starts from Oyenza Studio (MIT) and changes this:
+
+- **Control page:** Wi-Fi, Bluetooth, sound, brightness, theme, keep awake and one-tap actions.
+- **Terminal page:** PowerShell in the island, with a button for Claude Code.
+- **Screen time page:** time per app, today and over seven days. Time kept awake without input is not counted.
+- **Arrow keys and touch** to move between pages and open or close the island.
+- **New icons and a new logo.**
+- **Meeting recorder:** your microphone and the PC's sound in one file, saved on your PC.
+- **No account.** The Oyenza account, Pro, the cat and everything that needed Oyenza's server are removed.
+- **No update checks** for now.
+- **New name:** the app is `notchera.exe` and keeps its data in `%APPDATA%\Notchera`. If Oyenza Studio was used on this PC, its settings, tasks and screen time are copied on first start (the old folder stays) and its Start with Windows entry is moved to Notchera.

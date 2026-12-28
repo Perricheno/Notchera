@@ -940,7 +940,11 @@ impl Worker {
         }
         self.art.hash = Some(hash);
         match crate::services::imaging::decode_bytes(&bytes, ART_MAX_PX) {
-            Ok(img) => self.sink.send(AppEvent::MediaArt { track_key: key.to_string(), art: Some(img) }),
+            Ok(img) => {
+                // Here, off the UI thread.
+                img.light_palette();
+                self.sink.send(AppEvent::MediaArt { track_key: key.to_string(), art: Some(img) });
+            }
             Err(e) => crate::pwarn!("media: album art could not be decoded ({e})"),
         }
     }

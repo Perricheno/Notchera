@@ -50,6 +50,8 @@ mod pages;
 #[cfg(any(windows, target_os = "macos"))]
 mod pill;
 #[cfg(windows)]
+mod music_light;
+#[cfg(windows)]
 mod paths;
 #[cfg(any(windows, target_os = "macos"))]
 mod png;

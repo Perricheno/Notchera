@@ -35,6 +35,19 @@ pub enum ClosedSize {
     Large,
 }
 
+/// The light along the open island's bottom edge on the Music page, in the
+/// album cover's colours (Classic and Pill themes).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MusicLight {
+    /// A soft light with a gently swelling top edge.
+    #[default]
+    Glow,
+    /// Thin glowing lines with translucent fills between them.
+    Waves,
+    Off,
+}
+
 /// The accent colour: the theme's own (Windows' accent in most themes), or one
 /// picked from a small palette.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -170,6 +183,8 @@ pub struct Settings {
     /// The open island's corner radius.
     pub corner_radius: f32,
     pub accent: AccentChoice,
+    /// The Music page's light. Missing in older files: Glow.
+    pub music_light: MusicLight,
     /// The island's background (1 = solid; the Glass theme has its own).
     pub background_opacity: f32,
     /// Tabs in the order picked, by page key ([`ordered`]). Empty: the default.
@@ -370,6 +385,7 @@ impl Default for Settings {
             closed_extra_h: 0.0,
             corner_radius: CORNER_RADIUS,
             accent: AccentChoice::Theme,
+            music_light: MusicLight::Glow,
             background_opacity: 1.0,
             tab_order: Vec::new(),
             use_24h: true,
@@ -649,6 +665,15 @@ mod tests {
             let back: Settings = serde_json::from_str(&j).unwrap();
             assert_eq!(back.sanitized().closed_size, size);
         }
+    }
+
+    #[test]
+    fn music_light_is_glow_until_picked() {
+        assert_eq!(Settings::default().music_light, MusicLight::Glow);
+        let old: Settings = serde_json::from_str(r#"{"settings_version":5}"#).unwrap();
+        assert_eq!(old.sanitized().music_light, MusicLight::Glow);
+        let picked: Settings = serde_json::from_str(r#"{"music_light":"waves"}"#).unwrap();
+        assert_eq!(picked.music_light, MusicLight::Waves);
     }
 
     #[test]

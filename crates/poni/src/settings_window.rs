@@ -30,7 +30,7 @@ use crate::ui::{wid, wid_n, CursorKind, Hit, Input, MouseButton, PillStyle, Ui, 
 use crate::version::VERSION;
 use poni_core::caffeine;
 use poni_core::geom::{palette, Color, Point, Rect};
-use poni_core::settings::{self as prefs, AccentChoice, ClosedSize, IdleStyle, MonitorChoice, PrayerFollow, PrayerSound, Theme};
+use poni_core::settings::{self as prefs, AccentChoice, ClosedSize, IdleStyle, MonitorChoice, MusicLight, PrayerFollow, PrayerSound, Theme};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -300,6 +300,7 @@ pub enum Key {
     ClosedHeight,
     CornerRadius,
     Accent,
+    MusicLight,
     Opacity,
     ResetAppearance,
     /// A tab's place in the row.
@@ -438,12 +439,18 @@ fn appearance_rows(s: &prefs::Settings) -> Vec<Item> {
     }
     rows.push(slider(Key::CornerRadius, "Corner radius", Some("How round the island is"), s.corner_radius, prefs::CORNER_RADIUS_RANGE, format!("{:.0}", s.corner_radius)));
     rows.push(item(Key::Accent, "Accent colour", None, Ctl::Stepper(s.accent.name().to_string())));
+    // Drawn on the plain black island only.
+    if matches!(s.theme, Theme::Classic | Theme::Pill) {
+        rows.push(item(Key::MusicLight, "Music light", Some("The album's colours on the Music page"), Ctl::Choice(names(&MUSIC_LIGHTS), chosen(&MUSIC_LIGHTS, s.music_light))));
+    }
     if s.theme != Theme::Glass {
         rows.push(slider(Key::Opacity, "Background opacity", None, s.background_opacity, prefs::OPACITY_RANGE, format!("{:.0} %", s.background_opacity * 100.0)));
     }
     rows.push(item(Key::ResetAppearance, "Reset appearance", Some("Sizes, corners, colour and opacity"), Ctl::Button("Reset")));
     rows
 }
+
+const MUSIC_LIGHTS: [(MusicLight, &str); 3] = [(MusicLight::Glow, "Glow"), (MusicLight::Waves, "Waves"), (MusicLight::Off, "Off")];
 
 const DISPLAYS: [(MonitorChoice, &str); 2] = [(MonitorChoice::Primary, "Main display"), (MonitorChoice::Cursor, "Under the pointer")];
 const FULLSCREEN: [(bool, &str); 2] = [(true, "Hide"), (false, "Stay on top")];
@@ -836,6 +843,10 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
         }
         Key::ClosedSize => match act {
             Act::Pick(i) if i < CLOSED_SIZES.len() => s.closed_size = CLOSED_SIZES[i].0,
+            _ => return,
+        },
+        Key::MusicLight => match act {
+            Act::Pick(i) if i < MUSIC_LIGHTS.len() => s.music_light = MUSIC_LIGHTS[i].0,
             _ => return,
         },
         Key::ClosedWidth | Key::ClosedHeight | Key::CornerRadius | Key::Opacity => {
@@ -2312,6 +2323,18 @@ mod tests {
         // room for the widest island drawn on it with air either side.
         assert!(cards[0].w - 24.0 >= THEME_LINE_W);
         assert!(cards[0].w - 20.0 >= DIORAMA_CARD_W + 2.0 * 16.0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_music_light_is_picked_in_appearance() {
+        let mut st = state();
+        let picked = |st: &AppState| row(Section::Appearance, st, Key::MusicLight).map(|i| i.ctl);
+        assert_eq!(picked(&st), Some(Ctl::Choice(names(&MUSIC_LIGHTS), Some(0))));
+        apply(&mut st, Key::MusicLight, Act::Pick(1));
+        assert_eq!(st.settings.music_light, MusicLight::Waves);
+        st.settings.theme = Theme::Glass;
+        assert_eq!(picked(&st), None);
     }
 
     #[test]
