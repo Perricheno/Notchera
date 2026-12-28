@@ -46,7 +46,7 @@ const BADGE_ONE_LINE: f32 = 24.0;
 /// Between the name and the line after it, on a one-line row.
 const LINE_GAP: f32 = 10.0;
 /// The add-ons this app has, in the page's order: all of them, on Windows
-/// and on the Mac (whose Prayer times use macOS's location and sounds).
+/// and on the Mac (whose Sun & weather uses macOS's location).
 pub const OFFERED: &[&Addon] = &addons::ALL;
 /// The lines name the Mac ("on this Mac") and leave out Windows' reasons.
 const MAC: bool = cfg!(target_os = "macos");
@@ -92,7 +92,7 @@ fn status(st: &AppState, a: &Addon) -> Status {
 /// Each add-on's icon on its badge.
 fn icon(a: &Addon) -> Icon {
     match a.id {
-        "sholat" => Icon::Moon,
+        "weather" => Icon::Sun,
         "ja" => Icon::Lyrics,
         "script" => Icon::Script,
         "system" => Icon::Gauge,

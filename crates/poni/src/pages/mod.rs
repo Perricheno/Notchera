@@ -22,7 +22,6 @@ pub mod media;
 #[cfg(windows)]
 pub mod meeting;
 pub mod notifications;
-pub mod prayer;
 pub mod record;
 #[cfg(windows)]
 pub mod screentime;
@@ -35,6 +34,8 @@ pub mod tasks;
 pub mod terminal;
 pub mod today;
 pub mod usage;
+pub mod weather;
+pub(crate) mod weather_art;
 
 use crate::commands::Command;
 use crate::gfx::{TextStyle, Weight};
@@ -88,8 +89,8 @@ pub enum PageKind {
     /// Screen recording with the recorder app, while its add-on is on
     /// ([`tabs`]): what to record, then the recording under way.
     Record,
-    /// Prayer times, while that add-on is on ([`tabs`]).
-    Prayer,
+    /// Sun & weather, while that add-on is on ([`tabs`]).
+    Weather,
     /// The day's caffeine, while the Caffeine add-on is on ([`tabs`]).
     Caffeine,
     /// Links to save as video or sound, while the Downloader add-on is on ([`tabs`]).
@@ -122,7 +123,7 @@ impl PageKind {
         PageKind::System,
         PageKind::Script,
         PageKind::Record,
-        PageKind::Prayer,
+        PageKind::Weather,
         PageKind::Caffeine,
         PageKind::Downloads,
         PageKind::Notifications,
@@ -146,7 +147,7 @@ impl PageKind {
             PageKind::System => "system",
             PageKind::Script => "script",
             PageKind::Record => "record",
-            PageKind::Prayer => "prayer",
+            PageKind::Weather => "weather",
             PageKind::Caffeine => "caffeine",
             PageKind::Downloads => "downloads",
             PageKind::Notifications => "notifications",
@@ -157,7 +158,12 @@ impl PageKind {
 
     pub fn from_key(s: &str) -> PageKind {
         // Health took the Water page's place in the tab row.
-        let s = if s.trim().eq_ignore_ascii_case("water") { "health" } else { s.trim() };
+        // And Sun & weather the one an earlier add-on had (`settings::OLD_TAB`).
+        let s = match s.trim() {
+            s if s.eq_ignore_ascii_case("water") => "health",
+            s if s.eq_ignore_ascii_case(poni_core::settings::OLD_TAB) => "weather",
+            s => s,
+        };
         Self::ALL.into_iter().find(|p| p.key().eq_ignore_ascii_case(s)).unwrap_or(PageKind::Media)
     }
 
@@ -177,7 +183,7 @@ impl PageKind {
             PageKind::System => "System",
             PageKind::Script => "Script",
             PageKind::Record => "Record",
-            PageKind::Prayer => "Prayer",
+            PageKind::Weather => "Weather",
             PageKind::Caffeine => "Caffeine",
             PageKind::Downloads => "Downloads",
             PageKind::Notifications => "Notifications",
@@ -202,7 +208,7 @@ impl PageKind {
             PageKind::System => Icon::Gauge,
             PageKind::Script => Icon::Script,
             PageKind::Record => Icon::Recorder,
-            PageKind::Prayer => Icon::Moon,
+            PageKind::Weather => Icon::Sun,
             PageKind::Caffeine => Icon::Coffee,
             PageKind::Downloads => Icon::Download,
             PageKind::Notifications => Icon::Bell,
@@ -332,7 +338,7 @@ fn row(st: &AppState, open: Option<PageKind>) -> Vec<PageKind> {
             PageKind::System => st.system_on(),
             PageKind::Health => st.health_on(),
             PageKind::Meeting => st.meeting_on(),
-            PageKind::Prayer => st.prayer_on(),
+            PageKind::Weather => st.weather_on(),
             PageKind::Script => st.script_on(),
             PageKind::Caffeine => st.caffeine_on(),
             PageKind::Downloads => st.downloader_on(),
@@ -378,7 +384,7 @@ pub fn content_height(p: PageKind, st: &AppState) -> f32 {
         PageKind::Meeting => 0.0,
         PageKind::Script => script::height(st),
         PageKind::Record => record::height(st),
-        PageKind::Prayer => prayer::height(st),
+        PageKind::Weather => weather::height(st),
         PageKind::Caffeine => caffeine::height(st),
         PageKind::Downloads => downloads::height(st),
         PageKind::Notifications => notifications::height(st),
@@ -406,7 +412,7 @@ pub fn next_wake(page: PageKind, st: &AppState) -> Option<f64> {
         PageKind::Shelf => shelf::next_wake(st),
         PageKind::Script => script::next_wake(st),
         PageKind::Record => record::next_wake(st),
-        PageKind::Prayer => prayer::next_wake(st),
+        PageKind::Weather => weather::next_wake(st),
         PageKind::Downloads => downloads::next_wake(st),
         _ => None,
     }
@@ -532,7 +538,7 @@ pub(crate) fn draw_page(ui: &mut Ui, st: &mut AppState, area: Rect, page: PageKi
         PageKind::Meeting => {}
         PageKind::Script => script::draw(ui, st, area),
         PageKind::Record => record::draw(ui, st, area),
-        PageKind::Prayer => prayer::draw(ui, st, area),
+        PageKind::Weather => weather::draw(ui, st, area),
         PageKind::Caffeine => caffeine::draw(ui, st, area),
         PageKind::Downloads => downloads::draw(ui, st, area),
         PageKind::Notifications => notifications::draw(ui, st, area),
@@ -1073,18 +1079,14 @@ mod tests {
     }
 
     #[test]
-    fn prayer_has_a_tab_only_while_its_add_on_is_on_and_ready() {
-        let mut st = state();
-        assert!(!tabs(&st).contains(&PageKind::Prayer));
-        st.addons.insert("sholat", poni_core::addons::Status::Ready);
-        assert!(!tabs(&st).contains(&PageKind::Prayer), "no places read yet");
-        let list = poni_core::prayer::PlaceList::parse(r#"{"places":[]}"#).unwrap();
-        st.prayer.places = Some(std::sync::Arc::new(list));
+    fn weather_has_a_tab_only_while_its_add_on_is_on() {
+        let mut st = AppState::new(Default::default(), Default::default());
+        assert!(!tabs(&st).contains(&PageKind::Weather));
+        st.addons.insert(poni_core::addons::WEATHER.id, poni_core::addons::Status::Ready);
         let row = tabs(&st);
-        assert_eq!(&row[row.len() - 2..], &[PageKind::Prayer, PageKind::Addons]);
-        assert!(content_height(PageKind::Prayer, &st) <= content_height(PageKind::Tasks, &st));
-        st.addons.insert("sholat", poni_core::addons::Status::Downloading { done: 1, total: 2 });
-        assert!(!tabs(&st).contains(&PageKind::Prayer));
+        assert_eq!(&row[row.len() - 2..], &[PageKind::Weather, PageKind::Addons]);
+        // The tab that was there before comes back as this one.
+        assert_eq!(PageKind::from_key(poni_core::settings::OLD_TAB), PageKind::Weather);
     }
 
     #[test]

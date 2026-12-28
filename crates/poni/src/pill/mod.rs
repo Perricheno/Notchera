@@ -16,7 +16,7 @@
 //!
 //! One module per surface: [`idle`] (the resting pill), [`status`] (the
 //! resting pill under the pointer), [`media`] (music, collapsed), [`lyric`]
-//! (the line being sung, for the music pill), [`live`] (timer, prayer,
+//! (the line being sung, for the music pill), [`live`] (timer,
 //! game), [`hud`] (volume, charging, Bluetooth), [`notice`], [`expanded`]
 //! (the open card's frame and header), [`music`] (the open Music page) and
 //! [`motion`] (how the floating shape moves).

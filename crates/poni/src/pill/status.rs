@@ -15,7 +15,7 @@ use crate::icons::Icon;
 use crate::island::Geom;
 use crate::state::AppState;
 use crate::ui::Ui;
-use poni_core::datetime::{fmt_clock, fmt_date_short};
+use poni_core::datetime::{fmt_date_short};
 use poni_core::geom::{palette, Color, Rect};
 use poni_core::settings::{IdleStyle, Theme};
 use std::cell::Cell;
@@ -90,7 +90,7 @@ pub fn geom(st: &AppState) -> Option<Geom> {
 /// stretched bar looks better than a squeezed one for its first frame).
 fn estimate(st: &AppState) -> f32 {
     let chars = |s: &str| s.chars().count() as f32 * 7.6;
-    let text = chars(&fmt_date_short(&st.local)) + DATE_GAP + chars(&fmt_clock(&st.local, st.settings.use_24h));
+    let text = chars(&fmt_date_short(&st.local)) + DATE_GAP + chars(&st.idle_clock());
     let right = if st.power.has_battery { PCT_GAP + chars("100%") + BATT_GAP + BATT_W + BATT_END } else { end_inset(H) };
     even(left_w(st, H) + text + 2.0 * CHIP_PAD + right)
 }
@@ -122,7 +122,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect) -> bool {
     let cy = body.center().y;
     let ts = text_style();
     let date = fmt_date_short(&st.local);
-    let time = fmt_clock(&st.local, st.settings.use_24h);
+    let time = st.idle_clock();
     let (dw, _) = ui.c.measure(&date, &ts, 400.0);
     let (tw, _) = ui.c.measure(&time, &ts, 400.0);
     let chip_w = (dw + DATE_GAP + tw + 2.0 * CHIP_PAD).ceil();

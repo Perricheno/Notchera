@@ -4,7 +4,7 @@
 //! `caffeine::REMIND_BEFORE` (30) minutes before the usual drink's last call
 //! (`caffeine::reminder_at`), in the words of `caffeine::reminder_text`. A
 //! click on it opens the Caffeine tab. Both apps keep one [`Reminder`] and
-//! look at it in every tick, after Prayer times' moments.
+//! look at it in every tick, after the pop-ups that don't wait.
 //!
 //! Costs at rest: nothing of its own. It rides the wakes the app has anyway
 //! (each frame, and the minute's tick the clock wakes for), and the app's
@@ -306,11 +306,11 @@ mod tests {
         let due = reminder(&st);
         let mut r = Reminder::default();
         r.tick(&mut st, true);
-        // A prayer's time came at the same minute: its notice stays up.
+        // Another notice came at the same minute: it stays up.
         set_clock(&mut st, due, 0);
-        st.notify(Icon::Moon, palette::BLUE, "Ashar", "15:12", 60.0, None);
+        st.notify(Icon::Moon, palette::BLUE, "Sunset", "15:12", 60.0, None);
         assert!(!r.tick(&mut st, true));
-        assert_eq!(st.notice.as_ref().map(|n| n.title.as_str()), Some("Ashar"));
+        assert_eq!(st.notice.as_ref().map(|n| n.title.as_str()), Some("Sunset"));
         // Gone a minute later: the reminder takes its place.
         st.notice = None;
         set_clock(&mut st, due + 1, 5);

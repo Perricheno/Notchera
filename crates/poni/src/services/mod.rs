@@ -2,7 +2,6 @@
 //! [`EventSink`]; a failing service is logged and skipped, never fatal.
 
 pub mod addons;
-pub mod adzan;
 pub mod applemusic;
 pub mod applemusic_ui;
 pub mod audio;
@@ -11,7 +10,6 @@ pub mod bluetooth;
 pub mod clipboard;
 pub mod frames;
 pub mod fullscreen;
-pub mod cities;
 pub mod downloader;
 #[cfg(test)]
 mod downloader_live;
@@ -212,3 +210,4 @@ pub fn system_accent() -> Option<Color> {
     let c = s.GetColorValue(UIColorType::AccentLight2).ok()?;
     Some(Color::rgba(c.R as f32 / 255.0, c.G as f32 / 255.0, c.B as f32 / 255.0, 1.0).for_island_accent())
 }
+pub mod weather;

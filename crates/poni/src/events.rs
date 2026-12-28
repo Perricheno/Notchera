@@ -168,10 +168,14 @@ pub enum AppEvent {
     Addon { id: &'static str, status: poni_core::addons::Status },
     /// What the update file said (`services::update`).
     Update(crate::services::update::UpdateEvent),
-    /// Where Windows says the PC is (`services::location`), for prayer times.
+    /// Where Windows says the PC is (`services::location`), for Sun & weather.
     Located(crate::services::location::Located),
-    /// One of prayer times' online city files (`services::cities`).
-    Cities { file: String, got: Result<poni_core::prayer::World, String> },
+    /// The forecast for a point, or why there is none (`services::weather`).
+    Forecast { lat: f64, lng: f64, got: Result<Box<poni_core::weather::Forecast>, String> },
+    /// The places a search found.
+    Places { query: String, got: Result<Vec<poni_core::weather::openmeteo::Found>, String> },
+    /// The city nearest a location.
+    PlaceName { lat: f64, lng: f64, city: Option<poni_core::places::City> },
     /// One of yt-dlp's lines for download `id` (`services::downloader`).
     Download { id: u64, line: poni_core::ytdlp::Line },
     /// yt-dlp for download `id` ended (`ok`: it exited with 0).
@@ -184,8 +188,7 @@ pub enum AppEvent {
     /// The AI tab's readings, typed keys and
     /// heads-up notices (`services::usage`).
     Usage(crate::services::usage::UsageEvent),
-    /// The adzan finished playing, or couldn't play on.
-    AdzanEnded,
+
     /// Start with Windows is on (true) or off, read for the Settings page.
     Autostart(bool),
     /// Free-form log line from a service thread.

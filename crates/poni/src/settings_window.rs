@@ -1,6 +1,6 @@
 //! The Settings window's content: every setting Notchera has, in a
 //! sidebar of sections (General, Appearance, Island, Music and lyrics,
-//! Pop-ups, Tabs, Add-ons, Focus, Prayer, Caffeine, AI, About), called
+//! Pop-ups, Tabs, Add-ons, Focus, Weather, Caffeine, AI, About), called
 //! Advanced settings. The last row of the island's Settings page (behind
 //! the gear) and the menu's Advanced settings… open it, in a window of its
 //! own: on Windows a borderless one (`settings_host.rs`), on the Mac a real
@@ -31,7 +31,8 @@ use crate::version::VERSION;
 use poni_core::caffeine;
 use poni_core::geom::{palette, Color, Point, Rect};
 use poni_core::mail::CodeShow;
-use poni_core::settings::{self as prefs, AccentChoice, ClosedSize, IdleStyle, MonitorChoice, MusicLight, PrayerFollow, PrayerSound, Theme};
+use poni_core::weather::{TempUnit, WindUnit};
+use poni_core::settings::{self as prefs, AccentChoice, ClosedSize, IdleStyle, MonitorChoice, MusicLight, Theme};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -163,7 +164,7 @@ pub enum Section {
     Tabs,
     Addons,
     Focus,
-    Prayer,
+    Weather,
     Caffeine,
     Ai,
     About,
@@ -180,7 +181,7 @@ impl Section {
         Section::Tabs,
         Section::Addons,
         Section::Focus,
-        Section::Prayer,
+        Section::Weather,
         Section::Caffeine,
         Section::Ai,
         Section::About,
@@ -197,7 +198,7 @@ impl Section {
             Section::Tabs => "Tabs",
             Section::Addons => "Add-ons",
             Section::Focus => "Focus",
-            Section::Prayer => "Prayer times",
+            Section::Weather => "Sun & weather",
             Section::Caffeine => "Caffeine",
             Section::Ai => "AI usage",
             Section::About => "About",
@@ -216,7 +217,7 @@ impl Section {
             Section::Tabs => "tabs",
             Section::Addons => "addons",
             Section::Focus => "focus",
-            Section::Prayer => "prayer",
+            Section::Weather => "weather",
             Section::Caffeine => "caffeine",
             Section::Ai => "ai",
             Section::About => "about",
@@ -234,7 +235,7 @@ impl Section {
             Section::Tabs => Icon::App,
             Section::Addons => Icon::Addons,
             Section::Focus => Icon::Timer,
-            Section::Prayer => Icon::Moon,
+            Section::Weather => Icon::Sun,
             Section::Caffeine => Icon::Coffee,
             Section::Ai => Icon::Ai,
             Section::About => Icon::Gear,
@@ -253,18 +254,18 @@ impl Section {
             Section::Tabs => palette::GREEN,
             Section::Addons => Color::hex(0x0A84FF),
             Section::Focus => palette::ORANGE,
-            Section::Prayer => Color::hex(0x30B0A0),
+            Section::Weather => Color::hex(0x30B0A0),
             Section::Caffeine => Color::hex(0xA2845E),
             Section::Ai => palette::PURPLE,
             Section::About => Color::hex(0x8E8E93),
         }
     }
 
-    /// Prayer times and Caffeine have a section only while their add-ons are
+    /// Sun & weather and Caffeine have a section only while their add-ons are
     /// on, AI usage only while it is on.
     pub fn shown(self, st: &AppState) -> bool {
         match self {
-            Section::Prayer => st.prayer_on(),
+            Section::Weather => st.weather_on(),
             Section::Caffeine => st.caffeine_on(),
             Section::Ai => st.ai_usage_on(),
             // The mail connection is Windows' only for now.
@@ -338,11 +339,12 @@ pub enum Key {
     LongEvery,
     AutoBreaks,
     AutoFocus,
-    PrayerSound,
-    PrayerCountdown,
-    PrayerPause,
-    PrayerFollow,
-    PrayerCalendar,
+    TempUnit,
+    WindUnit,
+    RainNotice,
+    SunNotice,
+    ClosedTemp,
+    WeatherFollow,
     CaffeineBedtime,
     CaffeineHalfLife,
     CaffeineBedLimit,
@@ -472,10 +474,9 @@ const DISPLAYS: [(MonitorChoice, &str); 2] = [(MonitorChoice::Primary, "Main dis
 const FULLSCREEN: [(bool, &str); 2] = [(true, "Hide"), (false, "Stay on top")];
 const CLOSED_SIZES: [(ClosedSize, &str); 3] = [(ClosedSize::Compact, "Compact"), (ClosedSize::Mac, "Mac"), (ClosedSize::Large, "Large")];
 const CODES: [(CodeShow, &str); 3] = [(CodeShow::On, "On"), (CodeShow::Hover, "On hover"), (CodeShow::Off, "Off")];
-const SOUNDS: [(PrayerSound, &str); 3] = [(PrayerSound::Adzan, "Adzan"), (PrayerSound::Tone, "Tone"), (PrayerSound::Silent, "Silent")];
-/// Whose times and Hijri dates (the Prayer page's place picker has the same).
-const FOLLOWS: [(PrayerFollow, &str); 2] = [(PrayerFollow::Kemenag, "Kemenag"), (PrayerFollow::Muhammadiyah, "Muhammadiyah (KHGT)")];
-const THEMES: [(Theme, &str, &str); 4] = [
+/// `None`: as the PC's region has it.
+const TEMPS: [(Option<TempUnit>, &str); 3] = [(None, "Auto"), (Some(TempUnit::Celsius), "\u{b0}C"), (Some(TempUnit::Fahrenheit), "\u{b0}F")];
+const WINDS: [(Option<WindUnit>, &str); 4] = [(None, "Auto"), (Some(WindUnit::Ms), "m/s"), (Some(WindUnit::Kmh), "km/h"), (Some(WindUnit::Mph), "mph")];const THEMES: [(Theme, &str, &str); 4] = [
     (Theme::Classic, "Classic", "A black island at the top edge"),
     (Theme::Glass, "Glass", "Frosted glass over your screen"),
     (Theme::Pill, "Pill", "Floats just below the top edge"),
@@ -707,31 +708,28 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
                 ),
             ]
         }
-        Section::Prayer => {
-            let p = &s.prayer;
-            let countdown = if p.remind_before_min == 0 { "Off".to_string() } else { minutes(p.remind_before_min) };
-            let follow_sub = match p.follow {
-                PrayerFollow::Kemenag => "Kemenag's times, the government's Hijri dates",
-                PrayerFollow::Muhammadiyah => "Majelis Tarjih's times, the KHGT calendar",
-            };
+        Section::Weather => {
+            let w = &s.weather;
             vec![
                 Block::Group(
-                    Some("Times and Hijri dates"),
-                    vec![item(Key::PrayerCalendar, "Follow", Some(follow_sub), Ctl::Choice(names(&FOLLOWS), chosen(&FOLLOWS, p.follow)))],
-                ),
-                Block::Group(
-                    Some("When it's time"),
+                    Some("Units"),
                     vec![
-                        item(Key::PrayerSound, "Sound", Some("Subuh plays the tone"), Ctl::Choice(names(&SOUNDS), chosen(&SOUNDS, p.sound))),
-                        switch(Key::PrayerPause, "Pause music for the adzan", None, p.pause_music),
-                        item(Key::PrayerCountdown, "Countdown before each prayer", Some("On the closed island"), Ctl::Stepper(countdown)),
+                        item(Key::TempUnit, "Temperature", None, Ctl::Choice(names(&TEMPS), chosen(&TEMPS, w.temp))),
+                        item(Key::WindUnit, "Wind", None, Ctl::Choice(names(&WINDS), chosen(&WINDS, w.wind))),
                     ],
                 ),
-                Block::Group(Some("Place"), vec![switch(Key::PrayerFollow, "Follow my location", Some("Windows' location picks the nearest place"), p.follow_location)]),
-                Block::Note("Pick a place by hand on the island's Prayer page."),
+                Block::Group(
+                    Some("On the closed island"),
+                    vec![
+                        switch(Key::RainNotice, "Rain or snow soon", Some("A pop-up when it's about to start"), w.notify_rain),
+                        switch(Key::SunNotice, "Sunrise and sunset", Some("A pop-up as the sun rises and sets"), w.notify_sun),
+                        switch(Key::ClosedTemp, "Temperature beside the clock", None, w.closed_temp),
+                    ],
+                ),
+                Block::Group(Some("Place"), vec![switch(Key::WeatherFollow, "Follow my location", Some("Kept rounded to about 10 km"), w.follow_location)]),
+                Block::Note("Pick a place by hand on the island's Weather page. Weather data by Open-Meteo.com."),
             ]
-        }
-        Section::Ai => {
+        }        Section::Ai => {
             let u = &s.usage;
             let mut rows = vec![switch(Key::AiNotices, "Heads-up notices", Some("When a plan's limit gets close, runs out or comes back"), u.notices)];
             if u.notices {
@@ -959,18 +957,18 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
         Key::LongEvery => s.pomodoro.long_every = (s.pomodoro.long_every as i32 + step).clamp(0, 12) as u32,
         Key::AutoBreaks => s.pomodoro.auto_start_breaks = !s.pomodoro.auto_start_breaks,
         Key::AutoFocus => s.pomodoro.auto_start_focus = !s.pomodoro.auto_start_focus,
-        Key::PrayerSound => match act {
-            Act::Pick(i) if i < SOUNDS.len() => s.prayer.sound = SOUNDS[i].0,
+        Key::TempUnit => match act {
+            Act::Pick(i) if i < TEMPS.len() => s.weather.temp = TEMPS[i].0,
             _ => return,
         },
-        Key::PrayerCountdown => s.prayer.remind_before_min = step_min(s.prayer.remind_before_min, step, 0, 60),
-        Key::PrayerPause => s.prayer.pause_music = !s.prayer.pause_music,
-        Key::PrayerFollow => s.prayer.follow_location = !s.prayer.follow_location,
-        Key::PrayerCalendar => match act {
-            Act::Pick(i) if i < FOLLOWS.len() => s.prayer.follow = FOLLOWS[i].0,
+        Key::WindUnit => match act {
+            Act::Pick(i) if i < WINDS.len() => s.weather.wind = WINDS[i].0,
             _ => return,
         },
-        Key::CaffeineBedtime => s.caffeine.bedtime = step_bedtime(s.caffeine.sane().bedtime, step),
+        Key::RainNotice => s.weather.notify_rain = !s.weather.notify_rain,
+        Key::SunNotice => s.weather.notify_sun = !s.weather.notify_sun,
+        Key::ClosedTemp => s.weather.closed_temp = !s.weather.closed_temp,
+        Key::WeatherFollow => s.weather.follow_location = !s.weather.follow_location,        Key::CaffeineBedtime => s.caffeine.bedtime = step_bedtime(s.caffeine.sane().bedtime, step),
         Key::CaffeineHalfLife => s.caffeine.half_life = step_half_life(s.caffeine.sane().half_life, step),
         Key::CaffeineBedLimit => s.caffeine.bed_limit_mg = step_mg(s.caffeine.sane().bed_limit_mg, step, BED_LIMIT_MG),
         Key::CaffeineDayLimit => s.caffeine.day_limit_mg = step_mg(s.caffeine.sane().day_limit_mg, step, DAY_LIMIT_MG),
@@ -1150,7 +1148,7 @@ impl View {
     /// Draw the window on `c` for `st`, light or dark.
     pub fn draw(&mut self, c: &mut Canvas, st: &mut AppState, now: f64, frame: Frame, light: bool) -> Painted {
         self.dirty = false;
-        // A section that went away (Prayer times switched off) is General.
+        // A section that went away (its add-on switched off) is General.
         if !self.section.shown(st) {
             self.section = Section::General;
             self.scroll = Scroll::default();
@@ -2071,20 +2069,19 @@ mod tests {
     }
 
     #[test]
-    fn prayer_times_picks_kemenag_or_muhammadiyah() {
+    fn weather_units_follow_the_region_until_picked() {
         let mut st = state();
-        let row = |st: &AppState| blocks(Section::Prayer, st).into_iter().find_map(|b| match b {
-            Block::Group(_, items) => items.into_iter().find(|i| i.key == Key::PrayerCalendar),
+        let row = |st: &AppState| blocks(Section::Weather, st).into_iter().find_map(|b| match b {
+            Block::Group(_, items) => items.into_iter().find(|i| i.key == Key::TempUnit),
             _ => None,
         });
-        assert_eq!(row(&st).map(|i| i.ctl), Some(Ctl::Choice(vec!["Kemenag", "Muhammadiyah (KHGT)"], Some(0))));
-        apply(&mut st, Key::PrayerCalendar, Act::Pick(1));
-        assert_eq!(st.settings.prayer.follow, PrayerFollow::Muhammadiyah);
-        assert_eq!(row(&st).map(|i| i.ctl), Some(Ctl::Choice(vec!["Kemenag", "Muhammadiyah (KHGT)"], Some(1))));
-        apply(&mut st, Key::PrayerCalendar, Act::Pick(0));
-        assert_eq!(st.settings.prayer.follow, PrayerFollow::Kemenag);
+        assert_eq!(row(&st).map(|i| i.ctl), Some(Ctl::Choice(vec!["Auto", "\u{b0}C", "\u{b0}F"], Some(0))));
+        apply(&mut st, Key::TempUnit, Act::Pick(2));
+        assert_eq!(st.settings.weather.temp, Some(TempUnit::Fahrenheit));
+        // Both pop-ups and the closed island's temperature start off.
+        let w = &st.settings.weather;
+        assert!(!w.notify_rain && !w.notify_sun && !w.closed_temp);
     }
-
     #[test]
     fn steppers_stay_in_range() {
         let mut st = state();
@@ -2100,10 +2097,9 @@ mod tests {
         for _ in 0..100 {
             apply(&mut st, Key::Width, Act::Step(-1));
             apply(&mut st, Key::FocusMin, Act::Step(-1));
-            apply(&mut st, Key::PrayerCountdown, Act::Step(-1));
         }
         let s = &st.settings;
-        assert_eq!((s.expanded_width, s.pomodoro.focus_min, s.prayer.remind_before_min), (480.0, 1, 0));
+        assert_eq!((s.expanded_width, s.pomodoro.focus_min), (480.0, 1));
         // Minutes go by five, and by one below five.
         assert_eq!((step_min(25, -1, 1, 180), step_min(5, -1, 1, 180), step_min(3, 1, 1, 180), step_min(5, 1, 1, 180)), (20, 4, 4, 10));
     }
@@ -2160,9 +2156,9 @@ mod tests {
     }
 
     #[test]
-    fn prayer_has_a_section_only_while_its_add_on_is_on() {
+    fn weather_has_a_section_only_while_its_add_on_is_on() {
         let st = state();
-        assert!(!sections(&st).contains(&Section::Prayer));
+        assert!(!sections(&st).contains(&Section::Weather));
         assert_eq!(sections(&st).first(), Some(&Section::General));
         assert_eq!(sections(&st).last(), Some(&Section::About));
     }
@@ -2179,7 +2175,7 @@ mod tests {
         assert!(!sections(&state()).contains(&Section::Caffeine));
         let mut st = with_caffeine();
         let list = sections(&st);
-        // After Focus (and Prayer times while that is on), with its cup.
+        // After Focus (and Sun & weather while that is on), with its cup.
         let at = list.iter().position(|s| *s == Section::Caffeine).expect("its section");
         assert_eq!((list[at - 1], list.last()), (Section::Focus, Some(&Section::About)));
         assert_eq!((Section::Caffeine.title(), Section::Caffeine.key(), Section::Caffeine.icon()), ("Caffeine", "caffeine", Icon::Coffee));
@@ -2266,7 +2262,7 @@ mod tests {
     #[test]
     fn the_sidebar_has_room_for_every_section_at_full_height() {
         // Every section but About is a row from the top, About sits 12 DIPs
-        // above the card's bottom (`draw_sidebar`), with Prayer times,
+        // above the card's bottom (`draw_sidebar`), with Sun & weather,
         // Caffeine and AI usage all shown. The Mac's window buttons take
         // `TITLEBAR` (28) of its 600.
         let rows = (Section::ALL.len() - 1) as f32;

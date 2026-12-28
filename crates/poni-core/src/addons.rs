@@ -111,20 +111,16 @@ impl Addon {
     }
 }
 
-/// Prayer times: the place list and the adzan (`addons/sholat/` in the repo).
-/// `addon-sholat-3` brought a clearer adzan; versions up to 0.2.24 still
-/// download `addon-sholat-1`, so never delete it.
-pub const PRAYER_TIMES: Addon = Addon {
-    id: "sholat",
-    title: "Prayer times",
-    blurb: "Today's times for your city and a reminder in the island.",
+/// Sun & weather: the page with the sun's day and the forecast. Its code is in
+/// the app, so there is nothing to download. Off, there is no tab, nothing is
+/// fetched and no location is asked.
+pub const WEATHER: Addon = Addon {
+    id: "weather",
+    title: "Sun & weather",
+    blurb: "The forecast for your place, with the sun's day and the moon.",
     mac_blurb: None,
-    tag: "addon-sholat-3",
-    files: &[
-        AddonFile { name: "places.json", size: 79_687, sha256: "4d2e1cd6c277b97273f415cf0460579db143fe92ac88f6e4bddb79cdf8cbf69b", url: None },
-        AddonFile { name: "adzan.m4a", size: 878_695, sha256: "6b8097fa7dfa43bd61ce65894396518ea65dd9d940e56b251ffc4ae5e78c7420", url: None },
-        AddonFile { name: "NOTICE.txt", size: 971, sha256: "166776256a3a8cb67e1ea42cd9b0f5ae17ddeca5bf7f35b72a0cd001a942ac2c", url: None },
-    ],
+    tag: "",
+    files: &[],
 };
 
 /// The Japanese readings add-on's dictionary file (`romanize::JaDict`).
@@ -316,7 +312,7 @@ pub const AI_USAGE: Addon = Addon {
 };
 
 /// Every add-on, in the order the Add-ons page lists them.
-pub const ALL: [&Addon; 10] = [&PRAYER_TIMES, &JAPANESE_READINGS, &SCRIPT_READER, &SYSTEM, &HEALTH, &MEETING_NOTES, &CAFFEINE, &SCREEN_RECORDER, &AI_USAGE, &DOWNLOADER];
+pub const ALL: [&Addon; 10] = [&WEATHER, &JAPANESE_READINGS, &SCRIPT_READER, &SYSTEM, &HEALTH, &MEETING_NOTES, &CAFFEINE, &SCREEN_RECORDER, &AI_USAGE, &DOWNLOADER];
 
 /// Whether Japanese readings switch themselves on for a song whose kanji went
 /// unread for want of them (`wants`): only while the person reads
@@ -411,14 +407,14 @@ mod tests {
         assert!(!ja_switches_on(&s, true), "switched off by hand: stays off");
         // Another add-on's switch doesn't count as an answer.
         let mut s = Settings::default();
-        s.set_addon(PRAYER_TIMES.id, false);
+        s.set_addon(WEATHER.id, false);
         assert!(ja_switches_on(&s, true));
     }
 
     #[test]
     fn script_reader_is_built_in() {
         assert!(!SCRIPT_READER.downloads() && SCRIPT_READER.size() == 0);
-        assert!(PRAYER_TIMES.downloads() && JAPANESE_READINGS.downloads());
+        assert!(JAPANESE_READINGS.downloads() && !WEATHER.downloads());
         assert_eq!(Status::Ready.line(&SCRIPT_READER, false), "On");
         assert_eq!(Status::Off.line(&SCRIPT_READER, true), "A teleprompter under your webcam.");
         assert_eq!(Addon::find("script"), Some(&SCRIPT_READER));
@@ -426,7 +422,7 @@ mod tests {
 
     #[test]
     fn built_in_add_ons_are_off_until_switched_on() {
-        for a in [&SYSTEM, &HEALTH, &MEETING_NOTES, &CAFFEINE, &AI_USAGE] {
+        for a in [&WEATHER, &SYSTEM, &HEALTH, &MEETING_NOTES, &CAFFEINE, &AI_USAGE] {
             assert!(!a.downloads() && a.size() == 0, "{}", a.id);
             assert_eq!(Addon::find(a.id), Some(a));
             assert_eq!(Status::Ready.line(a, false), "On");
@@ -450,25 +446,6 @@ mod tests {
         assert!(!s.recorder_on(true), "switched off by hand: stays off");
         s.set_addon(SCREEN_RECORDER.id, true);
         assert!(s.recorder_on(true) && !s.recorder_on(false));
-    }
-
-    #[test]
-    fn prayer_times_files_are_the_ones_in_the_repo() {
-        // The pinned fingerprints must match addons/sholat/, which is what the release holds.
-        let repo: [(&str, &[u8]); 3] = [
-            ("places.json", include_bytes!("../../../addons/sholat/places.json")),
-            ("adzan.m4a", include_bytes!("../../../addons/sholat/adzan.m4a")),
-            ("NOTICE.txt", include_bytes!("../../../addons/sholat/NOTICE.txt")),
-        ];
-        assert_eq!(PRAYER_TIMES.files.len(), repo.len());
-        for (f, (name, bytes)) in PRAYER_TIMES.files.iter().zip(repo) {
-            assert_eq!(f.name, name);
-            assert!(f.matches(bytes), "{name}: size {} sha256 {}", bytes.len(), sha256::hex(&sha256::sha256(bytes)));
-        }
-        let mut broken = repo[2].1.to_vec();
-        broken[0] ^= 1;
-        assert!(!PRAYER_TIMES.files[2].matches(&broken));
-        assert!(!PRAYER_TIMES.files[2].matches(&repo[2].1[1..]));
     }
 
     #[test]
@@ -507,19 +484,19 @@ mod tests {
 
     #[test]
     fn files_come_from_the_release() {
-        let a = Addon::find("sholat").unwrap();
-        assert_eq!(a.url(&a.files[1]), "https://github.com/lucacadalora/oyenza-studio/releases/download/addon-sholat-3/adzan.m4a");
-        assert_eq!(a.size(), 959_353);
+        let a = Addon::find("ja").unwrap();
+        assert_eq!(a.url(&a.files[1]), "https://github.com/lucacadalora/oyenza-studio/releases/download/addon-ja-1/NOTICE.txt");
+        assert_eq!(a.size(), 3_794_822);
         assert!(Addon::find("nope").is_none());
     }
 
     #[test]
     fn lines_say_what_is_happening() {
-        let a = &PRAYER_TIMES;
+        let a = &JAPANESE_READINGS;
         assert_eq!(Status::Off.line(a, false), a.blurb);
-        assert_eq!(Status::Off.line(a, true), a.blurb, "no Mac line of its own: the same");
-        assert_eq!(Status::Downloading { done: 500_000, total: a.size() }.line(a, false), "Downloading · 500 KB of 959 KB");
-        assert_eq!(Status::Ready.line(a, false), "On · 959 KB on this PC");
+        assert_eq!(Status::Off.line(&SYSTEM, true), SYSTEM.blurb, "no Mac line of its own: the same");
+        assert_eq!(Status::Downloading { done: 500_000, total: a.size() }.line(a, false), "Downloading · 500 KB of 3.8 MB");
+        assert_eq!(Status::Ready.line(a, false), "On · 3.8 MB on this PC");
         assert!(!Status::Off.is_on() && Status::Waiting.is_on() && Status::Failed.is_on());
         assert_eq!(Status::Downloading { done: 1, total: 4 }.progress(), Some(0.25));
         assert_eq!(Status::Downloading { done: 0, total: 0 }.progress(), Some(0.0));
@@ -530,7 +507,7 @@ mod tests {
     fn add_ons_are_listed_in_order_each_with_its_own_id() {
         // The Add-ons page's order.
         let ids: Vec<&str> = ALL.iter().map(|a| a.id).collect();
-        assert_eq!(ids, ["sholat", "ja", "script", "system", "health", "notes", "caffeine", "recorder", "ai", "downloader"]);
+        assert_eq!(ids, ["weather", "ja", "script", "system", "health", "notes", "caffeine", "recorder", "ai", "downloader"]);
         for (i, a) in ALL.iter().enumerate() {
             // The key in settings.json and the folder's name.
             assert!(!a.id.is_empty() && a.id.bytes().all(|b| b.is_ascii_lowercase()), "{}", a.id);

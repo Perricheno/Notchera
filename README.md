@@ -21,7 +21,7 @@ Notchera is a small black island at the top of your screen. While it rests it sh
 - **Arrow keys and touch.** Left and Right step through pages while the island is open under the pointer. On a touchscreen: tap, long press, swipe between pages, swipe down to open.
 - **Appearance.** Classic, Glass, Pill and Diorama themes, and a choice of what the resting island shows.
 
-The **+** tab has more add-ons, among them a teleprompter, a meeting recorder, caffeine tracking, prayer times, AI coding plan usage and a video downloader. Each stays off until you switch it on.
+The **+** tab has more add-ons, among them a teleprompter, a meeting recorder, caffeine tracking, sun and weather, AI coding plan usage and a video downloader. Each stays off until you switch it on.
 
 ## Install
 
@@ -63,7 +63,7 @@ Notchera has no account, ads, analytics or tracking.
 - **One-time codes:** only if you add a Gmail account, Notchera keeps a connection to Gmail's mail server (IMAP) while the PC is awake and unlocked. It reads new mail without marking, moving or deleting it. The app password is stored sealed for your Windows account.
 - **Phone drop:** a web page on your local network, only while its panel is open.
 - **Add-ons:** their files are downloaded from GitHub. Japanese readings switches itself on the first time a Japanese song needs it; you can switch it off.
-- **Prayer times:** cities outside the built-in list are looked up from files on GitHub.
+- **Sun & weather:** nothing is sent until you choose a place or allow location. Then the place, rounded to about 10 km, goes to [Open-Meteo](https://open-meteo.com) for the forecast (weather data by Open-Meteo.com, CC BY 4.0), what you type in the place search goes to Open-Meteo's search, and the name of your location is looked up in files on GitHub. Sunrise, sunset and the moon are worked out on your PC.
 - **AI usage:** reads each service's sign-in on your PC and asks that service only ([details](docs/ai-usage.md)).
 - **Downloader:** contacts the site of the link you paste.
 - **Terminal:** whatever you run in it does what it does.

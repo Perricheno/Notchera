@@ -1,7 +1,7 @@
 //! Boxes near the open card's bottom corners.
 //!
 //! Shared by the pages that put a box or a row's background near the open
-//! card's bottom corners (Shelf, Today, Add-ons, Prayer, Settings). The Pill
+//! card's bottom corners (Shelf, Today, Add-ons, Weather, Settings). The Pill
 //! card's corners are rounder than Classic's, so a box that keeps its Classic
 //! radius there pinches the band between it and the card's edge.
 
@@ -56,7 +56,7 @@ pub(crate) fn stroke_box(ui: &mut Ui, card: Option<(Rect, f32)>, r: Rect, radius
 }
 
 /// A rounded rectangle with its own radius at each corner, as path segments.
-fn rrect_segments(r: Rect, [tl, tr, br, bl]: [f32; 4]) -> Vec<Seg> {
+pub(crate) fn rrect_segments(r: Rect, [tl, tr, br, bl]: [f32; 4]) -> Vec<Seg> {
     let (x0, y0, x1, y1) = (r.x, r.y, r.right(), r.bottom());
     vec![
         Seg::MoveTo(x0 + tl, y0),

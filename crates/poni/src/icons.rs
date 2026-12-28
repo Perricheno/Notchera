@@ -70,9 +70,9 @@ pub enum Icon {
     Addons,
     /// The Script tab: lines of text with a cue arrow at the line to say.
     Script,
-    /// A crescent moon: Prayer times.
+    /// A crescent moon: night.
     Moon,
-    /// Stop (the adzan): a rounded square.
+    /// Stop: a rounded square.
     Stop,
     /// A new version: an arrow down into a tray.
     Download,

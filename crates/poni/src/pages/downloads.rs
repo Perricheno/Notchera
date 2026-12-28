@@ -33,7 +33,7 @@ const NOTE_H: f32 = 18.0;
 const FIELD_TEXT_X: f32 = 36.0;
 /// The longest link the field takes.
 const LINK_MAX: usize = 2048;
-/// Video or Sound: the Settings picker, as tall as on Prayer and System.
+/// Video or Sound: the Settings picker, as tall as on System.
 const PICKER_H: f32 = 24.0;
 /// A download's row, as the Add-ons page's: a badge, the title over its
 /// line, and a bar under them while the bytes come in.
