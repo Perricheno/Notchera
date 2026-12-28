@@ -19,6 +19,8 @@ pub mod downloads_offer;
 pub mod focus;
 pub mod health;
 pub mod media;
+#[cfg(windows)]
+pub mod meeting;
 pub mod notifications;
 pub mod prayer;
 pub mod record;
@@ -77,6 +79,8 @@ pub enum PageKind {
     /// The Health add-on's page, while it is on ([`tabs`]): the steps from
     /// the person's phone.
     Health,
+    /// The Meeting recorder add-on's page, while it is on ([`tabs`]; Windows).
+    Meeting,
     /// The System add-on's page, while it is on ([`tabs`]).
     System,
     /// The teleprompter: a script read under the webcam.
@@ -103,7 +107,7 @@ pub enum PageKind {
 impl PageKind {
     /// The tab row's order: the island's own pages, then the add-ons' pages
     /// and the "+".
-    pub const ALL: [PageKind; 19] = [
+    pub const ALL: [PageKind; 20] = [
         PageKind::Media,
         PageKind::Control,
         PageKind::Terminal,
@@ -114,6 +118,7 @@ impl PageKind {
         PageKind::ScreenTime,
         PageKind::Ai,
         PageKind::Health,
+        PageKind::Meeting,
         PageKind::System,
         PageKind::Script,
         PageKind::Record,
@@ -134,6 +139,7 @@ impl PageKind {
             PageKind::Focus => "focus",
             PageKind::Ai => "ai",
             PageKind::Health => "health",
+            PageKind::Meeting => "notes",
             PageKind::Shelf => "shelf",
             PageKind::Tasks => "tasks",
             PageKind::Today => "today",
@@ -164,6 +170,7 @@ impl PageKind {
             PageKind::Focus => "Focus",
             PageKind::Ai => "AI",
             PageKind::Health => "Health",
+            PageKind::Meeting => "Meeting",
             PageKind::Shelf => "Shelf",
             PageKind::Tasks => "Tasks",
             PageKind::Today => "Today",
@@ -188,6 +195,7 @@ impl PageKind {
             PageKind::Focus => Icon::Timer,
             PageKind::Ai => Icon::Ai,
             PageKind::Health => Icon::Steps,
+            PageKind::Meeting => Icon::Mic,
             PageKind::Shelf => Icon::Tray,
             PageKind::Tasks => Icon::ListChecks,
             PageKind::Today => Icon::Calendar,
@@ -323,6 +331,7 @@ fn row(st: &AppState, open: Option<PageKind>) -> Vec<PageKind> {
             PageKind::Ai => st.ai_usage_on(),
             PageKind::System => st.system_on(),
             PageKind::Health => st.health_on(),
+            PageKind::Meeting => st.meeting_on(),
             PageKind::Prayer => st.prayer_on(),
             PageKind::Script => st.script_on(),
             PageKind::Caffeine => st.caffeine_on(),
@@ -363,6 +372,10 @@ pub fn content_height(p: PageKind, st: &AppState) -> f32 {
         PageKind::Today => today::height(st),
         PageKind::System => system::height(st),
         PageKind::Health => health::height(st),
+        #[cfg(windows)]
+        PageKind::Meeting => meeting::height(st),
+        #[cfg(not(windows))]
+        PageKind::Meeting => 0.0,
         PageKind::Script => script::height(st),
         PageKind::Record => record::height(st),
         PageKind::Prayer => prayer::height(st),
@@ -382,6 +395,8 @@ pub fn next_wake(page: PageKind, st: &AppState) -> Option<f64> {
     match page {
         PageKind::Tasks => tasks::next_wake(st),
         PageKind::Today => today::next_wake(st),
+        #[cfg(windows)]
+        PageKind::Meeting => meeting::next_wake(st),
         #[cfg(windows)]
         PageKind::Control => control::next_wake(st),
         #[cfg(windows)]
@@ -511,6 +526,10 @@ pub(crate) fn draw_page(ui: &mut Ui, st: &mut AppState, area: Rect, page: PageKi
         PageKind::Today => today::draw(ui, st, area),
         PageKind::System => system::draw(ui, st, area),
         PageKind::Health => health::draw(ui, st, area),
+        #[cfg(windows)]
+        PageKind::Meeting => meeting::draw(ui, st, area),
+        #[cfg(not(windows))]
+        PageKind::Meeting => {}
         PageKind::Script => script::draw(ui, st, area),
         PageKind::Record => record::draw(ui, st, area),
         PageKind::Prayer => prayer::draw(ui, st, area),
@@ -1005,6 +1024,7 @@ mod tests {
         for (page, addon) in [
             (PageKind::System, poni_core::addons::SYSTEM),
             (PageKind::Health, poni_core::addons::HEALTH),
+            (PageKind::Meeting, poni_core::addons::MEETING_NOTES),
             (PageKind::Caffeine, poni_core::addons::CAFFEINE),
         ] {
             let mut st = state();

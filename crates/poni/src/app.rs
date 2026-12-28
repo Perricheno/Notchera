@@ -477,6 +477,8 @@ pub struct App {
     script_excluded: bool,
     /// A recording has asked for the island to stay out of screen capture.
     rec_excluded: bool,
+    /// The Meeting page's recording, while one runs.
+    meeting: Option<services::meeting::Recording>,
     /// A reading held the island open at the last tick.
     script_held: bool,
     /// The Script page was on screen at the last tick.
@@ -706,6 +708,7 @@ impl App {
             script_hotkey: false,
             script_excluded: false,
             rec_excluded: false,
+            meeting: None,
             script_held: false,
             script_shown: false,
             icon_wait: HashSet::new(),
@@ -1072,6 +1075,10 @@ impl App {
                 }
                 None => {}
             }
+        }
+        // The recording's pill opens on its page: Stop is there.
+        if self.mode == Mode::Activity(activities::Activity::Meeting) {
+            self.st.page = PageKind::Meeting;
         }
         // The download pill opens on its page.
         if self.mode == Mode::Activity(activities::Activity::Download) {
@@ -2007,6 +2014,10 @@ impl App {
             self.locate();
         }
         // The Downloader: off stops its downloads before its tools are deleted.
+        // Meeting recorder off: a recording stops and is saved.
+        if !self.st.settings.addon_on(poni_core::addons::MEETING_NOTES.id) {
+            self.meeting_stop(None);
+        }
         let downloader_id = poni_core::addons::DOWNLOADER.id;
         if before.addon_on(downloader_id) && !self.st.settings.addon_on(downloader_id) {
             self.downloads_off();
@@ -2337,6 +2348,7 @@ impl App {
             }
             AppEvent::Stats(s) => self.st.stats = s,
             AppEvent::Health(next) => self.health_readings(next),
+            AppEvent::MeetingEnded(why) => self.meeting_stop(Some(why)),
             AppEvent::Calendar(events) => self.calendar_events(events),
             AppEvent::System(m) => {
                 // A reading still on its way when the page closed is dropped.
@@ -2593,6 +2605,54 @@ impl App {
     /// list. `None`: no calendar is linked.
     fn calendar_events(&mut self, events: Option<Vec<poni_core::agenda::Event>>) {
         self.st.agenda = events;
+    }
+
+    /// A press on the Meeting page.
+    fn meeting_cmd(&mut self, c: crate::commands::MeetingCmd) {
+        use crate::commands::MeetingCmd;
+        match c {
+            MeetingCmd::Start => self.meeting_start(),
+            MeetingCmd::Stop => self.meeting_stop(None),
+            MeetingCmd::Open => {
+                if let Some(s) = &self.st.meeting.saved {
+                    shell::open(&s.file.to_string_lossy());
+                }
+            }
+            MeetingCmd::Folder => {
+                let dir = paths::meetings_dir();
+                let _ = std::fs::create_dir_all(&dir);
+                shell::open(&dir.to_string_lossy());
+            }
+        }
+    }
+
+    fn meeting_start(&mut self) {
+        if self.meeting.is_some() || !self.st.meeting_on() {
+            return;
+        }
+        let file = paths::meetings_dir().join(poni_core::meeting::file_name(&self.st.local));
+        // A second one in the same minute: "... (2).wav".
+        let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let file = (2..100).fold(file, |f, n| if f.exists() { f.with_file_name(format!("{stem} ({n}).wav")) } else { f });
+        match services::meeting::Recording::start(&file, &self.sink) {
+            Ok((rec, opened)) => {
+                self.meeting = Some(rec);
+                let m = &mut self.st.meeting;
+                (m.since, m.mic, m.pc, m.levels, m.error) = (Some(self.st.now), opened.mic, opened.pc, opened.levels, None);
+            }
+            Err(why) => self.st.meeting.error = Some(why),
+        }
+    }
+
+    /// Stop and save (`why`: the recording stopped by itself).
+    fn meeting_stop(&mut self, why: Option<&'static str>) {
+        let Some(rec) = self.meeting.take() else { return };
+        self.st.meeting.since = None;
+        self.st.meeting.error = why;
+        match rec.stop() {
+            Ok((file, secs)) => self.st.meeting.saved = Some(crate::state::SavedMeeting { file, secs }),
+            Err(e) => self.st.meeting.error = Some(e),
+        }
     }
 
     fn set_stats(&mut self, on: bool) {
@@ -3271,6 +3331,7 @@ impl App {
             PageKind::Prayer => !self.st.prayer_on(),
             PageKind::System => !self.st.system_on(),
             PageKind::Health => !self.st.health_on(),
+            PageKind::Meeting => !self.st.meeting_on(),
             PageKind::Caffeine => !self.st.caffeine_on(),
             PageKind::Downloads => !self.st.downloader_on(),
             PageKind::Notifications => !self.st.notifications_on(),
@@ -4169,6 +4230,7 @@ impl App {
                     }
                 }
                 Command::OpenPath(p) => shell::open(&p),
+                Command::Meeting(c) => self.meeting_cmd(c),
                 Command::RevealPath(p) => shell::reveal(&p),
                 Command::DragOut(paths) => deferred.push(Deferred::DragOut(paths)),
                 Command::LoadThumb(p) => {

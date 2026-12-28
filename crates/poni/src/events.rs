@@ -148,6 +148,8 @@ pub enum AppEvent {
     DragHover(bool),
     ShelfThumb { path: String, image: Option<Image> },
     Stats(SysStats),
+    /// The meeting recording stopped by itself: why (services::meeting).
+    MeetingEnded(&'static str),
     /// Steps from the phone, for the Health page (None: none to show).
     #[allow(dead_code)] // Sent by the iPhone link.
     Health(Option<poni_core::health::HealthSnapshot>),

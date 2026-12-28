@@ -80,8 +80,19 @@ impl std::fmt::Debug for UsageCmd {
 }
 
 
+/// The Meeting page's buttons (the Meeting recorder add-on).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MeetingCmd {
+    Start,
+    Stop,
+    /// Play the last recording, or open the folder they're in.
+    Open,
+    Folder,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
+    Meeting(MeetingCmd),
     Media(MediaCmd),
     /// Open a file/folder with its default handler.
     OpenPath(String),

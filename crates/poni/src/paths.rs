@@ -92,6 +92,16 @@ fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
     }
 }
 
+/// Where meeting recordings are saved: `Documents\Notchera\Meetings`
+/// (wherever the user moved Documents to). Under `PONI_HOME` for the self-test.
+pub fn meetings_dir() -> PathBuf {
+    if let Some(h) = home_override() {
+        return h.join("meetings");
+    }
+    let docs = known_folder(&windows::Win32::UI::Shell::FOLDERID_Documents).unwrap_or_else(|| env_dir("USERPROFILE").join("Documents"));
+    docs.join("Notchera").join("Meetings")
+}
+
 /// Add-on files, one folder per add-on (`services::addons`). Local, never
 /// roaming: a PC that hasn't them downloads them again. Switching an add-on
 /// off or uninstalling removes them.

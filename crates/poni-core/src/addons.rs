@@ -191,6 +191,18 @@ pub const HEALTH: Addon = Addon {
     files: &[],
 };
 
+/// Meeting recorder: the Meeting page, which records the microphone and the
+/// PC's own sound to a file (`poni_core::meeting`). Its code is in the app, so
+/// there is nothing to download. Off, there is no Meeting tab.
+pub const MEETING_NOTES: Addon = Addon {
+    id: "notes",
+    title: "Meeting recorder",
+    blurb: "Record a call: your microphone and this PC's sound, saved on this PC.",
+    mac_blurb: None,
+    tag: "",
+    files: &[],
+};
+
 /// Caffeine: the Caffeine page, drinks the person adds (an espresso drink by
 /// its shots and beans, the rest by serving), how much is still in them hour
 /// by hour, and a reminder before the day's last call (`poni_core::caffeine`).
@@ -304,7 +316,7 @@ pub const AI_USAGE: Addon = Addon {
 };
 
 /// Every add-on, in the order the Add-ons page lists them.
-pub const ALL: [&Addon; 9] = [&PRAYER_TIMES, &JAPANESE_READINGS, &SCRIPT_READER, &SYSTEM, &HEALTH, &CAFFEINE, &SCREEN_RECORDER, &AI_USAGE, &DOWNLOADER];
+pub const ALL: [&Addon; 10] = [&PRAYER_TIMES, &JAPANESE_READINGS, &SCRIPT_READER, &SYSTEM, &HEALTH, &MEETING_NOTES, &CAFFEINE, &SCREEN_RECORDER, &AI_USAGE, &DOWNLOADER];
 
 /// Whether Japanese readings switch themselves on for a song whose kanji went
 /// unread for want of them (`wants`): only while the person reads
@@ -414,7 +426,7 @@ mod tests {
 
     #[test]
     fn built_in_add_ons_are_off_until_switched_on() {
-        for a in [&SYSTEM, &HEALTH, &CAFFEINE, &AI_USAGE] {
+        for a in [&SYSTEM, &HEALTH, &MEETING_NOTES, &CAFFEINE, &AI_USAGE] {
             assert!(!a.downloads() && a.size() == 0, "{}", a.id);
             assert_eq!(Addon::find(a.id), Some(a));
             assert_eq!(Status::Ready.line(a, false), "On");
@@ -518,7 +530,7 @@ mod tests {
     fn add_ons_are_listed_in_order_each_with_its_own_id() {
         // The Add-ons page's order.
         let ids: Vec<&str> = ALL.iter().map(|a| a.id).collect();
-        assert_eq!(ids, ["sholat", "ja", "script", "system", "health", "caffeine", "recorder", "ai", "downloader"]);
+        assert_eq!(ids, ["sholat", "ja", "script", "system", "health", "notes", "caffeine", "recorder", "ai", "downloader"]);
         for (i, a) in ALL.iter().enumerate() {
             // The key in settings.json and the folder's name.
             assert!(!a.id.is_empty() && a.id.bytes().all(|b| b.is_ascii_lowercase()), "{}", a.id);

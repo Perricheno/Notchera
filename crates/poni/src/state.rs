@@ -559,6 +559,38 @@ pub fn usage_notice(a: &Alert, accent: Color, until: f64) -> Notice {
     }
 }
 
+/// The Meeting page: a recording under way, and the last one saved.
+#[derive(Debug, Default)]
+pub struct Meeting {
+    /// Mono time the recording started (None: not recording).
+    pub since: Option<f64>,
+    /// Which sources it opened, and how loud each is.
+    pub mic: bool,
+    pub pc: bool,
+    pub levels: std::sync::Arc<poni_core::meeting::Levels>,
+    pub saved: Option<SavedMeeting>,
+    /// Why the last one didn't start, or stopped by itself.
+    pub error: Option<&'static str>,
+}
+
+impl Meeting {
+    pub fn elapsed(&self, now: f64) -> f64 {
+        self.since.map_or(0.0, |t| (now - t).max(0.0))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedMeeting {
+    pub file: std::path::PathBuf,
+    pub secs: f64,
+}
+
+impl SavedMeeting {
+    pub fn name(&self) -> String {
+        self.file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    }
+}
+
 pub struct AppState {
     pub settings: Settings,
     pub store: Store,
@@ -578,6 +610,8 @@ pub struct AppState {
     pub system: poni_core::sysmon::Monitor,
     /// Steps from the person's phone (None until it sends some).
     pub health: Option<HealthSnapshot>,
+    /// The Meeting page's recording (the Meeting recorder add-on).
+    pub meeting: Meeting,
     /// Calendar events for the Today page (None: no calendar linked).
     pub agenda: Option<Vec<poni_core::agenda::Event>>,
     /// Show over games.
@@ -683,6 +717,7 @@ impl AppState {
             stats: SysStats::default(),
             system: poni_core::sysmon::Monitor::default(),
             health: None,
+            meeting: Meeting::default(),
             agenda: None,
             game: GameState::default(),
             shelf_thumbs: HashMap::new(),
@@ -726,6 +761,7 @@ impl AppState {
             PageKind::Script => !st.script_on(),
             PageKind::System => !st.system_on(),
             PageKind::Health => !st.health_on(),
+            PageKind::Meeting => !st.meeting_on(),
             PageKind::Ai => !st.settings.ai_usage_on(),
             PageKind::Caffeine => !st.caffeine_on(),
             PageKind::Downloads => !st.downloader_on(),
@@ -785,6 +821,11 @@ impl AppState {
     /// The System add-on is on: the System tab shows.
     pub fn system_on(&self) -> bool {
         self.addon(poni_core::addons::SYSTEM.id) == AddonStatus::Ready
+    }
+
+    /// The Meeting recorder add-on is on: the Meeting tab shows.
+    pub fn meeting_on(&self) -> bool {
+        self.addon(poni_core::addons::MEETING_NOTES.id) == AddonStatus::Ready
     }
 
     /// The Health add-on is on: the Health tab shows.

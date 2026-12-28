@@ -31,6 +31,8 @@ pub enum Activity {
     Game,
     /// A screen recording with the recorder app: its dot and time.
     Recording,
+    /// The Meeting recorder taking a call down: its red dot and time.
+    Meeting,
     /// The Downloader add-on: how far its downloads are.
     Download,
 }
@@ -115,6 +117,7 @@ pub fn content_key(m: &Mode) -> u32 {
         Mode::Activity(Activity::Game) => 6,
         Mode::Activity(Activity::Recording) => 7,
         Mode::Activity(Activity::Download) => 8,
+        Mode::Activity(Activity::Meeting) => 9,
         Mode::Hud(t) => 10 + *t as u32,
         Mode::Notice => 20,
         Mode::Expanded(_) => 30,
@@ -158,6 +161,10 @@ pub fn current_activity(st: &AppState) -> Option<Activity> {
     if st.rec_live() && st.record_on() {
         return Some(Activity::Recording);
     }
+    // So does a meeting being recorded: it must stay in sight.
+    if st.meeting.since.is_some() {
+        return Some(Activity::Meeting);
+    }
     // The few minutes before a prayer come next: they don't come back.
     if prayer_countdown(st).is_some() {
         return Some(Activity::Prayer);
@@ -190,7 +197,7 @@ pub fn collapsed_mode(st: &AppState) -> Mode {
     // A notice that stays (a new version's) waits under a volume or
     // brightness change, a game's readout and a recording (its Stop stays
     // one click away), and shows again after.
-    let recording = st.rec_live() && st.record_on();
+    let recording = (st.rec_live() && st.record_on()) || st.meeting.since.is_some();
     let waits = st.notice.as_ref().is_some_and(|n| n.stays()) && (st.hud.is_some() || st.game.active || recording);
     if st.notice.is_some() && !waits {
         Mode::Notice
@@ -342,6 +349,7 @@ fn classic_geom(m: &Mode, st: &AppState) -> Geom {
         Mode::Activity(Activity::Prayer) => Geom::new(PRAYER_W, 32.0, 15.0),
         Mode::Activity(Activity::Game) => Geom::new(if game_temp(st).is_some() { GAME_W } else { GAME_NO_TEMP_W }, 32.0, 15.0),
         Mode::Activity(Activity::Recording) => Geom::new(recording_w(st), 32.0, 15.0),
+        Mode::Activity(Activity::Meeting) => Geom::new(if st.meeting.elapsed(st.now) >= 3600.0 { RECORDING_LONG_W } else { RECORDING_W }, 32.0, 15.0),
         Mode::Activity(Activity::Download) => Geom::new(if download_many(st) { DOWNLOAD_MANY_W } else { DOWNLOAD_W }, 32.0, 15.0),
         Mode::Hud(HudTag::Volume) => Geom::new(316.0, 40.0, 19.0),
         Mode::Hud(HudTag::Charging) | Mode::Hud(HudTag::LowBattery) => Geom::new(300.0, 40.0, 19.0),
@@ -394,6 +402,9 @@ pub fn next_wake(m: &Mode, st: &AppState) -> Option<f64> {
         if let Some(end) = media_grace_end(st) {
             consider(end);
         }
+    }
+    if *m == Mode::Activity(Activity::Meeting) {
+        consider(now + 1.0 - st.meeting.elapsed(now).fract());
     }
     if *m == Mode::Activity(Activity::Media) {
         consider(st.ui.peek_until);
@@ -623,6 +634,7 @@ fn draw_activity(ui: &mut Ui, st: &mut AppState, a: Activity, body: Rect) {
         }
         Activity::Game => draw_game(ui, st, body),
         Activity::Recording => draw_recording(ui, st, body),
+        Activity::Meeting => draw_meeting(ui, st, body),
         Activity::Download => draw_download(ui, st, body),
         Activity::MediaTimer => {
             // Art on the left; the ring sits right next to its countdown.
@@ -657,6 +669,14 @@ fn recording_w(st: &AppState) -> f32 {
     } else {
         RECORDING_W
     }
+}
+
+/// A meeting being recorded: the red dot and its time.
+pub(crate) fn draw_meeting(ui: &mut Ui, st: &AppState, body: Rect) {
+    ui.c.fill_circle(Point::new(body.x + 12.0 + 6.0, body.center().y), 5.0, palette::RED);
+    let text = poni_core::meeting::fmt_length(st.meeting.elapsed(st.now));
+    let ts = TextStyle::body().weight(Weight::Semibold).tabular();
+    ui.c.text(&text, Rect::new(body.x + 30.0, body.y, body.w - 30.0 - 14.0, body.h), &ts.right());
 }
 
 /// The red dot, then the time right-aligned as the timer's countdown.

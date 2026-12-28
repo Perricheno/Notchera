@@ -63,7 +63,7 @@ use crate::state::{
     PhoneAsk, PhoneDrop, PhoneTransfer, PowerState, PrayerState, SysStats, VolumeState,
 };
 use crate::ui::{wid, wid_n};
-use poni_core::addons::{Status as AddonStatus, AI_USAGE, CAFFEINE, DOWNLOADER, HEALTH, JAPANESE_READINGS, PRAYER_TIMES, SCRIPT_READER, SYSTEM};
+use poni_core::addons::{Status as AddonStatus, AI_USAGE, CAFFEINE, DOWNLOADER, HEALTH, JAPANESE_READINGS, MEETING_NOTES, PRAYER_TIMES, SCRIPT_READER, SYSTEM};
 use poni_core::notifications::NotificationSettings;
 use poni_core::datetime::{days_from_civil, LocalDateTime};
 use poni_core::geom::{palette, Color, Point, Rect};
@@ -785,6 +785,11 @@ enum Scene {
     Page(PageKind),
     /// The Health page before the phone sent anything.
     HealthEmpty,
+    /// The Meeting page while it records, and after a recording is saved.
+    MeetingRecording,
+    MeetingSaved,
+    /// The closed island while a meeting is recorded.
+    MeetingPill,
     /// The Health page with steps the phone last sent three days ago.
     HealthStale,
     /// Today with a calendar linked: the meeting on now, then the weeks.
@@ -1044,7 +1049,7 @@ const SAMPLE_SCRIPT: &str = "Hi everyone, this one takes two minutes. Today I'll
 Drop any file on the island and it waits on the Shelf. Press the phone button, scan the code, and the file is on your phone. \
 No cable, no account, nothing to install on the phone.\n\nThat's it. Thanks for watching.";
 
-const SCENES: [Scene; 105] = [
+const SCENES: [Scene; 109] = [
     Scene::IdleClock,
     Scene::IdleEyes,
     Scene::Media,
@@ -1057,6 +1062,10 @@ const SCENES: [Scene; 105] = [
     Scene::Page(PageKind::Health),
     Scene::HealthEmpty,
     Scene::HealthStale,
+    Scene::Page(PageKind::Meeting),
+    Scene::MeetingRecording,
+    Scene::MeetingSaved,
+    Scene::MeetingPill,
     Scene::Page(PageKind::Media),
     Scene::Page(PageKind::Focus),
     Scene::Page(PageKind::Shelf),
@@ -1207,6 +1216,9 @@ impl Scene {
             Scene::Page(p) => format!("page-{}", p.key()),
             Scene::HealthNotice => "health-notice".into(),
             Scene::HealthEmpty => "page-health-empty".into(),
+            Scene::MeetingRecording => "page-notes-recording".into(),
+            Scene::MeetingSaved => "page-notes-saved".into(),
+            Scene::MeetingPill => "meeting-pill".into(),
             Scene::HealthStale => "page-health-stale".into(),
             Scene::TodayDay => "page-today-day".into(),
             Scene::TodayPicked => "page-today-picked".into(),
@@ -1290,6 +1302,7 @@ impl Scene {
         match self {
             Scene::Page(p) => Some(p),
             Scene::HealthEmpty | Scene::HealthStale => Some(PageKind::Health),
+            Scene::MeetingRecording | Scene::MeetingSaved => Some(PageKind::Meeting),
             Scene::TodayDay | Scene::TodayPicked => Some(PageKind::Today),
             Scene::ShelfDrop | Scene::ShelfEmpty | Scene::ShelfPhone | Scene::ShelfPhoneAsk | Scene::ShelfPhoneReceive => Some(PageKind::Shelf),
             Scene::TabClick => Some(PageKind::ALL[0]),
@@ -2847,6 +2860,14 @@ impl SelfTest {
         st.ui.today_jump = st.ui.today_pick.is_some();
         st.ui.today_scroll = 0.0;
         st.ui.today_drawn = now;
+        // A made-up recording (nothing is recorded), and one saved.
+        st.meeting = crate::state::Meeting::default();
+        if matches!(scene, Scene::MeetingRecording | Scene::MeetingPill) {
+            (st.meeting.since, st.meeting.mic, st.meeting.pc) = (Some(now - 754.0), true, true);
+            st.meeting.levels.set(0.21, 0.08);
+        } else if scene == Scene::MeetingSaved {
+            st.meeting.saved = Some(crate::state::SavedMeeting { file: "2026-10-29 14.05 Meeting.wav".into(), secs: 2714.0 });
+        }
         // Add-ons: what the page shows (settings stay as they are, so the worker downloads nothing).
         let addon = match scene {
             Scene::AddonsDownloading => AddonStatus::Downloading { done: 1_300_000, total: PRAYER_TIMES.size() },
@@ -2868,13 +2889,14 @@ impl SelfTest {
         // their own pages' scenes only (AI usage for its notices too).
         let system = scene.page() == Some(PageKind::System);
         let health = scene.page() == Some(PageKind::Health) || scene == Scene::HealthNotice;
+        let meeting = scene.page() == Some(PageKind::Meeting) || scene == Scene::MeetingPill;
         let ai = scene.page() == Some(PageKind::Ai) || matches!(scene, Scene::AiNotice | Scene::AiNoticeOut);
         // Notifications (on by default, but only in the Store copy: the self-test
         // runs the download): as the Store copy for its page, its notices and
         // the Settings scene with its chip.
         st.notify_can = scene.page() == Some(PageKind::Notifications) || matches!(scene, Scene::MessageNotice | Scene::MessageHidden | Scene::SettingsTabsStore);
         let caffeine = scene.page() == Some(PageKind::Caffeine);
-        for (id, on) in [(SYSTEM.id, system), (HEALTH.id, health), (AI_USAGE.id, ai), (CAFFEINE.id, caffeine)] {
+        for (id, on) in [(SYSTEM.id, system), (HEALTH.id, health), (MEETING_NOTES.id, meeting), (AI_USAGE.id, ai), (CAFFEINE.id, caffeine)] {
             st.settings.set_addon(id, on);
             st.addons.insert(id, if on { AddonStatus::Ready } else { AddonStatus::Off });
         }

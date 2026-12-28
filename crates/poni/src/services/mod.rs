@@ -20,6 +20,7 @@ pub mod imaging;
 pub mod location;
 pub mod lyrics;
 pub mod media;
+pub mod meeting;
 pub mod phonedrop;
 pub mod power;
 pub mod psu;

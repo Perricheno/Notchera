@@ -94,6 +94,8 @@ pub fn geom(a: Activity, st: &AppState) -> Option<Geom> {
         Activity::Game => game_w(st),
         Activity::Recording if st.rec_elapsed() >= 3600.0 => TIMER_LONG_W,
         Activity::Recording => TIMER_W,
+        Activity::Meeting if st.meeting.elapsed(st.now) >= 3600.0 => TIMER_LONG_W,
+        Activity::Meeting => TIMER_W,
         Activity::Download if download_many(st) => TIMER_LONG_W,
         Activity::Download => TIMER_W,
     };
@@ -108,6 +110,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, a: Activity, body: Rect) -> bool {
         Activity::Prayer => draw_prayer(ui, st, body),
         Activity::Game => draw_game(ui, st, body),
         Activity::Recording => draw_recording(ui, st, body),
+        Activity::Meeting => crate::activities::draw_meeting(ui, st, body),
         Activity::Download => draw_download(ui, st, body),
     }
     true
