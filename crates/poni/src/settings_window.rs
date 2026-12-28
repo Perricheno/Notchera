@@ -159,6 +159,8 @@ pub enum Section {
     Popups,
     Tabs,
     Addons,
+    /// Clipboard history's limits and what it keeps (Windows).
+    Clipboard,
     Focus,
     Prayer,
     Caffeine,
@@ -168,7 +170,7 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 13] = [
+    pub const ALL: [Section; 14] = [
         Section::General,
         Section::Appearance,
         Section::Island,
@@ -176,6 +178,7 @@ impl Section {
         Section::Popups,
         Section::Tabs,
         Section::Addons,
+        Section::Clipboard,
         Section::Focus,
         Section::Prayer,
         Section::Caffeine,
@@ -193,6 +196,7 @@ impl Section {
             Section::Popups => "Pop-ups",
             Section::Tabs => "Tabs",
             Section::Addons => "Add-ons",
+            Section::Clipboard => "Clipboard",
             Section::Focus => "Focus",
             Section::Prayer => "Prayer times",
             Section::Caffeine => "Caffeine",
@@ -212,6 +216,7 @@ impl Section {
             Section::Popups => "popups",
             Section::Tabs => "tabs",
             Section::Addons => "addons",
+            Section::Clipboard => "clipboard",
             Section::Focus => "focus",
             Section::Prayer => "prayer",
             Section::Caffeine => "caffeine",
@@ -230,6 +235,7 @@ impl Section {
             Section::Popups => Icon::Volume,
             Section::Tabs => Icon::App,
             Section::Addons => Icon::Addons,
+            Section::Clipboard => Icon::Clipboard,
             Section::Focus => Icon::Timer,
             Section::Prayer => Icon::Moon,
             Section::Caffeine => Icon::Coffee,
@@ -249,6 +255,7 @@ impl Section {
             Section::Popups => palette::CYAN,
             Section::Tabs => palette::GREEN,
             Section::Addons => Color::hex(0x0A84FF),
+            Section::Clipboard => Color::hex(0x64A0FF),
             Section::Focus => palette::ORANGE,
             Section::Prayer => Color::hex(0x30B0A0),
             Section::Caffeine => Color::hex(0xA2845E),
@@ -262,6 +269,7 @@ impl Section {
     /// on, AI usage only with Studio Pro.
     pub fn shown(self, st: &AppState) -> bool {
         match self {
+            Section::Clipboard => cfg!(windows),
             Section::Prayer => st.prayer_on(),
             Section::Caffeine => st.caffeine_on(),
             Section::Ai => st.ai_usage_on(),
@@ -333,6 +341,21 @@ pub enum Key {
     DataFolder,
     ReleaseNotes,
     LyricsCredit,
+    /// A row of the Clipboard section (`pages::clipboard`).
+    Clip(ClipKey),
+}
+
+/// The Clipboard section's rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipKey {
+    Pause,
+    Items,
+    Storage,
+    Keep,
+    /// The n-th program listed.
+    App(u8),
+    Folder,
+    Clear,
 }
 
 /// A row's control, at its right end.
@@ -712,6 +735,10 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
                 Block::Note("Add what you drink on the island's Caffeine page."),
             ]
         }
+        #[cfg(windows)]
+        Section::Clipboard => crate::pages::clipboard::settings_blocks(),
+        #[cfg(not(windows))]
+        Section::Clipboard => Vec::new(),
         Section::Oyenza => vec![Block::Account],
         Section::About => vec![
             Block::Version,
@@ -808,10 +835,17 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
         }
         return;
     }
+    #[cfg(windows)]
+    if let Key::Clip(row) = key {
+        crate::pages::clipboard::apply_setting(st, row, act);
+        return;
+    }
     let theme = st.settings.theme;
     let s = &mut st.settings;
     let step = if let Act::Step(d) = act { d } else { 0 };
     match key {
+        // Done above (Windows).
+        Key::Clip(_) => return,
         Key::Autostart => {
             if let Some(on) = st.ui.autostart {
                 st.cmd(Command::SetAutostart(!on));
@@ -2017,6 +2051,10 @@ mod tests {
                     Ctl::Move => Act::Step(1),
                 };
                 apply(&mut st, it.key, act);
+                // The clipboard history saves its own file.
+                if matches!(it.key, Key::Clip(_)) {
+                    continue;
+                }
                 let saved = st.cmds.iter().any(|c| matches!(c, Command::SaveSettings));
                 let opens = st.cmds.iter().any(|c| matches!(c, Command::OpenPath(_) | Command::OpenUrl(_)));
                 match it.key {

@@ -857,6 +857,151 @@ fn seed_downloads(st: &mut AppState, scene: Scene) {
     st.downloads = jobs;
 }
 
+/// The Clipboard page's pictures, all on invented entries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClipPicture {
+    Off,
+    Empty,
+    Pictures,
+    Files,
+    /// A row pointed at, one just copied.
+    Actions,
+    List,
+}
+
+impl ClipPicture {
+    fn name(self) -> &'static str {
+        match self {
+            ClipPicture::Off => "page-clipboard-off",
+            ClipPicture::Empty => "page-clipboard-empty",
+            ClipPicture::Pictures => "page-clipboard-pictures",
+            ClipPicture::Files => "page-clipboard-files",
+            ClipPicture::Actions => "page-clipboard-actions",
+            ClipPicture::List => "page-clipboard",
+        }
+    }
+}
+
+/// A made-up photograph: sky, a sun and two hills.
+fn sample_photo(sky: u32, hill: u32) -> Image {
+    const W: u32 = 320;
+    const H: u32 = 200;
+    let rgb = |c: u32| [(c >> 16) as f32, ((c >> 8) & 255) as f32, (c & 255) as f32];
+    let (sky, hill) = (rgb(sky), rgb(hill));
+    let mut px = Vec::with_capacity((W * H * 4) as usize);
+    for y in 0..H {
+        for x in 0..W {
+            let (fx, fy) = (x as f32, y as f32);
+            let back = 128.0 + 26.0 * (fx / 47.0).sin();
+            let front = 156.0 + 20.0 * (fx / 31.0 + 2.0).sin();
+            let c = if fy > front {
+                hill.map(|v| v * 0.62)
+            } else if fy > back {
+                hill
+            } else if (fx - 236.0).hypot(fy - 62.0) < 22.0 {
+                [255.0, 236.0, 190.0]
+            } else {
+                sky.map(|v| v + (255.0 - v) * fy / 260.0)
+            };
+            px.extend_from_slice(&[c[2] as u8, c[1] as u8, c[0] as u8, 255]);
+        }
+    }
+    ImageData::new(W, H, px)
+}
+
+fn seed_clipboard(st: &mut AppState, scene: Scene) {
+    use poni_core::cliphistory::{Config, Filter, Kind, Meta};
+    thread_local! {
+        static SEEDED: std::cell::Cell<Option<ClipPicture>> = const { std::cell::Cell::new(None) };
+    }
+    let Scene::Clipboard(picture) = scene else { return };
+    let apps = [
+        ("Telegram", 0x2AABEEu32),
+        ("Microsoft Edge", 0x0F9D8A),
+        ("Snipping Tool", 0x7A5CFA),
+        ("Explorer", 0xF5B942),
+        ("Terminal", 0x3A3A3C),
+        ("Word", 0x2B579A),
+        ("Figma", 0xF24E1E),
+    ];
+    let path = |app: &str| format!("C:\\Demo\\{app}.exe");
+    for (app, rgb) in apps {
+        st.app_icons.entry(path(app)).or_insert_with(|| Some(sample_icon(rgb)));
+    }
+    // Invented files in the self-test's own folder; one of them isn't there.
+    let folder = crate::paths::data_dir().join("clip-demo");
+    let file = |name: &str| folder.join(name).display().to_string();
+    if SEEDED.replace(Some(picture)) == Some(picture) {
+        return;
+    }
+    let _ = fs::create_dir_all(&folder);
+    for name in ["Q3 report.pdf", "Budget 2027.xlsx", "Team photo.jpg", "Release notes.txt"] {
+        let _ = fs::write(folder.join(name), b"invented");
+    }
+    // Looked up from the first picture, so their icons are there by the list's.
+    for name in ["Q3 report.pdf", "old draft.docx", "Team photo.jpg", "Release notes.txt"] {
+        st.cmd(crate::commands::Command::LoadThumb(file(name)));
+    }
+
+    let unix = st.unix;
+    let mut items = Vec::new();
+    let mut thumbs = std::collections::HashMap::new();
+    let mut id = 100;
+    let mut add = |app: &str, ago: i64, kind: Kind, text: &str, files: Vec<String>, pinned: bool| {
+        id += 1;
+        items.push(Meta {
+            id,
+            kind,
+            used: unix - ago,
+            pinned,
+            hash: id.to_string(),
+            bytes: 2_400,
+            app: app.into(),
+            exe: format!("{}.exe", app.to_lowercase()),
+            path: path(app),
+            preview: text.into(),
+            files,
+            width: if kind == Kind::Image { 1920 } else { 0 },
+            height: if kind == Kind::Image { 1080 } else { 0 },
+        });
+        id
+    };
+    add("Telegram", 20, Kind::Text, "Meet at the north entrance at 18:30, I have both tickets.", Vec::new(), false);
+    let link = add("Microsoft Edge", 4 * 60, Kind::Text, "https://developer.apple.com/design/human-interface-guidelines", Vec::new(), false);
+    let shot = add("Snipping Tool", 12 * 60, Kind::Image, "", Vec::new(), false);
+    add("Explorer", 3600, Kind::Files, "", vec![file("Q3 report.pdf"), file("Budget 2027.xlsx")], false);
+    add("Terminal", 2 * 3600, Kind::Text, "cargo test -p poni-core cliphistory -- --nocapture", Vec::new(), true);
+    add("Word", 5 * 3600, Kind::Text, "Thank you for joining us. The programme starts with a short welcome, followed by three talks and questions.", Vec::new(), false);
+    add("Explorer", 26 * 3600, Kind::Files, "", vec![file("old draft.docx")], false);
+    add("Explorer", 30 * 3600, Kind::Files, "", vec![file("Team photo.jpg")], false);
+    add("Explorer", 50 * 3600, Kind::Files, "", vec![file("Release notes.txt")], true);
+    let looks = [(0x4A90E2, 0x3D7A4F), (0xF08A5D, 0x6A2C70), (0x22D1C3, 0x2F5D62), (0x6C5CE7, 0x2D3561), (0xFFB86B, 0x8C4A2F), (0x87CEEB, 0x55771D), (0x1F3A5F, 0x0F1B2D)];
+    thumbs.insert(shot, sample_photo(looks[0].0, looks[0].1));
+    for (i, (sky, hill)) in looks.into_iter().enumerate().skip(1) {
+        let photo = add(if i % 2 == 0 { "Figma" } else { "Snipping Tool" }, 86_400 * (i as i64 + 1), Kind::Image, "", Vec::new(), i == 2);
+        thumbs.insert(photo, sample_photo(sky, hill));
+    }
+    // Enough older entries to scroll through.
+    for i in 0..1200 {
+        add("Word", 10 * 86_400 + i * 60, Kind::Text, &format!("Older note number {i}"), Vec::new(), false);
+    }
+
+    let on = Config { on: true, ..Config::default() };
+    let (config, items) = match picture {
+        ClipPicture::Off => (Config::default(), Vec::new()),
+        ClipPicture::Empty => (on, Vec::new()),
+        _ => (on, items),
+    };
+    crate::services::cliphistory::set_demo(config, items, thumbs);
+    let (filter, opened, copied) = match picture {
+        ClipPicture::Pictures => (Filter::Pictures, None, None),
+        ClipPicture::Files => (Filter::Files, None, None),
+        ClipPicture::Actions => (Filter::All, Some(link), Some(shot)),
+        _ => (Filter::All, None, None),
+    };
+    crate::pages::clipboard::show(filter, "", opened, copied);
+}
+
 /// The AI tab's scenes on made-up readings, every glide at its end
 /// (`pages::usage::picture`); every other scene: nothing read yet and the
 /// notices off, as on a first start (nothing reads it there, and no key
@@ -1268,6 +1413,7 @@ enum Scene {
     /// The AI tab on made-up readings, as the page's picture shows it
     /// (`pages::usage::picture`): its plans, troubles, nothing found, ...
     Ai(AiPicture),
+    Clipboard(ClipPicture),
     /// The AI tab's heads-up notice: Claude Code close to its 5-hour limit.
     AiNotice,
     /// ...and Codex out of it, Oyenza Inference connected: its nudge.
@@ -1440,7 +1586,7 @@ const SAMPLE_SCRIPT: &str = "Hi everyone, this one takes two minutes. Today I'll
 Drop any file on the island and it waits on the Shelf. Press the phone button, scan the code, and the file is on your phone. \
 No cable, no account, nothing to install on the phone.\n\nThat's it. Thanks for watching.";
 
-const SCENES: [Scene; 153] = [
+const SCENES: [Scene; 159] = [
     Scene::IdleClock,
     Scene::IdleEyes,
     Scene::Media,
@@ -1648,6 +1794,13 @@ const SCENES: [Scene; 153] = [
     // Not the Terminal page: drawing it starts a real shell.
     Scene::Page(PageKind::Control),
     Scene::Page(PageKind::ScreenTime),
+    // The list last: the Settings window's pictures keep what it seeds.
+    Scene::Clipboard(ClipPicture::Off),
+    Scene::Clipboard(ClipPicture::Empty),
+    Scene::Clipboard(ClipPicture::Pictures),
+    Scene::Clipboard(ClipPicture::Files),
+    Scene::Clipboard(ClipPicture::Actions),
+    Scene::Clipboard(ClipPicture::List),
 ];
 
 impl Scene {
@@ -1782,6 +1935,7 @@ impl Scene {
             Scene::CaffeineAdd => "page-caffeine-add".into(),
             Scene::CaffeineEmpty => "page-caffeine-empty".into(),
             Scene::CaffeineLate => "page-caffeine-late".into(),
+            Scene::Clipboard(p) => p.name().into(),
         }
     }
 
@@ -1831,6 +1985,7 @@ impl Scene {
             Scene::NotesListening | Scene::NotesWriting | Scene::NotesReady | Scene::NotesPro | Scene::NotesProRequired | Scene::NotesLive | Scene::NotesLiveAgain | Scene::NotesLiveSwitch => {
                 Some(PageKind::Notes)
             }
+            Scene::Clipboard(_) => Some(PageKind::Clipboard),
             Scene::IslandOpenAtEdge => Some(PageKind::Media),
             Scene::CaffeineKinds | Scene::CaffeineAdd | Scene::CaffeineEmpty | Scene::CaffeineLate => Some(PageKind::Caffeine),
             _ => None,
@@ -3008,6 +3163,8 @@ impl SelfTest {
             Err(e) if required => self.checks.push(check("frame-count", false, format!("the frame count didn't start: {e:?}"))),
             Err(e) => crate::pinfo!("selftest: frame count not started ({e:?})"),
         }
+        let quiet = !crate::services::cliphistory::listening();
+        self.checks.push(check("clipboard-not-recorded", quiet, "the self-test never listens to the clipboard"));
         self.t0 = Instant::now();
         if self.theme == Theme::Glass {
             let run = GlassRun::from_env();
@@ -4021,6 +4178,7 @@ impl SelfTest {
             st.app_icons.entry(path.to_string()).or_insert_with(|| Some(sample_icon(rgb)));
         }
         seed_ai(st, scene, now);
+        seed_clipboard(st, scene);
         if let Some(p) = scene.page() {
             st.page = p;
         }
@@ -4701,6 +4859,9 @@ impl SelfTest {
         if let Some(rx) = self.addon_fetch.take() {
             let (ok, detail) = rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap_or((false, "still downloading 60 s after the scenes".into()));
             self.checks.push(check("addon-download", ok, detail));
+        }
+        if crate::services::cliphistory::listening() {
+            self.checks.push(check("clipboard-never-recorded", false, "the self-test listened to the clipboard"));
         }
         let shots = self.shots();
         if self.states.len() < shots {

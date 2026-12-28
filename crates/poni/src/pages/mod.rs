@@ -13,6 +13,8 @@ pub mod addons;
 pub mod caffeine;
 pub mod card;
 #[cfg(windows)]
+pub mod clipboard;
+#[cfg(windows)]
 pub mod control;
 pub mod downloads;
 pub mod downloads_offer;
@@ -71,6 +73,8 @@ pub enum PageKind {
     Terminal,
     Today,
     Shelf,
+    /// What was copied before (`pages::clipboard`; Windows).
+    Clipboard,
     Tasks,
     Focus,
     /// How long the PC and its apps were used (`pages::screentime`; Windows).
@@ -120,12 +124,13 @@ pub enum PageKind {
 impl PageKind {
     /// The tab row's order: the island's own pages, Oyenza, then the
     /// add-ons' pages and the "+".
-    pub const ALL: [PageKind; 23] = [
+    pub const ALL: [PageKind; 24] = [
         PageKind::Media,
         PageKind::Control,
         PageKind::Terminal,
         PageKind::Today,
         PageKind::Shelf,
+        PageKind::Clipboard,
         PageKind::Tasks,
         PageKind::Focus,
         PageKind::ScreenTime,
@@ -158,6 +163,7 @@ impl PageKind {
             PageKind::Ielts => "ielts",
             PageKind::Notes => "notes",
             PageKind::Shelf => "shelf",
+            PageKind::Clipboard => "clipboard",
             PageKind::Tasks => "tasks",
             PageKind::Today => "today",
             PageKind::System => "system",
@@ -192,6 +198,7 @@ impl PageKind {
             PageKind::Ielts => "IELTS",
             PageKind::Notes => "Notes",
             PageKind::Shelf => "Shelf",
+            PageKind::Clipboard => "Clipboard",
             PageKind::Tasks => "Tasks",
             PageKind::Today => "Today",
             PageKind::System => "System",
@@ -220,6 +227,7 @@ impl PageKind {
             PageKind::Ielts => Icon::Mic,
             PageKind::Notes => Icon::Notes,
             PageKind::Shelf => Icon::Tray,
+            PageKind::Clipboard => Icon::Clipboard,
             PageKind::Tasks => Icon::ListChecks,
             PageKind::Today => Icon::Calendar,
             PageKind::System => Icon::Gauge,
@@ -259,12 +267,13 @@ impl PageKind {
     /// the copy can read notifications). Oyenza stays; the add-ons' pages come
     /// and go with their switches, AI's with Studio Pro.
     #[cfg(windows)]
-    pub const HIDEABLE: [PageKind; 9] = [
+    pub const HIDEABLE: [PageKind; 10] = [
         PageKind::Media,
         PageKind::Control,
         PageKind::Terminal,
         PageKind::Today,
         PageKind::Shelf,
+        PageKind::Clipboard,
         PageKind::Tasks,
         PageKind::Focus,
         PageKind::ScreenTime,
@@ -368,7 +377,7 @@ fn row(st: &AppState, open: Option<PageKind>) -> Vec<PageKind> {
             PageKind::Record => st.record_on(),
             PageKind::Notifications => st.notifications_on(),
             // Windows only for now.
-            PageKind::Control | PageKind::Terminal | PageKind::ScreenTime if !cfg!(windows) => false,
+            PageKind::Control | PageKind::Terminal | PageKind::ScreenTime | PageKind::Clipboard if !cfg!(windows) => false,
             p if p.hideable() => !st.tab_hidden(p) || open == Some(p),
             p => p.tabbed(),
         })
@@ -392,8 +401,10 @@ pub fn content_height(p: PageKind, st: &AppState) -> f32 {
         PageKind::Terminal => terminal::height(st),
         #[cfg(windows)]
         PageKind::ScreenTime => screentime::height(st),
+        #[cfg(windows)]
+        PageKind::Clipboard => clipboard::height(st),
         #[cfg(not(windows))]
-        PageKind::Control | PageKind::Terminal | PageKind::ScreenTime => 0.0,
+        PageKind::Control | PageKind::Terminal | PageKind::ScreenTime | PageKind::Clipboard => 0.0,
         PageKind::Focus => focus::height(st),
         PageKind::Ai => usage::height(st),
         PageKind::Health => health::height(st),
@@ -429,6 +440,8 @@ pub fn next_wake(page: PageKind, st: &AppState) -> Option<f64> {
         PageKind::Terminal => terminal::next_wake(st),
         #[cfg(windows)]
         PageKind::ScreenTime => screentime::next_wake(st),
+        #[cfg(windows)]
+        PageKind::Clipboard => clipboard::next_wake(st),
         PageKind::Shelf => shelf::next_wake(st),
         PageKind::Oyenza => oyenza::next_wake(st),
         PageKind::Settings => settings::next_wake(st),
@@ -555,8 +568,10 @@ pub(crate) fn draw_page(ui: &mut Ui, st: &mut AppState, area: Rect, page: PageKi
         PageKind::Terminal => terminal::draw(ui, st, area),
         #[cfg(windows)]
         PageKind::ScreenTime => screentime::draw(ui, st, area),
+        #[cfg(windows)]
+        PageKind::Clipboard => clipboard::draw(ui, st, area),
         #[cfg(not(windows))]
-        PageKind::Control | PageKind::Terminal | PageKind::ScreenTime => {}
+        PageKind::Control | PageKind::Terminal | PageKind::ScreenTime | PageKind::Clipboard => {}
         PageKind::Focus => focus::draw(ui, st, area),
         PageKind::Ai => usage::draw(ui, st, area),
         PageKind::Health => health::draw(ui, st, area),
@@ -958,18 +973,17 @@ mod tests {
         // with Studio Pro; Oyenza last, signed in or not.
         use PageKind::*;
         let mut st = state();
-        assert_eq!(tabs(&st), [Media, Control, Terminal, Today, Shelf, Tasks, Focus, ScreenTime, Oyenza, Addons]);
+        assert_eq!(tabs(&st), [Media, Control, Terminal, Today, Shelf, Clipboard, Tasks, Focus, ScreenTime, Oyenza, Addons]);
         st.oyenza.link = OyenzaLink::Connected { account: "a•••@example.com".into() };
-        assert_eq!(tabs(&st), [Media, Control, Terminal, Today, Shelf, Tasks, Focus, ScreenTime, Oyenza, Addons]);
+        assert_eq!(tabs(&st), [Media, Control, Terminal, Today, Shelf, Clipboard, Tasks, Focus, ScreenTime, Oyenza, Addons]);
         st.oyenza.pro = Some(true);
-        assert_eq!(tabs(&st), [Media, Control, Terminal, Today, Shelf, Tasks, Focus, ScreenTime, Ai, Oyenza, Addons]);
+        assert_eq!(tabs(&st), [Media, Control, Terminal, Today, Shelf, Clipboard, Tasks, Focus, ScreenTime, Ai, Oyenza, Addons]);
         // The add-ons' pages come after Oyenza (Health, Oyenza's steps, first), before the "+".
         for id in ["system", "script", "health"] {
             st.addons.insert(id, poni_core::addons::Status::Ready);
         }
-        assert_eq!(&tabs(&st)[9..], [Oyenza, Health, System, Script, Addons]);
-        // Clipboard left the app: an island last open there opens on Music.
-        assert_eq!(PageKind::from_key("clipboard"), Media);
+        assert_eq!(&tabs(&st)[10..], [Oyenza, Health, System, Script, Addons]);
+        assert_eq!(PageKind::from_key("clipboard"), Clipboard);
     }
 
     #[test]
@@ -979,12 +993,12 @@ mod tests {
         st.settings.hidden_tabs = vec!["today".into(), "tasks".into(), "oyenza".into(), "addons".into()];
         st.page = Focus;
         // Oyenza and the "+" can't be hidden.
-        assert_eq!(tabs(&st), [Media, Control, Terminal, Shelf, Focus, ScreenTime, Oyenza, Addons]);
+        assert_eq!(tabs(&st), [Media, Control, Terminal, Shelf, Clipboard, Focus, ScreenTime, Oyenza, Addons]);
         assert_eq!(first_tab(&st), Media);
         // Opened from elsewhere (a meeting's notice opens Today): its tab
         // shows while it's open, and stepping on leaves it behind.
         st.page = Today;
-        assert_eq!(tabs(&st), [Media, Control, Terminal, Today, Shelf, Focus, ScreenTime, Oyenza, Addons]);
+        assert_eq!(tabs(&st), [Media, Control, Terminal, Today, Shelf, Clipboard, Focus, ScreenTime, Oyenza, Addons]);
         st.page = step_tab(Today, &st, true);
         assert_eq!(st.page, Shelf);
         assert!(!tabs(&st).contains(&Today));
@@ -1010,7 +1024,7 @@ mod tests {
         st.settings.tab_order = ["addons", "focus", "nonsense", "media", "settings"].map(String::from).to_vec();
         let row = tabs(&st);
         assert_eq!(row[0], Focus);
-        assert_eq!(row.iter().position(|p| *p == Media), Some(6), "{row:?}");
+        assert_eq!(row.iter().position(|p| *p == Media), Some(7), "{row:?}");
         assert_eq!(row.last(), Some(&Addons));
         assert_eq!(first_tab(&st), Focus);
         assert_eq!(step_tab(Focus, &st, true), Control);
@@ -1221,7 +1235,7 @@ mod tests {
         assert!(!tabs(&st).contains(&Ielts), "off for everyone until switched on");
         st.addons.insert("ielts", poni_core::addons::Status::Ready);
         st.addons.insert("health", poni_core::addons::Status::Ready);
-        assert_eq!(&tabs(&st)[8..], [Oyenza, Health, Ielts, Addons]);
+        assert_eq!(&tabs(&st)[9..], [Oyenza, Health, Ielts, Addons]);
         // Signed out it shows the sign-in card; signed in, every state is as
         // tall, and never taller than System: the window keeps its size.
         let signed_out = content_height(Ielts, &st);
