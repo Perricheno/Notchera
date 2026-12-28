@@ -36,6 +36,7 @@ pub mod oyenza;
 pub mod pairdrop;
 pub mod peek;
 pub mod phonedrop;
+pub mod phonelink;
 pub mod pomodoro;
 pub mod power;
 pub mod prayer;

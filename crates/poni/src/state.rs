@@ -160,6 +160,10 @@ pub enum InlineAction {
     WhatsNew,
     /// Open the app a notification came from (the notice's `OpenApp`).
     Open,
+    /// Allow the iPhone that just sent for the first time.
+    AllowPhone,
+    /// Copy what the iPhone shared.
+    CopyShared,
 }
 
 /// Whether this copy may read other apps' notifications (the Notifications
@@ -861,6 +865,8 @@ pub struct AppState {
     pub notes: poni_core::notes::Taker,
     /// Calendar links: Settings' rows, and the events for the Today page.
     pub calendars: crate::pages::calendars::Calendars,
+    /// The iPhone link: Settings' rows, and the readings for the Health page.
+    pub iphone: crate::pages::iphone::PhoneView,
     /// Side effects requested during the frame.
     pub cmds: Vec<Command>,
 }
@@ -944,6 +950,7 @@ impl AppState {
             ielts: Default::default(),
             notes: Default::default(),
             calendars: Default::default(),
+            iphone: Default::default(),
             cmds: Vec::new(),
         };
         // A list from a hand-edited file keeps to codes, each once, ten at most.

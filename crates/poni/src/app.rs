@@ -533,6 +533,7 @@ pub struct App {
     locked: bool,
     display_off: bool,
     calendars: calendars::State,
+    iphone: iphone::State,
     tray_retries: u32,
     /// Content of the previous mode, fading out while the outline morphs:
     /// (mode, start time, its geometry, the opacity it fades from).
@@ -768,6 +769,7 @@ impl App {
             locked: false,
             display_off: false,
             calendars: Default::default(),
+            iphone: Default::default(),
             tray_retries: 0,
             outgoing: None,
             page_anim: None,
@@ -826,6 +828,7 @@ impl App {
             }
             services::screentime::start();
             self.calendars_start();
+            self.iphone_start();
             self.try_add_tray();
             services::power::register_session(self.helper);
             if !crate::autostart::packaged() {
@@ -1898,6 +1901,7 @@ impl App {
                 self.schedule_minute_timer();
                 self.close_idle_phone();
                 self.calendars_tick();
+                self.iphone_tick();
             }
             TIMER_TRAY => {
                 unsafe {
@@ -2570,6 +2574,7 @@ impl App {
         let unseen = matches!(ev, AppEvent::Download { line: poni_core::ytdlp::Line::Progress { .. }, .. }) && (self.locked || self.display_off);
         match ev {
             AppEvent::Calendar(done) => self.calendar_done(done),
+            AppEvent::Iphone(e) => self.iphone_event(e),
             AppEvent::Backdrop => {
                 if self.glass.on_backdrop(self.hwnd, &mut self.gfx) {
                     self.request_frame();
@@ -4333,6 +4338,9 @@ impl App {
         if a == InlineAction::WhatsNew && self.st.notice.as_ref().is_some_and(|n| n.icon != Icon::Check) {
             shell::open(&crate::version::notes_url());
         }
+        if matches!(a, InlineAction::AllowPhone | InlineAction::CopyShared) {
+            self.iphone_inline(a);
+        }
         let st = &mut self.st;
         // Already done: the check mark is showing.
         if st.notice.as_ref().is_none_or(|n| n.icon == Icon::Check) {
@@ -4352,7 +4360,7 @@ impl App {
         }
         match a {
             InlineAction::StartFocus => st.pomodoro.start(st.now),
-            InlineAction::ShowAmount | InlineAction::StopAdzan | InlineAction::Hide | InlineAction::WhatsNew | InlineAction::Open => {}
+            InlineAction::ShowAmount | InlineAction::StopAdzan | InlineAction::Hide | InlineAction::WhatsNew | InlineAction::Open | InlineAction::AllowPhone | InlineAction::CopyShared => {}
         }
         let until = st.now + INLINE_DONE_S;
         if let Some(n) = st.notice.as_mut() {
@@ -4982,6 +4990,7 @@ impl App {
                 Command::Play(s) => services::sound::play(s),
                 Command::OpenUrl(u) => shell::open(&u),
                 Command::Calendar(c) => self.calendar_cmd(c),
+                Command::Iphone(c) => self.iphone_cmd(c),
                 Command::OpenAccount => {
                     shell::open(poni_core::oyenza::ACCOUNT_PAGE);
                     self.st.await_pro();
@@ -5862,6 +5871,8 @@ mod touch;
 // The Downloads page's commands and yt-dlp's reports.
 #[path = "app_calendars.rs"]
 mod calendars;
+#[path = "app_iphone.rs"]
+mod iphone;
 #[path = "app_downloads.rs"]
 mod downloads;
 

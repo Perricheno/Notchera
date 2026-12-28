@@ -203,6 +203,8 @@ pub enum AppEvent {
     Phone(poni_core::phonedrop::Event),
     /// One calendar link read (services/calendars.rs).
     Calendar(crate::services::calendars::Done),
+    /// The iPhone opened its setup page or sent something (phonelink).
+    Iphone(poni_core::phonelink::server::Event),
     /// Paired phones: pairing done, the list changed, files from a phone.
     Paired(poni_core::pairdrop::MeetEvent),
     Oyenza(OyenzaEvent),

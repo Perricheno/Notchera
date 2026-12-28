@@ -247,6 +247,7 @@ pub enum Command {
     /// Notifications.
     Notify(NotifyCmd),
     Calendar(crate::pages::calendars::CalendarCmd),
+    Iphone(crate::pages::iphone::IphoneCmd),
     Usage(UsageCmd),
     /// The Downloads page (`pages::downloads`).
     Download(DownloadCmd),

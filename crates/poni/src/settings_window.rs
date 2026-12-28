@@ -159,6 +159,7 @@ pub enum Section {
     Popups,
     Tabs,
     Calendar,
+    Iphone,
     Addons,
     Focus,
     Prayer,
@@ -169,7 +170,7 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 14] = [
+    pub const ALL: [Section; 15] = [
         Section::General,
         Section::Appearance,
         Section::Island,
@@ -177,6 +178,7 @@ impl Section {
         Section::Popups,
         Section::Tabs,
         Section::Calendar,
+        Section::Iphone,
         Section::Addons,
         Section::Focus,
         Section::Prayer,
@@ -195,6 +197,7 @@ impl Section {
             Section::Popups => "Pop-ups",
             Section::Tabs => "Tabs",
             Section::Calendar => "Calendar",
+            Section::Iphone => "iPhone",
             Section::Addons => "Add-ons",
             Section::Focus => "Focus",
             Section::Prayer => "Prayer times",
@@ -215,6 +218,7 @@ impl Section {
             Section::Popups => "popups",
             Section::Tabs => "tabs",
             Section::Calendar => "calendar",
+            Section::Iphone => "iphone",
             Section::Addons => "addons",
             Section::Focus => "focus",
             Section::Prayer => "prayer",
@@ -234,6 +238,7 @@ impl Section {
             Section::Popups => Icon::Volume,
             Section::Tabs => Icon::App,
             Section::Calendar => Icon::Calendar,
+            Section::Iphone => Icon::Phone,
             Section::Addons => Icon::Addons,
             Section::Focus => Icon::Timer,
             Section::Prayer => Icon::Moon,
@@ -254,6 +259,7 @@ impl Section {
             Section::Popups => palette::CYAN,
             Section::Tabs => palette::GREEN,
             Section::Calendar => palette::RED,
+            Section::Iphone => Color::hex(0x5856D6),
             Section::Addons => Color::hex(0x0A84FF),
             Section::Focus => palette::ORANGE,
             Section::Prayer => Color::hex(0x30B0A0),
@@ -272,7 +278,7 @@ impl Section {
             Section::Caffeine => st.caffeine_on(),
             Section::Ai => st.ai_usage_on(),
             // Read and kept by the Windows app.
-            Section::Calendar => cfg!(windows),
+            Section::Calendar | Section::Iphone => cfg!(windows),
             _ => true,
         }
     }
@@ -391,6 +397,8 @@ pub enum Block {
     Addons,
     /// The calendar links (pages/calendars.rs).
     Calendars,
+    /// The iPhone link (pages/iphone.rs).
+    Iphone,
     /// A dim line of text.
     Note(&'static str),
 }
@@ -648,6 +656,7 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
         }
         Section::Addons => vec![Block::Addons],
         Section::Calendar => vec![Block::Calendars],
+        Section::Iphone => vec![Block::Iphone],
         Section::Focus => {
             let p = &s.pomodoro;
             let every = match p.long_every {
@@ -1464,6 +1473,7 @@ fn block_h(st: &AppState, b: &Block) -> f32 {
         Block::Account => 72.0,
         Block::Addons => crate::pages::addons::height(st),
         Block::Calendars => crate::pages::calendars::calendar_height(st),
+        Block::Iphone => crate::pages::iphone::phone_height(st),
         Block::Note(_) => 18.0,
     }
 }
@@ -1516,6 +1526,7 @@ fn draw_block(ui: &mut Ui, st: &mut AppState, b: &Block, bi: usize, at: Rect, vi
         }
         Block::Addons => crate::pages::addons::draw(ui, st, r),
         Block::Calendars => crate::pages::calendars::draw_calendar(ui, st, r, view, sf.group),
+        Block::Iphone => crate::pages::iphone::draw_phone(ui, st, r, view, sf.group),
         Block::Note(t) => ui.c.text(t, Rect::new(r.x + 2.0, r.y, r.w, r.h), &TextStyle::footnote().color(palette::TEXT_FAINT)),
     }
     next

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Connect to {{PC}}</title>
+<style>
+:root{--bg:#f2f2f7;--card:#fff;--text:#111;--dim:#636366;--blue:#0a66d8;--field:#f2f2f7}
+@media (prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--text:#f5f5f7;--dim:#a1a1a6;--blue:#4da3ff;--field:#2c2c2e}}
+*{box-sizing:border-box}
+body{margin:0;padding:16px;background:var(--bg);color:var(--text);font:16px/1.45 -apple-system,system-ui,sans-serif}
+main{max-width:560px;margin:0 auto}
+h1{font-size:24px;margin:8px 0 4px}
+h2{font-size:18px;margin:0 0 8px}
+p{margin:6px 0}
+.dim{color:var(--dim);font-size:14px}
+section{background:var(--card);border-radius:14px;padding:14px 16px;margin:12px 0}
+ol{margin:8px 0 0;padding-left:22px}
+li{margin:8px 0}
+.copy{display:flex;gap:8px;align-items:center;background:var(--field);border-radius:10px;padding:8px 8px 8px 10px;margin:6px 0}
+.copy code{flex:1;min-width:0;word-break:break-all;font:13px/1.35 ui-monospace,Menlo,monospace;-webkit-user-select:all;user-select:all}
+button{border:0;border-radius:9px;background:var(--blue);color:#fff;font:600 14px -apple-system,system-ui,sans-serif;padding:9px 14px}
+b{font-weight:600}
+summary{font-weight:600;cursor:pointer}
+</style>
+</head>
+<body>
+<main>
+<h1>Connect to {{PC}}</h1>
+<p class="dim">Your iPhone sends straight to this PC over your Wi-Fi, using Apple&rsquo;s Shortcuts app. No account, no server in between. It is <b>plain HTTP, not encrypted</b>: someone else on the same network could read what is sent, and the key. Use it on a network you trust.</p>
+
+<section>
+<h2>Your two values</h2>
+<p class="dim">The key is shown only now. Don&rsquo;t share this page, and close the tab when you are done.</p>
+<p>Address for health</p>
+<div class="copy"><code id="health">{{BASE}}/v1/health</code><button data-for="health">Copy</button></div>
+<p>Header value (header name: <b>Authorization</b>)</p>
+<div class="copy"><code id="key">Bearer {{KEY}}</code><button data-for="key">Copy</button></div>
+</section>
+
+<section>
+<h2>1. Send today&rsquo;s health</h2>
+<ol>
+<li>Open <b>Shortcuts</b>, tap <b>+</b>, name it <b>Send health</b>.</li>
+<li>Add <b>Find Health Samples</b>. Set type <b>Steps</b>, add the filter <b>Start Date is today</b>.</li>
+<li>Add <b>Calculate Statistics</b>, choose <b>Sum</b>.</li>
+<li>Add <b>Format Date</b> for <b>Current Date</b>: Date Format <b>Custom</b>, <b>yyyy-MM-dd</b>.</li>
+<li>Add <b>Get Contents of URL</b>, paste the address, open its arrow and set:<br>
+Method <b>POST</b>;<br>
+Headers: add <b>Authorization</b> and paste the header value;<br>
+Request Body <b>JSON</b>: add a <b>Text</b> field <b>date</b> = <i>Formatted Date</i>, and a <b>Number</b> field <b>steps</b> = <i>Statistics</i>.</li>
+<li>Add <b>Show Result</b>, then press play. Allow Health and local network access when iOS asks. The first time, also press <b>Allow</b> on the PC.</li>
+</ol>
+</section>
+
+<section>
+<details>
+<summary>More numbers for the same shortcut</summary>
+<p class="dim">For each one, repeat &ldquo;Find Health Samples&rdquo; and &ldquo;Calculate Statistics&rdquo;, and add one more <b>Number</b> field. Send only what you want.</p>
+<ol>
+<li><b>Walking + Running Distance</b>, Sum: field <b>distance_km</b> (or <b>distance_mi</b>).</li>
+<li><b>Active Energy</b>, Sum: field <b>active_kcal</b> (or <b>active_kj</b>).</li>
+<li><b>Exercise Minutes</b>, Sum: field <b>exercise_min</b>.</li>
+<li><b>Heart Rate</b>, sorted by Start Date, latest first, limit 1: field <b>heart_rate</b>.</li>
+<li>Sleep: field <b>sleep_min</b> or <b>sleep_h</b>, your total time asleep.</li>
+</ol>
+<p class="dim">If the PC shows more steps than the Health app, the iPhone and a Watch both counted: add the filter <b>Source is</b> your Watch (or your iPhone).</p>
+</details>
+</section>
+
+<section>
+<h2>2. Send it by itself</h2>
+<ol>
+<li>In Shortcuts open <b>Automation</b>, tap <b>+</b>.</li>
+<li>Choose <b>Time of Day</b> (say 21:00, daily), or <b>App</b> &rarr; an app you open often, <b>Is Opened</b>.</li>
+<li>Choose <b>Run Immediately</b>, then pick <b>Send health</b>. Remove &ldquo;Show Result&rdquo; once it works.</li>
+</ol>
+<p class="dim">iOS keeps Health data locked while the iPhone is locked, so a timed run on a locked phone may send nothing. The &ldquo;App is opened&rdquo; kind runs while you are using the phone. Sends only arrive while the iPhone is on the same Wi-Fi as the PC and the PC is awake.</p>
+</section>
+
+<section>
+<details>
+<summary>Battery on the PC</summary>
+<p>Address</p>
+<div class="copy"><code id="battery">{{BASE}}/v1/battery</code><button data-for="battery">Copy</button></div>
+<ol>
+<li>New automation: <b>Charger</b> &rarr; <b>Is Connected</b>, Run Immediately, new blank shortcut.</li>
+<li>Add <b>Get Battery Level</b>, then <b>Get Contents of URL</b> set up as above, with JSON fields <b>level</b> (Number) = <i>Battery Level</i> and <b>charging</b> (Text) = <b>yes</b>.</li>
+<li>Make a second one for <b>Is Disconnected</b> with <b>charging</b> = <b>no</b>.</li>
+</ol>
+</details>
+</section>
+
+<section>
+<details>
+<summary>Send text or a link from any app</summary>
+<p>Address</p>
+<div class="copy"><code id="share">{{BASE}}/v1/share</code><button data-for="share">Copy</button></div>
+<ol>
+<li>New shortcut <b>Send to PC</b>. Open its <b>i</b> button and turn on <b>Show in Share Sheet</b>.</li>
+<li>Add <b>Get Contents of URL</b> set up as above, with one <b>Text</b> field <b>text</b> = <i>Shortcut Input</i>.</li>
+</ol>
+</details>
+</section>
+
+<p class="dim">If sending stops working, the PC&rsquo;s address may have changed: compare it with the one under Settings &rsaquo; iPhone. Check too that Shortcuts is allowed under iPhone Settings &rsaquo; Privacy &amp; Security &rsaquo; Local Network, if it is listed there.</p>
+</main>
+<script>
+document.querySelectorAll('button[data-for]').forEach(function(b){
+  b.addEventListener('click',function(){
+    var el=document.getElementById(b.dataset.for),r=document.createRange(),s=getSelection();
+    r.selectNodeContents(el);s.removeAllRanges();s.addRange(r);
+    var ok=false;try{ok=document.execCommand('copy')}catch(e){}
+    if(ok){s.removeAllRanges();b.textContent='Copied';setTimeout(function(){b.textContent='Copy'},1500)}
+    else{b.textContent='Selected'}
+  });
+});
+</script>
+</body>
+</html>

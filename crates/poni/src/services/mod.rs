@@ -19,6 +19,7 @@ mod downloader_live;
 pub mod http;
 pub mod ielts;
 pub mod imaging;
+pub mod iphone;
 pub mod location;
 pub mod lyrics;
 pub mod media;
