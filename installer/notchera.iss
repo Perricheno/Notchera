@@ -16,8 +16,6 @@
 #define AppName "Notchera"
 #define AppPublisher "Perricheno"
 #define AppExe "notchera.exe"
-; The island window's class (crates/poni/src/window.rs), used to ask a running copy to quit.
-#define IslandClass "Notchera.Island"
 
 [Setup]
 ; Never change the AppId: upgrades and the uninstaller find the install by it.
@@ -92,22 +90,17 @@ Type: filesandordirs; Name: "{localappdata}\{#AppName}"
 [Code]
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
-  WM_CLOSE = $0010;
 
-{ Ask a running copy to quit (it saves its data on the way out); force it if it doesn't within 3 s. }
+{ Ask a running copy to quit (it saves its data on the way out); force it if it is still there after 3 s.
+  By exe name, not window class: the island's class is shared with the app Notchera comes from. }
 procedure StopApp();
 var
-  I, ResultCode: Integer;
+  ResultCode: Integer;
 begin
-  if FindWindowByClassName('{#IslandClass}') = 0 then
+  { 128: no such process. }
+  if Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM {#AppExe}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 128) then
     Exit;
-  PostMessage(FindWindowByClassName('{#IslandClass}'), WM_CLOSE, 0, 0);
-  for I := 1 to 30 do
-  begin
-    if FindWindowByClassName('{#IslandClass}') = 0 then
-      Exit;
-    Sleep(100);
-  end;
+  Sleep(3000);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM {#AppExe} /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
