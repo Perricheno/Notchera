@@ -30,6 +30,7 @@ use crate::ui::{wid, wid_n, CursorKind, Hit, Input, MouseButton, PillStyle, Ui, 
 use crate::version::VERSION;
 use poni_core::caffeine;
 use poni_core::geom::{palette, Color, Point, Rect};
+use poni_core::mail::CodeShow;
 use poni_core::settings::{self as prefs, AccentChoice, ClosedSize, IdleStyle, MonitorChoice, MusicLight, PrayerFollow, PrayerSound, Theme};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -157,6 +158,8 @@ pub enum Section {
     Island,
     Music,
     Popups,
+    /// One-time codes and the Gmail account (`settings_mail.rs`).
+    Mail,
     Tabs,
     Addons,
     Focus,
@@ -167,12 +170,13 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 12] = [
+    pub const ALL: [Section; 13] = [
         Section::General,
         Section::Appearance,
         Section::Island,
         Section::Music,
         Section::Popups,
+        Section::Mail,
         Section::Tabs,
         Section::Addons,
         Section::Focus,
@@ -189,6 +193,7 @@ impl Section {
             Section::Island => "Island",
             Section::Music => "Music and lyrics",
             Section::Popups => "Pop-ups",
+            Section::Mail => "Mail",
             Section::Tabs => "Tabs",
             Section::Addons => "Add-ons",
             Section::Focus => "Focus",
@@ -207,6 +212,7 @@ impl Section {
             Section::Island => "island",
             Section::Music => "music",
             Section::Popups => "popups",
+            Section::Mail => "mail",
             Section::Tabs => "tabs",
             Section::Addons => "addons",
             Section::Focus => "focus",
@@ -224,6 +230,7 @@ impl Section {
             Section::Island => Icon::AppWindow,
             Section::Music => Icon::Music,
             Section::Popups => Icon::Volume,
+            Section::Mail => Icon::Message,
             Section::Tabs => Icon::App,
             Section::Addons => Icon::Addons,
             Section::Focus => Icon::Timer,
@@ -242,6 +249,7 @@ impl Section {
             Section::Island => palette::BLUE,
             Section::Music => palette::PINK,
             Section::Popups => palette::CYAN,
+            Section::Mail => Color::hex(0xEA4335),
             Section::Tabs => palette::GREEN,
             Section::Addons => Color::hex(0x0A84FF),
             Section::Focus => palette::ORANGE,
@@ -259,6 +267,8 @@ impl Section {
             Section::Prayer => st.prayer_on(),
             Section::Caffeine => st.caffeine_on(),
             Section::Ai => st.ai_usage_on(),
+            // The mail connection is Windows' only for now.
+            Section::Mail => cfg!(windows),
             _ => true,
         }
     }
@@ -344,6 +354,7 @@ pub enum Key {
     DataFolder,
     ReleaseNotes,
     LyricsCredit,
+    Codes,
 }
 
 /// A row's control, at its right end.
@@ -379,6 +390,9 @@ fn switch(key: Key, label: &str, sub: Option<&str>, on: bool) -> Item {
     item(key, label, sub, Ctl::Switch(Some(on)))
 }
 
+#[path = "settings_mail.rs"]
+mod mail;
+
 /// A section's content, top to bottom.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Block {
@@ -390,6 +404,8 @@ pub enum Block {
     Themes,
     /// The Add-ons page itself.
     Addons,
+    /// The mail account (`settings_mail.rs`).
+    Mail,
     /// A dim line of text.
     Note(&'static str),
 }
@@ -455,6 +471,7 @@ const MUSIC_LIGHTS: [(MusicLight, &str); 3] = [(MusicLight::Glow, "Glow"), (Musi
 const DISPLAYS: [(MonitorChoice, &str); 2] = [(MonitorChoice::Primary, "Main display"), (MonitorChoice::Cursor, "Under the pointer")];
 const FULLSCREEN: [(bool, &str); 2] = [(true, "Hide"), (false, "Stay on top")];
 const CLOSED_SIZES: [(ClosedSize, &str); 3] = [(ClosedSize::Compact, "Compact"), (ClosedSize::Mac, "Mac"), (ClosedSize::Large, "Large")];
+const CODES: [(CodeShow, &str); 3] = [(CodeShow::On, "On"), (CodeShow::Hover, "On hover"), (CodeShow::Off, "Off")];
 const SOUNDS: [(PrayerSound, &str); 3] = [(PrayerSound::Adzan, "Adzan"), (PrayerSound::Tone, "Tone"), (PrayerSound::Silent, "Silent")];
 /// Whose times and Hijri dates (the Prayer page's place picker has the same).
 const FOLLOWS: [(PrayerFollow, &str); 2] = [(PrayerFollow::Kemenag, "Kemenag"), (PrayerFollow::Muhammadiyah, "Muhammadiyah (KHGT)")];
@@ -616,6 +633,20 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
                 ],
             ),
             Block::Group(Some("Closed island"), vec![switch(Key::MediaActivity, "Show what's playing", Some("The song and its cover on the closed island"), s.show_media_activity)]),
+        ],
+        Section::Mail => vec![
+            Block::Mail,
+            Block::Group(
+                Some("One-time codes"),
+                vec![item(
+                    Key::Codes,
+                    "Show codes",
+                    Some(if st.notify_can { "From mail and notifications" } else { "From mail" }),
+                    Ctl::Choice(names(&CODES), chosen(&CODES, s.codes)),
+                )],
+            ),
+            Block::Note("Only new mail is looked at. Nothing is marked read, moved or deleted."),
+            Block::Note(if st.notify_can { "Codes from Windows notifications show too." } else { "Codes from Windows notifications need the packaged version of Notchera." }),
         ],
         Section::Popups => vec![Block::Group(
             Some("The island shows a pop-up for"),
@@ -890,6 +921,11 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
         },
         Key::GameStats => s.game_stats = !s.game_stats,
         Key::GamePeek => s.game_peek = !s.game_peek,
+        Key::Codes => {
+            if let Act::Pick(i) = act {
+                s.codes = CODES.get(i).map_or(s.codes, |c| c.0);
+            }
+        }
         Key::Lyrics => s.lyrics = !s.lyrics,
         Key::Pronunciation => s.lyrics_pronunciation = !s.lyrics_pronunciation,
         Key::MediaActivity => s.show_media_activity = !s.show_media_activity,
@@ -1468,6 +1504,7 @@ fn block_h(st: &AppState, b: &Block) -> f32 {
         }
         Block::Themes => GROUP_TITLE_H + theme_cards_h(),
         Block::Addons => crate::pages::addons::height(st),
+        Block::Mail => mail::height(st),
         Block::Note(_) => 18.0,
     }
 }
@@ -1513,6 +1550,7 @@ fn draw_block(ui: &mut Ui, st: &mut AppState, b: &Block, bi: usize, at: Rect, vi
         Block::Version => draw_version(ui, st, r, view, sf),
         Block::Themes => draw_themes(ui, st, r, view, sf, m),
         Block::Addons => crate::pages::addons::draw(ui, st, r),
+        Block::Mail => mail::draw(ui, st, r, sf),
         Block::Note(t) => ui.c.text(t, Rect::new(r.x + 2.0, r.y, r.w, r.h), &TextStyle::footnote().color(palette::TEXT_FAINT)),
     }
     next

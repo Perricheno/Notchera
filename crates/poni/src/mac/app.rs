@@ -2624,7 +2624,8 @@ impl App {
             match n.action {
                 Some(NoticeAction::OpenPage(p)) => self.st.page = p,
                 Some(NoticeAction::OpenUpdate) => self.st.open_update(),
-                Some(NoticeAction::OpenApp(_)) => {}
+                // Mail codes are Windows' only for now.
+                Some(NoticeAction::OpenApp(_) | NoticeAction::CopyCode(_)) => {}
                 Some(NoticeAction::StartFocus) => {
                     self.st.page = PageKind::Focus;
                     if !self.st.pomodoro.is_active() {
@@ -3036,7 +3037,7 @@ impl App {
                 Command::GetCities(file) => services::cities::fetch(file, self.sink.clone()),
                 Command::Download(c) => self.download_cmd(c),
                 // Notifications is a Windows add-on: a Mac can't read other apps' notifications.
-                Command::Notify(_) => {}
+                Command::Notify(_) | Command::Mail(_) => {}
                 Command::OpenSettings => self.show_settings(),
                 Command::Usage(c) => self.usage_cmd(c),
                 Command::Ielts(c) => self.ielts_cmd(c),

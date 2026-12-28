@@ -337,7 +337,7 @@ fn row(st: &AppState, open: Option<PageKind>) -> Vec<PageKind> {
             PageKind::Caffeine => st.caffeine_on(),
             PageKind::Downloads => st.downloader_on(),
             PageKind::Record => st.record_on(),
-            PageKind::Notifications => st.notifications_on(),
+            PageKind::Notifications => st.bell_tab(),
             // Windows only for now.
             PageKind::Control | PageKind::Terminal | PageKind::ScreenTime if !cfg!(windows) => false,
             p if p.hideable() => !st.tab_hidden(p) || open == Some(p),

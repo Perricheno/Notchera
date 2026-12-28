@@ -245,7 +245,8 @@ fn clock_badge(st: &AppState) -> Option<ClockBadge> {
 }
 
 pub fn geom(m: &Mode, st: &AppState) -> Geom {
-    let g = crate::pill::geom(m, st).unwrap_or_else(|| classic_geom(m, st));
+    let card = (*m == Mode::Notice).then(|| crate::code_card::geom(st)).flatten();
+    let g = card.or_else(|| crate::pill::geom(m, st)).unwrap_or_else(|| classic_geom(m, st));
     closed_sized(m, st, g)
 }
 
@@ -426,6 +427,10 @@ const BLINK_LEN: f64 = 0.14;
 pub fn draw(ui: &mut Ui, st: &mut AppState, m: &Mode, body: Rect) {
     // The Caffeine page's chart goes once the island has been closed a moment.
     crate::pages::caffeine::put_away(ui, st);
+    // A one-time code's card looks the same in every theme.
+    if *m == Mode::Notice && crate::code_card::draw(ui, st, body) {
+        return;
+    }
     if crate::pill::draw(ui, st, m, body) {
         return;
     }

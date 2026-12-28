@@ -11,9 +11,11 @@
 //! [`OpenGuard`].
 
 use std::time::Duration;
+use windows::core::w;
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
+    SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
@@ -28,6 +30,49 @@ const OPEN_RETRY_MS: [u64; 4] = [4, 8, 16, 24];
 pub fn read_text(hwnd: HWND) -> Option<String> {
     let _open = OpenGuard::open(hwnd)?;
     unsafe { read_unicode_text() }
+}
+
+/// Put `text` on the clipboard for one paste: Windows' clipboard history,
+/// its cloud sync and monitors are asked to leave it be. False if it failed.
+pub fn set_secret_text(hwnd: HWND, text: &str) -> bool {
+    let units: Vec<u16> = text.encode_utf16().take(MAX_TEXT_UNITS).chain([0]).collect();
+    let Some(_open) = OpenGuard::open(hwnd) else { return false };
+    unsafe {
+        if EmptyClipboard().is_err() {
+            return false;
+        }
+        // The marks go first: without them the text stays off the clipboard.
+        for (name, data) in [
+            (w!("ExcludeClipboardContentFromMonitorProcessing"), 0u32),
+            (w!("CanIncludeInClipboardHistory"), 0),
+            (w!("CanUploadToCloudClipboard"), 0),
+        ] {
+            let format = RegisterClipboardFormatW(name);
+            if format == 0 || !put(format, &data.to_le_bytes()) {
+                let _ = EmptyClipboard();
+                return false;
+            }
+        }
+        let bytes: Vec<u8> = units.iter().flat_map(|u| u.to_le_bytes()).collect();
+        put(u32::from(CF_UNICODETEXT.0), &bytes)
+    }
+}
+
+/// Hands a copy of `bytes` to the open clipboard.
+unsafe fn put(format: u32, bytes: &[u8]) -> bool {
+    let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, bytes.len()) else { return false };
+    let dst = GlobalLock(mem) as *mut u8;
+    if dst.is_null() {
+        let _ = GlobalFree(mem);
+        return false;
+    }
+    std::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
+    let _ = GlobalUnlock(mem);
+    let ok = SetClipboardData(format, HANDLE(mem.0)).is_ok();
+    if !ok {
+        let _ = GlobalFree(mem);
+    }
+    ok
 }
 
 /// Put `text` on the clipboard as `CF_UNICODETEXT` (`hwnd` becomes the owner).

@@ -139,6 +139,8 @@ pub struct TextInputResp {
 enum InputLook {
     Box,
     Row { accent: Color, icon: Option<Icon> },
+    /// A box showing dots: a password.
+    Secret,
 }
 
 /// The button system: two heights and three looks.
@@ -377,6 +379,11 @@ impl<'a, 'g> Ui<'a, 'g> {
         self.text_input_styled(id, r, buf, placeholder, max_chars, InputLook::Box)
     }
 
+    /// A password field: what is typed shows as dots.
+    pub fn secret_input(&mut self, id: WidgetId, r: Rect, buf: &mut String, placeholder: &str, max_chars: usize) -> TextInputResp {
+        self.text_input_styled(id, r, buf, placeholder, max_chars, InputLook::Secret)
+    }
+
     /// A list-row style field: no box until hovered/focused, a leading icon in
     /// the same column as list checkboxes (centred at x+18, text at x+36), and
     /// an accent focus ring.
@@ -438,8 +445,10 @@ impl<'a, 'g> Ui<'a, 'g> {
             }
         }
         // Draw.
+        let dots = matches!(look, InputLook::Secret).then(|| "\u{2022}".repeat(buf.chars().count()));
+        let drawn = dots.as_deref().unwrap_or(buf);
         let inner = match look {
-            InputLook::Box => {
+            InputLook::Box | InputLook::Secret => {
                 let bg = if focused { Color::white(0.13) } else if resp.hovered { Color::white(0.1) } else { palette::SURFACE };
                 self.c.fill_rrect(r, 9.0, bg);
                 if focused {
@@ -465,10 +474,10 @@ impl<'a, 'g> Ui<'a, 'g> {
         if buf.is_empty() {
             self.c.text(placeholder, inner, &st.color(palette::TEXT_FAINT));
         } else {
-            self.c.text(buf, inner, &st);
+            self.c.text(drawn, inner, &st);
         }
         if focused {
-            let before: String = buf.chars().take(self.input.caret).collect();
+            let before: String = drawn.chars().take(self.input.caret).collect();
             let (w, _) = if before.is_empty() { (0.0, 0.0) } else { self.c.measure(&before, &st, 10_000.0) };
             let x = (inner.x + w + 0.5).min(inner.right());
             let cy = r.center().y;

@@ -33,6 +33,7 @@ pub enum Icon {
     Minus,
     Close,
     Clipboard,
+    Copy,
     Calendar,
     Clock,
     Cpu,
@@ -112,8 +113,7 @@ pub enum Icon {
     Zai,
     MiniMax,
     OpenRouter,
-    /// A padlock: an IELTS level not open yet. (The IELTS tab and its answer
-    /// button use `Mic`, the Record page's microphone.)
+    /// A padlock.
     Lock,
     /// The Terminal tab.
     Terminal,
@@ -191,6 +191,7 @@ pub fn parts(icon: Icon) -> &'static [Part] {
         Minus => p![f(PH_MINUS)],
         Close => p![f(PH_CLOSE)],
         Clipboard => p![f(PH_CLIPBOARD)],
+        Copy => p![f(PH_COPY)],
         Calendar => p![f(PH_CALENDAR)],
         Clock => p![f(PH_CLOCK)],
         Cpu => p![f(PH_CPU)],
@@ -346,7 +347,7 @@ mod tests {
     const ALL: &[Icon] = &[
         Icon::Play, Icon::Pause, Icon::Next, Icon::Prev, Icon::Music, Icon::Lyrics, Icon::Timer, Icon::Coffee, Icon::Steps,
         Icon::Tray, Icon::ListChecks, Icon::Check, Icon::CheckCircle, Icon::Circle, Icon::Plus, Icon::Minus,
-        Icon::Close, Icon::Clipboard, Icon::Calendar, Icon::Clock, Icon::Cpu, Icon::Memory, Icon::Disk,
+        Icon::Close, Icon::Clipboard, Icon::Copy, Icon::Calendar, Icon::Clock, Icon::Cpu, Icon::Memory, Icon::Disk,
         Icon::Battery, Icon::Bolt, Icon::Bluetooth, Icon::Headphones, Icon::Volume, Icon::VolumeLow, Icon::VolumeMute,
         Icon::Pin, Icon::PinFill, Icon::Folder, Icon::File, Icon::Trash, Icon::Undo, Icon::Reset,
         Icon::Sliders, Icon::Open, Icon::Phone, Icon::Eye, 

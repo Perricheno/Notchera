@@ -570,6 +570,8 @@ pub struct App {
     notify: Option<services::notifications::Listener>,
     /// Fingers on the island (`app_touch.rs`).
     touch: touch::Touch,
+    /// One-time codes: the mail watcher (`app_mail.rs`).
+    mail: app_mail::MailApp,
     /// Left / Right are Poni's just now (`app_keys.rs`).
     arrows: bool,
     /// The Control page's worker was told the page shows.
@@ -774,6 +776,7 @@ impl App {
             arrows: false,
             quick_open: false,
             away: false,
+            mail: Default::default(),
         })
     }
 
@@ -802,6 +805,7 @@ impl App {
             services::screentime::start();
             self.try_add_tray();
             services::power::register_session(self.helper);
+            self.mail_start();
             // No updater (so no Check now anywhere) while there is nowhere to look.
             if poni_core::update::FEED_URL.is_some() && !crate::autostart::packaged() {
                 self.updater = Some(crate::updates::Updater::start(paths::data_dir().join("update.json"), &mut self.st, crate::updates::unix_now()));
@@ -1085,6 +1089,10 @@ impl App {
     /// it): a notice jumps to its page or app, the download pill to its
     /// page, and the island opens.
     fn open_from_press(&mut self) {
+        // A code's card copies it and stays closed.
+        if self.copy_from_card() {
+            return;
+        }
         // Clicking a notice jumps to its page (a new version's
         // may be waiting under a volume change or a game's readout).
         let shown = self.mode == Mode::Notice;
@@ -1104,7 +1112,7 @@ impl App {
                     shell::open_app(&id);
                     opened = true;
                 }
-                None => {}
+                Some(NoticeAction::CopyCode(_)) | None => {}
             }
         }
         // The recording's pill opens on its page: Stop is there.
@@ -1501,6 +1509,12 @@ impl App {
                 if let Some(on) = services::power::display_state_change(wp, lp) {
                     self.display_off = !on;
                 }
+                // Going to sleep and waking: PBT_APMSUSPEND, PBT_APMRESUMESUSPEND
+                // and PBT_APMRESUMEAUTOMATIC. The mail connection rests between.
+                if matches!(wp.0, 0x4 | 0x7 | 0x12) {
+                    self.mail.asleep = wp.0 == 0x4;
+                    self.mail_sync();
+                }
                 let p = services::power::query();
                 self.on_event(AppEvent::Power(p));
                 self.tell_sysmon_rest();
@@ -1515,6 +1529,7 @@ impl App {
                     WTS_SESSION_UNLOCK_ => self.locked = false,
                     _ => {}
                 }
+                self.mail_sync();
                 self.tell_sysmon_rest();
                 self.set_usage_watch();
                 self.update_due();
@@ -1590,6 +1605,8 @@ impl App {
 
     /// Close it: the window, its renderer and its pixels go.
     fn close_settings_window(&mut self) {
+        // A password typed and not used goes with the window.
+        poni_core::mail::wipe(std::mem::take(&mut self.st.codes.password));
         if self.settings_win.take().is_some() {
             pinfo!("settings window: closed");
         }
@@ -1744,10 +1761,40 @@ impl App {
                 self.paint_settings(deferred);
                 None
             }
+            // Typing, in the Mail section's two fields.
+            WM_CHAR => {
+                if w.view.input.focused.is_some() {
+                    if let Some(c) = self.decode_char(wp.0 as u32).filter(|c| !c.is_control()) {
+                        if let Some(w) = self.settings_win.as_mut() {
+                            w.view.input.keys.push(KeyInput::Char(c));
+                        }
+                        self.paint_settings(deferred);
+                    }
+                }
+                Some(LRESULT(0))
+            }
             WM_KEYDOWN => {
                 let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
-                if wp.0 == VK_ESCAPE.0 as usize || (ctrl && wp.0 == b'W' as usize) {
+                let typing = w.view.input.focused.is_some();
+                if ctrl && wp.0 == b'W' as usize || !typing && wp.0 == VK_ESCAPE.0 as usize {
                     self.close_settings_window();
+                } else if typing {
+                    let keys: Vec<KeyInput> = match VIRTUAL_KEY(wp.0 as u16) {
+                        VK_BACK => vec![KeyInput::Backspace],
+                        VK_DELETE => vec![KeyInput::Delete],
+                        VK_RETURN => vec![KeyInput::Enter],
+                        VK_ESCAPE => vec![KeyInput::Escape],
+                        VK_LEFT => vec![KeyInput::Left],
+                        VK_RIGHT => vec![KeyInput::Right],
+                        VK_HOME => vec![KeyInput::Home],
+                        VK_END => vec![KeyInput::End],
+                        VK_V if ctrl => services::clipboard::read_text(hwnd).map_or_else(Vec::new, |t| t.chars().filter(|c| !c.is_control()).map(KeyInput::Char).collect()),
+                        _ => Vec::new(),
+                    };
+                    if !keys.is_empty() {
+                        w.view.input.keys.extend(keys);
+                        self.paint_settings(deferred);
+                    }
                 }
                 Some(LRESULT(0))
             }
@@ -1784,7 +1831,7 @@ impl App {
                 }
                 if !self.hovering || self.expanded || self.grab.is_some() {
                     self.hover_arm = None;
-                } else if self.mode == Mode::Notice && self.st.notice.as_ref().is_some_and(|n| n.inline.is_some()) {
+                } else if self.mode == Mode::Notice && self.st.notice.as_ref().is_some_and(|n| n.inline.is_some() || matches!(n.action, Some(NoticeAction::CopyCode(_)))) {
                     // A notice with an inline pill stays put under a resting
                     // pointer so the pill can be clicked (a click on the rest
                     // of the notice still opens its page). The dwell stays
@@ -2069,6 +2116,9 @@ impl App {
         // Notifications switched on in Settings' tabs row: listen, Windows'
         // question first; off: stop.
         let notify_was = !before.hidden_tabs.iter().any(|k| k == PageKind::Notifications.key());
+        if before.codes != self.st.settings.codes {
+            self.mail_sync();
+        }
         if self.st.notify_can && notify_was != self.st.notifications_on() && self.selftest.is_none() {
             if self.st.notifications_on() {
                 self.start_notify(true);
@@ -2211,7 +2261,7 @@ impl App {
         // What the Settings window shows that a service reports.
         let shown = matches!(
             ev,
-            AppEvent::Autostart(_) | AppEvent::Update(_) | AppEvent::Addon { .. } | AppEvent::Usage(_) | AppEvent::Located(_) | AppEvent::Notify(_)
+            AppEvent::Autostart(_) | AppEvent::Update(_) | AppEvent::Addon { .. } | AppEvent::Usage(_) | AppEvent::Located(_) | AppEvent::Notify(_) | AppEvent::Mail(..)
         );
         if let Some(w) = self.settings_win.as_mut().filter(|_| shown) {
             w.view.dirty = true;
@@ -2460,6 +2510,7 @@ impl App {
             AppEvent::Located(found) => self.on_located(found),
             AppEvent::Cities { file, got } => pages::prayer::cities_came(&mut self.st, file, got),
             AppEvent::Notify(ev) => self.on_notify(ev),
+            AppEvent::Mail(generation, report) => self.on_mail(generation, report),
             AppEvent::Usage(ev) => self.on_usage(ev),
             AppEvent::AdzanEnded => self.adzan_ended(),
             AppEvent::Download { id, line } => self.download_line(id, line),
@@ -3329,6 +3380,7 @@ impl App {
                 self.st.hud = None;
             }
         }
+        self.prune_codes(now);
         if let Some(n) = &self.st.notice {
             if !self.expanded && now >= n.until {
                 self.st.notice = None;
@@ -3367,7 +3419,7 @@ impl App {
             PageKind::Meeting => !self.st.meeting_on(),
             PageKind::Caffeine => !self.st.caffeine_on(),
             PageKind::Downloads => !self.st.downloader_on(),
-            PageKind::Notifications => !self.st.notifications_on(),
+            PageKind::Notifications => !self.st.bell_tab(),
             PageKind::Ai => !self.st.ai_usage_on(),
             _ => false,
         };
@@ -3858,6 +3910,13 @@ impl App {
         }
         if let Some(n) = &self.st.notice {
             consider(n.until);
+        }
+        // A code is wiped on time, and "Copied" goes back to the copy mark.
+        if let Some(t) = self.st.codes.codes.next_expiry() {
+            consider(t);
+        }
+        for t in self.st.codes.codes.iter().filter_map(|c| c.copied_at) {
+            consider(t + crate::code_card::COPIED_S);
         }
         // While hidden for a full-screen app only the phase end matters.
         let visible = !self.fullscreen_hidden;
@@ -4377,6 +4436,7 @@ impl App {
                 }
                 Command::Download(c) => self.download_cmd(c),
                 Command::Notify(c) => self.notify_cmd(c),
+                Command::Mail(c) => self.mail_command(c),
             }
         }
         self.sync_phone_offer();
@@ -4439,6 +4499,10 @@ impl App {
                 let (shows, changed) = self.st.settings.notifications.remember(&seen.app_id, &seen.app);
                 if changed {
                     self.st.cmd(Command::SaveSettings);
+                }
+                // A one-time code shows its card, whichever app it is from.
+                if self.notification_code(&seen) {
+                    return;
                 }
                 // Nobody would see it: Windows keeps it in its own list.
                 if !shows || self.locked || self.display_off {
@@ -5001,6 +5065,8 @@ fn files_label(n: usize) -> String {
 mod keys;
 
 // Touch: swipes, taps and how long a touched island stays open.
+#[path = "app_mail.rs"]
+mod app_mail;
 #[path = "app_touch.rs"]
 mod touch;
 

@@ -54,6 +54,9 @@ features = [
     "Media_Control",
     "Storage",
     "Storage_Streams",
+    # The mail connection's TLS (services/mail_tls.rs).
+    "Networking",
+    "Networking_Sockets",
     "Web_Http",
     "Web_Http_Filters",
     "Web_Http_Headers",

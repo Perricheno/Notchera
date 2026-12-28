@@ -68,6 +68,13 @@ pub fn lyrics_cache_dir() -> PathBuf {
     cache_dir().join("lyrics")
 }
 
+/// The mail account and its app password, sealed with DPAPI. Disconnect or
+/// uninstalling removes it.
+#[cfg_attr(test, allow(dead_code))]
+pub fn mail_account_path() -> PathBuf {
+    cache_dir().join("mail-account.bin")
+}
+
 /// The user's Apple Music token, sealed with DPAPI (never roams; uninstalling
 /// removes it with the cache).
 pub fn apple_music_token_path() -> PathBuf {

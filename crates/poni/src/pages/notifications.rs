@@ -35,6 +35,9 @@ pub const MAX_ROWS: usize = 6;
 /// Rows the right column takes (who it's from, the message), and the note
 /// that stands in for an empty list.
 const MIN_ROWS: usize = 2;
+/// One-time codes listed above the rest for their five minutes.
+const CODE_ROWS: usize = 2;
+const CODES_GAP: f32 = 8.0;
 
 /// The island's notice for one notification (None: it has no words): who
 /// it's from and the message, or Show for what the person keeps hidden, as
@@ -54,8 +57,29 @@ pub fn message_notice(seen: &Seen, choices: &NotificationSettings, accent: Color
     })
 }
 
+/// What the codes held take at the top of the page: a row each, and a gap.
+fn codes_h(st: &AppState) -> f32 {
+    match st.codes.codes.len().min(CODE_ROWS) {
+        0 => 0.0,
+        n => n as f32 * ROW_H + CODES_GAP,
+    }
+}
+
+fn codes_only(st: &AppState) -> bool {
+    !st.notify_can && !st.codes.codes.is_empty()
+}
+
+/// The apps listed, fewer while codes take room.
+fn app_rows(st: &AppState) -> usize {
+    MAX_ROWS - (codes_h(st) / ROW_H).ceil() as usize
+}
+
 pub fn height(st: &AppState) -> f32 {
-    ROWS_Y + st.settings.notifications.apps.len().clamp(MIN_ROWS, MAX_ROWS) as f32 * ROW_H
+    // Where Windows' notifications can't be read, the page is only the codes.
+    if codes_only(st) {
+        return codes_h(st);
+    }
+    codes_h(st) + ROWS_Y + st.settings.notifications.apps.len().clamp(MIN_ROWS, app_rows(st)) as f32 * ROW_H
 }
 
 /// A button beside the line: its label, what it asks for, and whether it
@@ -80,6 +104,21 @@ fn access_look(access: NotifyAccess) -> (&'static str, Vec<Button>) {
 
 pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     let accent = st.accent;
+    let mut copied = None;
+    for (i, c) in st.codes.codes.iter().take(CODE_ROWS).enumerate() {
+        let r = Rect::new(area.x, area.y + i as f32 * ROW_H, area.w, ROW_H);
+        if crate::code_card::row(ui, st, c, r) {
+            copied = Some(c.id);
+        }
+    }
+    if let Some(id) = copied {
+        st.cmd(Command::Mail(crate::commands::MailCmd::Copy(id)));
+    }
+    let top = codes_h(st);
+    let area = Rect::new(area.x, area.y + top, area.w, (area.h - top).max(0.0));
+    if !st.notify_can && top > 0.0 {
+        return;
+    }
     let head = Rect::new(area.x, area.y, area.w, HEAD_H);
     let cy = head.center().y;
     let c = Point::new(head.x + DISC / 2.0, cy);
@@ -117,7 +156,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     // The apps, in the order they first sent one.
     let row = |i: usize, col: usize| Rect::new(cols[col], area.y + ROWS_Y + i as f32 * ROW_H, col_w, ROW_H);
     let apps: Vec<(String, String, bool)> =
-        st.settings.notifications.apps.iter().take(MAX_ROWS).map(|a| (a.id.clone(), a.name.clone(), a.on)).collect();
+        st.settings.notifications.apps.iter().take(app_rows(st)).map(|a| (a.id.clone(), a.name.clone(), a.on)).collect();
     if apps.is_empty() {
         let note = "Apps show up here after their first notification. WhatsApp, Telegram and Phone Link start on.";
         let r = Rect::new(cols[0], area.y + ROWS_Y + 4.0, col_w, MIN_ROWS as f32 * ROW_H - 4.0);
@@ -157,6 +196,20 @@ mod tests {
         }
         assert_eq!(height(&st), ROWS_Y + MAX_ROWS as f32 * ROW_H);
         assert!(height(&st) <= 256.0, "shorter than the System page");
+    }
+
+    #[test]
+    fn codes_take_rows_at_the_top_and_the_page_stays_short() {
+        let mut st = AppState::new(Default::default(), Default::default());
+        st.codes.codes.add("Example", "482913".into(), 0.0);
+        assert_eq!(height(&st), ROW_H + CODES_GAP, "the codes alone where notifications can't be read");
+        st.notify_can = true;
+        for i in 0..10 {
+            st.settings.notifications.remember(&format!("App.{i}"), &format!("App {i}"));
+        }
+        st.codes.codes.add("Example", "1122".into(), 0.0);
+        st.codes.codes.add("Example", "3344".into(), 0.0);
+        assert!(height(&st) <= 256.0, "{}", height(&st));
     }
 
     #[test]

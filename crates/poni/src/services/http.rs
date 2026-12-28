@@ -30,7 +30,7 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(8);
 /// Bodies larger than this are refused (nothing Poni fetches comes close).
 const MAX_BODY_BYTES: u64 = 8 * 1024 * 1024;
 
-/// A request body past this size (an IELTS answer's audio) goes as UTF-8
+/// A request body past this size (a large upload) goes as UTF-8
 /// bytes: a string body is copied to UTF-16 first, then encoded again.
 const BIG_BODY_BYTES: usize = 256 * 1024;
 

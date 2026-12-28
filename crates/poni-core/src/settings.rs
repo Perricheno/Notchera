@@ -259,6 +259,8 @@ pub struct Settings {
     /// Notifications' choices: which apps the island shows, and
     /// whether who it's from and the message show at once.
     pub notifications: crate::notifications::NotificationSettings,
+    /// One-time codes from mail and notifications: shown, hidden, or off.
+    pub codes: crate::mail::CodeShow,
 }
 
 /// What the AI tab shows and whether it gives heads-up notices.
@@ -417,6 +419,7 @@ impl Default for Settings {
             usage: UsageSettings::default(),
             record: RecordSettings::default(),
             notifications: crate::notifications::NotificationSettings::default(),
+            codes: Default::default(),
         }
     }
 }
