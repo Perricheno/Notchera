@@ -2782,9 +2782,9 @@ impl SelfTest {
             Scene::IslandOpenAtEdge => Some(1.0),
             _ => None,
         };
-        // A later version offered, only where Settings shows it. A copy from
-        // GitHub reads the update file itself, so Settings has Check now.
-        let looks = crate::state::UpdateView { looks: true, ..Default::default() };
+        // A later version offered, only where Settings shows it. Check now only
+        // where the app looks for one (there is an update file to read).
+        let looks = crate::state::UpdateView { looks: poni_core::update::FEED_URL.is_some(), ..Default::default() };
         st.update = match scene {
             Scene::SettingsUpdate | Scene::UpdateSheet | Scene::UpdateReady => crate::state::UpdateView {
                 offer: Some(fake_release()),
@@ -3632,7 +3632,7 @@ impl SelfTest {
         let mut code = if ok { 0 } else { 1 };
         let total_ms = self.t0.elapsed().as_millis() as u64;
         let report = Report {
-            app: "Poni",
+            app: "Notchera",
             version: env!("CARGO_PKG_VERSION"),
             ok,
             exit_code: code,
