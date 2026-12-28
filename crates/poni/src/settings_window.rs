@@ -49,8 +49,8 @@ const TITLE_H: f32 = 30.0;
 const CONTENT_Y: f32 = 70.0;
 /// Sidebar rows.
 const NAV_Y: f32 = 64.0;
-const NAV_H: f32 = 32.0;
-const NAV_GAP: f32 = 2.0;
+const NAV_H: f32 = 29.0;
+const NAV_GAP: f32 = 1.0;
 const NAV_TILE: f32 = 22.0;
 /// Rows: one line, or a label over a dim line.
 const ROW_H: f32 = 40.0;
@@ -161,6 +161,8 @@ pub enum Section {
     /// One-time codes and the Gmail account (`settings_mail.rs`).
     Mail,
     Tabs,
+    Calendar,
+    Iphone,
     Addons,
     /// Clipboard history's limits and what it keeps (Windows).
     Clipboard,
@@ -172,7 +174,7 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 14] = [
+    pub const ALL: [Section; 16] = [
         Section::General,
         Section::Appearance,
         Section::Island,
@@ -180,6 +182,8 @@ impl Section {
         Section::Popups,
         Section::Mail,
         Section::Tabs,
+        Section::Calendar,
+        Section::Iphone,
         Section::Addons,
         Section::Clipboard,
         Section::Focus,
@@ -198,6 +202,8 @@ impl Section {
             Section::Popups => "Pop-ups",
             Section::Mail => "Mail",
             Section::Tabs => "Tabs",
+            Section::Calendar => "Calendar",
+            Section::Iphone => "iPhone",
             Section::Addons => "Add-ons",
             Section::Clipboard => "Clipboard",
             Section::Focus => "Focus",
@@ -218,6 +224,8 @@ impl Section {
             Section::Popups => "popups",
             Section::Mail => "mail",
             Section::Tabs => "tabs",
+            Section::Calendar => "calendar",
+            Section::Iphone => "iphone",
             Section::Addons => "addons",
             Section::Clipboard => "clipboard",
             Section::Focus => "focus",
@@ -237,6 +245,8 @@ impl Section {
             Section::Popups => Icon::Volume,
             Section::Mail => Icon::Message,
             Section::Tabs => Icon::App,
+            Section::Calendar => Icon::Calendar,
+            Section::Iphone => Icon::Phone,
             Section::Addons => Icon::Addons,
             Section::Clipboard => Icon::Clipboard,
             Section::Focus => Icon::Timer,
@@ -257,6 +267,8 @@ impl Section {
             Section::Popups => palette::CYAN,
             Section::Mail => Color::hex(0xEA4335),
             Section::Tabs => palette::GREEN,
+            Section::Calendar => palette::RED,
+            Section::Iphone => Color::hex(0x5856D6),
             Section::Addons => Color::hex(0x0A84FF),
             Section::Clipboard => Color::hex(0x64A0FF),
             Section::Focus => palette::ORANGE,
@@ -277,6 +289,8 @@ impl Section {
             Section::Ai => st.ai_usage_on(),
             // The mail connection is Windows' only for now.
             Section::Mail => cfg!(windows),
+            // Read and kept by the Windows app.
+            Section::Calendar | Section::Iphone => cfg!(windows),
             _ => true,
         }
     }
@@ -429,6 +443,10 @@ pub enum Block {
     Addons,
     /// The mail account (`settings_mail.rs`).
     Mail,
+    /// The calendar links (pages/calendars.rs).
+    Calendars,
+    /// The iPhone link (pages/iphone.rs).
+    Iphone,
     /// A dim line of text.
     Note(&'static str),
 }
@@ -704,6 +722,8 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             ]
         }
         Section::Addons => vec![Block::Addons],
+        Section::Calendar => vec![Block::Calendars],
+        Section::Iphone => vec![Block::Iphone],
         Section::Focus => {
             let p = &s.pomodoro;
             let every = match p.long_every {
@@ -1539,6 +1559,8 @@ fn block_h(st: &AppState, b: &Block) -> f32 {
         Block::Themes => GROUP_TITLE_H + theme_cards_h(),
         Block::Addons => crate::pages::addons::height(st),
         Block::Mail => mail::height(st),
+        Block::Calendars => crate::pages::calendars::calendar_height(st),
+        Block::Iphone => crate::pages::iphone::phone_height(st),
         Block::Note(_) => 18.0,
     }
 }
@@ -1585,6 +1607,8 @@ fn draw_block(ui: &mut Ui, st: &mut AppState, b: &Block, bi: usize, at: Rect, vi
         Block::Themes => draw_themes(ui, st, r, view, sf, m),
         Block::Addons => crate::pages::addons::draw(ui, st, r),
         Block::Mail => mail::draw(ui, st, r, sf),
+        Block::Calendars => crate::pages::calendars::draw_calendar(ui, st, r, view, sf.group),
+        Block::Iphone => crate::pages::iphone::draw_phone(ui, st, r, view, sf.group),
         Block::Note(t) => ui.c.text(t, Rect::new(r.x + 2.0, r.y, r.w, r.h), &TextStyle::footnote().color(palette::TEXT_FAINT)),
     }
     next

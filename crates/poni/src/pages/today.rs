@@ -88,7 +88,16 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     if !compact {
         draw_weeks_grid(ui, st, left, None, None);
     }
-    ui.c.text("Add a calendar link", Rect::new(right.x + ROW_INSET, right.y, (right.w - ROW_INSET).max(0.0), 16.0), &TextStyle::footnote().weight(Weight::Semibold).color(palette::TEXT_DIM));
+    let line = Rect::new(right.x + ROW_INSET, right.y, (right.w - ROW_INSET).max(0.0), 16.0);
+    let link_st = TextStyle::footnote().weight(Weight::Semibold);
+    let w = ui.c.measure("Add a calendar link", &link_st, line.w).0.min(line.w);
+    let resp = ui.button(wid("today.add-calendar"), Rect::new(line.x, line.y, w + 17.0, line.h));
+    let color = if resp.hovered || resp.pressed { palette::TEXT } else { palette::TEXT_DIM };
+    ui.c.text("Add a calendar link", Rect::new(line.x, line.y, w + 1.0, line.h), &link_st.color(color));
+    ui.c.icon(Icon::Open, Rect::new(line.x + w + 5.0, line.y + 2.0, 12.0, 12.0), color);
+    if resp.clicked {
+        st.cmd(Command::OpenSection(crate::settings_window::Section::Calendar));
+    }
     let right = Rect::new(right.x, right.y + LINK_H, right.w, right.h - LINK_H);
     // The bottom-right tile shares the Pill card's corner.
     let card = super::card::pill_card(st, area);

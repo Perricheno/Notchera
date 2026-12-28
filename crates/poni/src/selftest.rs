@@ -2531,6 +2531,9 @@ impl SelfTest {
                 let mut list: Vec<_> = crate::settings_window::sections(&app.st).into_iter().map(|s| (s, false)).collect();
                 list.extend([(crate::settings_window::Section::General, true), (crate::settings_window::Section::Appearance, true)]);
                 list.push((crate::settings_window::Section::Mail, true));
+                // Calendar with nothing added yet, light.
+                list.push((crate::settings_window::Section::Calendar, true));
+                list.push((crate::settings_window::Section::Iphone, true));
                 // AI usage has a section only while its add-on is on: as it is then.
                 let ai = crate::settings_window::Section::Ai;
                 if !list.contains(&(ai, false)) {
@@ -2564,7 +2567,22 @@ impl SelfTest {
                                 app.st.codes.password = "abcd efgh ijkl mnop".into();
                             }
                         }
+                        // Invented calendars (dark); none (light).
+                        let calendars_was = (section == crate::settings_window::Section::Calendar).then(|| std::mem::replace(&mut app.st.calendars, sample_calendars(!light, app.st.unix)));
+                        let phone_was = (section == crate::settings_window::Section::Iphone).then(|| std::mem::replace(&mut app.st.iphone, sample_phone(!light, app.st.unix)));
+                        // The page a phone gets from the QR code, with invented values, to look at in a browser.
+                        if section == crate::settings_window::Section::Iphone && !light {
+                            let page = poni_core::phonelink::server::SETUP_PAGE.replace("{{PC}}", "DESKTOP-EXAMPLE").replace("{{BASE}}", "http://192.168.1.20:53531").replace("{{KEY}}", "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43UOV3HO6DZPJBEGRCFIZ4A");
+                            let wrote = fs::write(self.dir.join("iphone-setup.html"), page);
+                            self.checks.push(check("iphone-setup-page", wrote.is_ok(), "written to iphone-setup.html".to_string()));
+                        }
                         let (w, h, px) = app.selftest_settings_shot(section, light);
+                        if let Some(was) = phone_was {
+                            app.st.iphone = was;
+                        }
+                        if let Some(was) = calendars_was {
+                            app.st.calendars = was;
+                        }
                         if section == ai {
                             app.st.settings = ai_was;
                         }
@@ -4607,6 +4625,45 @@ fn backdrop_dip(dark: bool, x: f32, y: f32) -> [u8; 3] {
     c
 }
 
+/// A made-up iPhone for the Settings window's pictures: nothing listens.
+fn sample_phone(paired: bool, now: i64) -> crate::pages::iphone::PhoneView {
+    use crate::pages::iphone::{Pairing, PhoneRow, PhoneView};
+    if !paired {
+        return PhoneView { goal: poni_core::phonelink::DEFAULT_GOAL, ..PhoneView::default() };
+    }
+    let url = "http://192.168.1.20:53531/setup/MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43UOV3HO6DZPJBEGRCFIZ4A".to_string();
+    PhoneView {
+        rows: vec![PhoneRow { id: 1, label: "iPhone".into(), confirmed: false, last_seen: Some(now - 30) }, PhoneRow { id: 2, label: "iPhone".into(), confirmed: true, last_seen: Some(now - 3700) }],
+        pairing: poni_core::phonedrop::QrMatrix::encode(&url).map(|qr| Pairing { qr, url }),
+        listening: Some("192.168.1.20:53531".into()),
+        enabled: true,
+        battery: Some((82, true, now - 600)),
+        goal: 8000,
+        days: 12,
+        latest: Some("Today: 6,420 steps \u{b7} 4.7 km \u{b7} 310 kcal \u{b7} 32 min exercise \u{b7} slept 7 h 25 min \u{b7} 61 bpm".into()),
+        ..PhoneView::default()
+    }
+}
+
+/// Made-up calendars for the Settings window's pictures: nothing is read.
+fn sample_calendars(some: bool, now: i64) -> crate::pages::calendars::Calendars {
+    use crate::pages::calendars::{CalRow, Calendars};
+    let row = |id, name: &str, colour, host: &str, updated, error: Option<&str>, events| CalRow {
+        id,
+        name: name.into(),
+        colour,
+        masked: poni_core::callink::mask(&format!("https://{host}/private")),
+        updated,
+        error: error.map(str::to_string),
+        busy: false,
+        events,
+    };
+    let rows = vec![
+        row(1, "Work", 0, "calendar.example.com", Some(now - 420), None, 23),
+        row(2, "Family", 4, "p01-caldav.example.net", Some(now - 7200), Some("Couldn't reach the calendar. Check the internet connection."), 4),
+    ];
+    Calendars { rows: if some { rows } else { Vec::new() }, ..Calendars::default() }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

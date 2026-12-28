@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 const NEXT_WITHIN_MIN: i32 = 60;
 /// The grid: five weeks from this week's Monday.
 pub const GRID_DAYS: i64 = 35;
+/// How far ahead a calendar is read, today included.
+pub const ASK_DAYS: u32 = GRID_DAYS as u32;
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Event {

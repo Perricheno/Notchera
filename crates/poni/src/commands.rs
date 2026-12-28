@@ -135,6 +135,8 @@ pub enum Command {
     SaveSettings,
     /// Open the Settings window, or bring it forward (the gear, Windows).
     OpenSettings,
+    /// The Settings window, on one section: an empty page's button.
+    OpenSection(crate::settings_window::Section),
     SetPage(PageKind),
     /// Keep the island open even when the cursor leaves.
     SetPinned(bool),
@@ -171,6 +173,8 @@ pub enum Command {
     Notify(NotifyCmd),
     /// The mail account and one-time codes.
     Mail(MailCmd),
+    Calendar(crate::pages::calendars::CalendarCmd),
+    Iphone(crate::pages::iphone::IphoneCmd),
     Usage(UsageCmd),
     /// The Downloads page (`pages::downloads`).
     Download(DownloadCmd),

@@ -11,6 +11,7 @@
 
 pub mod addons;
 pub mod caffeine;
+pub mod calendars;
 pub mod card;
 #[cfg(windows)]
 pub mod clipboard;
@@ -20,6 +21,7 @@ pub mod downloads;
 pub mod downloads_offer;
 pub mod focus;
 pub mod health;
+pub mod iphone;
 pub mod media;
 #[cfg(windows)]
 pub mod meeting;

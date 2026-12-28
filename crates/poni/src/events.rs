@@ -150,12 +150,6 @@ pub enum AppEvent {
     Stats(SysStats),
     /// The meeting recording stopped by itself: why (services::meeting).
     MeetingEnded(&'static str),
-    /// Steps from the phone, for the Health page (None: none to show).
-    #[allow(dead_code)] // Sent by the iPhone link.
-    Health(Option<poni_core::health::HealthSnapshot>),
-    /// Calendar events, for the Today page (None: no calendar linked).
-    #[allow(dead_code)] // Sent by the calendar link.
-    Calendar(Option<Vec<poni_core::agenda::Event>>),
     /// The System page's latest reading and the minute behind it
     /// (`services::sysmon`, each second while the page is open).
     System(Box<poni_core::sysmon::Monitor>),
@@ -164,6 +158,10 @@ pub enum AppEvent {
     FpsAccess(crate::state::FpsAccess),
     /// Phone drop's server: a phone opened the page, asked, sent, gave up.
     Phone(poni_core::phonedrop::Event),
+    /// One calendar link read (services/calendars.rs).
+    Calendar(crate::services::calendars::Done),
+    /// The iPhone opened its setup page or sent something (phonelink).
+    Iphone(poni_core::phonelink::server::Event),
     /// Where an add-on's files stand (`services::addons`).
     Addon { id: &'static str, status: poni_core::addons::Status },
     /// What the update file said (`services::update`).

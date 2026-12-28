@@ -160,6 +160,10 @@ pub enum InlineAction {
     WhatsNew,
     /// Open the app a notification came from (the notice's `OpenApp`).
     Open,
+    /// Allow the iPhone that just sent for the first time.
+    AllowPhone,
+    /// Copy what the iPhone shared.
+    CopyShared,
 }
 
 /// Whether this copy may read other apps' notifications (the Notifications
@@ -676,6 +680,10 @@ pub struct AppState {
     pub notify_can: bool,
     /// The AI tab's readings (its choices: `settings.usage`).
     pub usage: UsageState,
+    /// Calendar links: Settings' rows, and the events for the Today page.
+    pub calendars: crate::pages::calendars::Calendars,
+    /// The iPhone link: Settings' rows, and the readings for the Health page.
+    pub iphone: crate::pages::iphone::PhoneView,
     /// Side effects requested during the frame.
     pub cmds: Vec<Command>,
 }
@@ -749,6 +757,8 @@ impl AppState {
             notify_access: NotifyAccess::Unknown,
             notify_can: false,
             usage: UsageState::default(),
+            calendars: Default::default(),
+            iphone: Default::default(),
             cmds: Vec::new(),
         };
         // Drinks in time order, each with its own id (old ones go when one is

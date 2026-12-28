@@ -10,7 +10,8 @@ use crate::gfx::{ts, TextStyle, Weight};
 use crate::icons::Icon;
 use crate::pages::PageKind;
 use crate::state::{AppState, Notice, NoticeAction};
-use crate::ui::Ui;
+use crate::commands::Command;
+use crate::ui::{wid, Ui};
 use poni_core::datetime::{fmt_clock, fmt_date_short, LocalDateTime};
 use poni_core::geom::{palette, Color, Point, Rect};
 use poni_core::health::{fmt_distance, fmt_steps, is_stale, HealthSnapshot};
@@ -46,7 +47,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         // No week to chart yet: the explanation takes the middle and right columns.
         draw_ring(ui, ring_c, None);
         let w = (area.right() - mid_x).clamp(0.0, SIGNED_OUT_W);
-        draw_not_connected(ui, Rect::new(mid_x, area.y, w, area.h), ring_c.y);
+        draw_not_connected(ui, st, Rect::new(mid_x, area.y, w, area.h), ring_c.y);
         return;
     };
     let today = st.local.day_key();
@@ -152,7 +153,7 @@ fn updated_text(st: &AppState, at: i64) -> String {
 
 /// Title and explanation, stacked and centred on `center_y` (the ring's
 /// centre). Heights are measured, so a wider font wraps instead of clipping.
-fn draw_not_connected(ui: &mut Ui, r: Rect, center_y: f32) {
+fn draw_not_connected(ui: &mut Ui, st: &mut AppState, r: Rect, center_y: f32) {
     let title = "Connect your iPhone";
     let body = "Your daily steps show here once your iPhone sends them to this PC over your Wi-Fi.";
     let title_st = TextStyle::headline().wrap().top();
@@ -160,10 +161,15 @@ fn draw_not_connected(ui: &mut Ui, r: Rect, center_y: f32) {
     let (_, title_h) = ui.c.measure(title, &title_st, r.w);
     let (_, body_h) = ui.c.measure(body, &body_st, r.w);
     let gap = 6.0;
-    let total = title_h + gap + body_h;
+    let button = Rect::new(r.x, 0.0, 132.0, 28.0);
+    let total = title_h + gap + body_h + 10.0 + button.h;
     let y = (center_y - total / 2.0).clamp(r.y, (r.bottom() - total).max(r.y));
     ui.c.text(title, Rect::new(r.x, y, r.w, title_h + 1.0), &title_st);
     ui.c.text(body, Rect::new(r.x, y + title_h + gap, r.w, body_h + 1.0), &body_st);
+    let button = Rect::new(button.x, y + total - button.h, button.w, button.h);
+    if ui.pill_button(wid("health.connect"), button, "Connect iPhone", Some(Icon::Phone), Color::white(0.10), palette::TEXT).clicked {
+        st.cmd(Command::OpenSection(crate::settings_window::Section::Iphone));
+    }
 }
 
 /// Draw `s` at `x` inside `line`; returns the x after it.
