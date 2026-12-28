@@ -16,7 +16,7 @@ use super::{distance_km, Clock, Method, Place};
 pub const ID_PREFIX: &str = "w:";
 /// Where the files are (`site/places/1/`, as GitHub serves it). A new format goes
 /// in a new folder, so copies that read this one keep working.
-pub const BASE_URL: &str = "https://raw.githubusercontent.com/lucacadalora/oyenza-studio/main/site/places/1/";
+pub const BASE_URL: &str = "https://raw.githubusercontent.com/Perricheno/Notchera/main/site/places/1/";
 /// The squares of the `near/` files, in degrees.
 const SQUARE_DEG: f64 = 5.0;
 

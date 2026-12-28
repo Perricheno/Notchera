@@ -21,7 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// The old name stays: the separate screen recorder finds the island's window
 /// by it to send its progress (`poni_core::recorder`). Nobody sees it.
-pub const ISLAND_CLASS: PCWSTR = w!("Poni.Island");
+pub const ISLAND_CLASS: PCWSTR = w!("Notchera.Island");
 pub const HELPER_CLASS: PCWSTR = w!("Notchera.Helper");
 pub const VISUAL_CLASS: PCWSTR = w!("Notchera.Visual");
 

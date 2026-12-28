@@ -13,7 +13,7 @@ use crate::settings::Settings;
 use crate::sha256;
 
 /// Where the files live: `<RELEASES>/<tag>/<name>`.
-pub const RELEASES: &str = "https://github.com/lucacadalora/oyenza-studio/releases/download";
+pub const RELEASES: &str = "https://github.com/Perricheno/Notchera/releases/download";
 
 /// One file an add-on downloads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,7 +146,7 @@ pub const JAPANESE_READINGS: Addon = Addon {
     tag: "addon-ja-1",
     files: &[
         AddonFile { name: JA_READINGS_FILE, size: 3_790_036, sha256: "4950e5e42a2a48ad50396304c6bfbb8f9a97b33947e147007943361d65d856c8", url: None },
-        AddonFile { name: "NOTICE.txt", size: 4_786, sha256: "fb8cd0420c2a8b04404c17a1a2ada30e0e1bbd73e54ef548bb60ede42198e079", url: None },
+        AddonFile { name: "NOTICE.txt", size: 4_785, sha256: "99ad06f072fee3e578265fe0e3612aaacb6e06c8244493356cebda9f69883af2", url: None },
     ],
 };
 
@@ -264,7 +264,7 @@ pub const DOWNLOADER_WINDOWS: Addon = Addon {
         },
         // tools/build-ffmpeg-min.sh's build (FFmpeg 9.0.2, the same bytes every time).
         AddonFile { name: "ffmpeg.exe", size: 2_298_880, sha256: "8a42638bc2c9bed20670a3e89ccb7117345a941e245d8151aa60066cac0b3993", url: None },
-        AddonFile { name: "NOTICE.txt", size: 32_624, sha256: "01fb0f44904d1f4789a5bc048fc1b2c29d1a36c25d91469632af03d2402331a0", url: None },
+        AddonFile { name: "NOTICE.txt", size: 32_590, sha256: "43412c9997f116c979ffb9dd639d1c4908c911896e6ac6b2a5205b19a0bf7cc0", url: None },
     ],
 };
 
@@ -287,7 +287,7 @@ pub const DOWNLOADER_MAC: Addon = Addon {
         // mac.yml's downloader-tools job (QuickJS-ng v0.17.0; FFmpeg 9.0.2, tools/build-ffmpeg-min.sh darwin).
         AddonFile { name: "qjs", size: 2_456_496, sha256: "d4526ffc81f4251e7e835d789a441e367b03ba1700bd111e9ce1a1a5bec0134a", url: None },
         AddonFile { name: "ffmpeg", size: 4_307_968, sha256: "fb47d9aa82cf1e61aa49b54d1989fffef98571d1cec3d0f9a5133e0b63468724", url: None },
-        AddonFile { name: "NOTICE.txt", size: 33_065, sha256: "aac524dad1d9ce62dbf07b9e8a5bd597461d21443e75feca087fb207fe231704", url: None },
+        AddonFile { name: "NOTICE.txt", size: 33_019, sha256: "48dedef4bca7555149069fb380b69f7b44daf8edbe9c90a9358e15544ffb8628", url: None },
     ],
     ..DOWNLOADER_WINDOWS
 };
@@ -484,7 +484,7 @@ mod tests {
             assert!(f.matches(bytes), "{name}: size {} sha256 {}", bytes.len(), sha256::hex(&sha256::sha256(bytes)));
         }
         let ja = Addon::find("ja").unwrap();
-        assert_eq!(ja.url(&ja.files[0]), "https://github.com/lucacadalora/oyenza-studio/releases/download/addon-ja-1/ja-readings.dic.zst");
+        assert_eq!(ja.url(&ja.files[0]), "https://github.com/Perricheno/Notchera/releases/download/addon-ja-1/ja-readings.dic.zst");
         assert_eq!(Status::Off.line(ja, false), ja.blurb);
         assert_eq!(Status::Ready.line(ja, false), "On · 3.8 MB on this PC");
         // The Mac app has no Windows reason to give, and says Mac.
@@ -508,7 +508,7 @@ mod tests {
     #[test]
     fn files_come_from_the_release() {
         let a = Addon::find("sholat").unwrap();
-        assert_eq!(a.url(&a.files[1]), "https://github.com/lucacadalora/oyenza-studio/releases/download/addon-sholat-3/adzan.m4a");
+        assert_eq!(a.url(&a.files[1]), "https://github.com/Perricheno/Notchera/releases/download/addon-sholat-3/adzan.m4a");
         assert_eq!(a.size(), 959_353);
         assert!(Addon::find("nope").is_none());
     }
@@ -578,7 +578,7 @@ mod tests {
         }
         assert_eq!(ytdlp_tags[0], ytdlp_tags[1], "yt-dlp: the same version on Windows and the Mac");
         // Our own builds and the notices: each add-on's own pre-release.
-        let ours = "https://github.com/lucacadalora/oyenza-studio/releases/download";
+        let ours = "https://github.com/Perricheno/Notchera/releases/download";
         assert_eq!(w.url(&w.files[2]), format!("{ours}/addon-downloader-1/ffmpeg.exe"));
         assert_eq!(w.url(&w.files[3]), format!("{ours}/addon-downloader-1/NOTICE.txt"));
         for (f, name) in m.files[1..].iter().zip(["qjs", "ffmpeg", "NOTICE.txt"]) {
@@ -630,7 +630,7 @@ mod tests {
         for (d, bytes) in [(DOWNLOADER_WINDOWS, windows), (DOWNLOADER_MAC, mac)] {
             let notice = d.files.iter().find(|f| f.name == "NOTICE.txt").unwrap();
             assert!(notice.matches(bytes), "{}: size {} sha256 {}", d.tag, bytes.len(), sha256::hex(&sha256::sha256(bytes)));
-            assert_eq!(d.url(notice), format!("https://github.com/lucacadalora/oyenza-studio/releases/download/{}/NOTICE.txt", d.tag));
+            assert_eq!(d.url(notice), format!("https://github.com/Perricheno/Notchera/releases/download/{}/NOTICE.txt", d.tag));
         }
     }
 
