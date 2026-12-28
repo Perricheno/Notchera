@@ -9,6 +9,8 @@ First Notchera release. Notchera starts from Oyenza Studio (MIT) and changes thi
 - **Screen time page:** time per app, today and over seven days. Time kept awake without input is not counted.
 - **Arrow keys and touch** to move between pages and open or close the island.
 - **New icons and a new logo.**
+- **Live light** on the Music page in the album's colours: Glow, Waves or Off.
+- **One-time codes** from Gmail on the island.
 - **Meeting recorder:** your microphone and the PC's sound in one file, saved on your PC.
 - **No account.** The Oyenza account, Pro, the cat and everything that needed Oyenza's server are removed.
 - **No update checks** for now.
