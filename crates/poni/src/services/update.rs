@@ -54,7 +54,7 @@ pub fn check_job(sink: EventSink) -> Job {
 }
 
 fn check(client: &Client) -> Result<Release, String> {
-    let (status, body) = client.get_bytes(update::FEED_URL, TIMEOUT, update::MAX_FILE_BYTES, |_| {}).map_err(|e| e.to_string())?;
+    let (status, body) = client.get_bytes(update::FEED_URL.ok_or("update checks are off")?, TIMEOUT, update::MAX_FILE_BYTES, |_| {}).map_err(|e| e.to_string())?;
     if status != 200 {
         return Err(format!("HTTP {status}"));
     }
@@ -63,7 +63,10 @@ fn check(client: &Client) -> Result<Release, String> {
 
 /// The file's text to the release it describes, once its signature checks out.
 pub fn believe(text: &str) -> Result<Release, String> {
-    let signed = update::parse_file(text)?;
+    check_signed(update::parse_file(text)?)
+}
+
+fn check_signed(signed: update::Signed) -> Result<Release, String> {
     if !verify(signed.payload.as_bytes(), &signed.signature, &signed.key) {
         return Err("its signature doesn't match, so it was ignored".into());
     }
@@ -133,9 +136,9 @@ pub fn install(setup: &std::path::Path, d: &update::Download) -> Result<(), Stri
 
 /// The bundle id every copy of the Mac app has (installer/mac/Info.plist).
 #[cfg(target_os = "macos")]
-const BUNDLE_ID: &str = "com.oyenza.poni";
+const BUNDLE_ID: &str = "io.github.perricheno.notchera";
 
-/// The app bundle this copy runs from ("/Applications/Oyenza Studio.app"),
+/// The app bundle this copy runs from ("/Applications/Notchera.app"),
 /// if it runs from one.
 #[cfg(target_os = "macos")]
 fn running_bundle() -> Option<PathBuf> {
@@ -177,7 +180,7 @@ fn writable(path: &Path) -> bool {
 }
 
 /// Where the app out of the DMG at `dmg` waits: next to it, as
-/// "Oyenza-Studio-0.2.10-mac.app".
+/// "Notchera-0.2.10-mac.app".
 #[cfg(target_os = "macos")]
 pub fn staged(dmg: &Path) -> PathBuf {
     dmg.with_extension("app")
@@ -224,7 +227,7 @@ fn check_app(app: &Path, version: &str) -> Result<(), String> {
     let plist = app.join("Contents/Info.plist");
     let key = |k: &str| output(Command::new("/usr/bin/plutil").args(["-extract", k, "raw", "-o", "-"]).arg(&plist));
     if key("CFBundleIdentifier")?.trim() != BUNDLE_ID {
-        return Err("it isn't Oyenza Studio".into());
+        return Err("it isn't Notchera".into());
     }
     let v = key("CFBundleShortVersionString")?;
     if v.trim() != version {
@@ -258,7 +261,7 @@ pub fn install(app: &Path, version: &str) -> Result<(), String> {
     check_app(app, version)?;
     let folder = bundle.parent().ok_or("no folder")?;
     // A hidden copy in the same folder (so on the same disk), swapped in.
-    let next = folder.join(".Oyenza Studio update.app");
+    let next = folder.join(".Notchera update.app");
     let _ = std::fs::remove_dir_all(&next);
     run("ditto", Command::new("/usr/bin/ditto").arg(app).arg(&next))?;
     let old = match swap(&next, &bundle) {
@@ -289,7 +292,7 @@ fn swap(next: &Path, bundle: &Path) -> Result<(), String> {
     }
     let swap_err = std::io::Error::last_os_error();
     crate::pinfo!("updates: couldn't swap in one step ({swap_err}); moving the two apps");
-    let aside = bundle.with_file_name(".Oyenza Studio old.app");
+    let aside = bundle.with_file_name(".Notchera old.app");
     let _ = std::fs::remove_dir_all(&aside);
     std::fs::rename(bundle, &aside).map_err(|e| format!("macOS didn't let this copy move ({e})"))?;
     if let Err(e) = std::fs::rename(next, bundle) {
@@ -316,7 +319,7 @@ fn reopen(app: &Path, old: &Path) {
         .process_group(0)
         .spawn();
     if let Err(e) = spawned {
-        // The new version is in place: it opens when Oyenza Studio is next opened.
+        // The new version is in place: it opens when Notchera is next opened.
         crate::pwarn!("updates: couldn't arrange the reopen ({e})");
     }
 }
@@ -381,28 +384,34 @@ fn verify(message: &[u8], signature: &[u8; 64], key: &[u8; 65]) -> bool {
 mod tests {
     use super::*;
 
-    /// A real file, signed with the signing key for v0.2.3.
+    /// A made-up release, signed with the tests' own key.
     const SAMPLE: &str = include_str!("../../../poni-core/data/update-sample.json");
+    const TEST_KEYS: &str = include_str!("../../../poni-core/data/update-test-keys.txt");
+
+    fn test_believe(text: &str) -> Result<Release, String> {
+        check_signed(update::parse_file_with(text, TEST_KEYS)?)
+    }
 
     #[test]
-    fn a_signed_file_is_believed() {
-        let r = believe(SAMPLE).expect("the sample's signature checks out");
+    fn a_signed_file_is_believed_only_with_a_trusted_key() {
+        let r = test_believe(SAMPLE).expect("the sample's signature checks out");
         assert_eq!((r.version.as_str(), r.headline.as_str()), ("0.2.3", "Sing along from the closed island"));
         assert_eq!(r.windows.as_ref().map(|d| d.size), Some(2457657));
+        assert!(believe(SAMPLE).unwrap_err().contains("doesn't trust"), "the app trusts no key yet");
     }
 
     #[test]
     fn a_changed_file_is_not() {
         // One character of the payload, or of the signature.
         let changed = SAMPLE.replacen("2457657", "2457658", 1);
-        assert!(believe(&changed).unwrap_err().contains("signature"), "payload changed");
-        let signed = update::parse_file(SAMPLE).unwrap();
+        assert!(test_believe(&changed).unwrap_err().contains("signature"), "payload changed");
+        let signed = update::parse_file_with(SAMPLE, TEST_KEYS).unwrap();
         let mut sig = signed.signature;
         sig[10] ^= 1;
         assert!(!verify(signed.payload.as_bytes(), &sig, &signed.key));
         assert!(verify(signed.payload.as_bytes(), &signed.signature, &signed.key));
-        // The spare key didn't sign it.
-        let spare = update::trusted_key("f835f77c60bd2b7f").unwrap();
-        assert!(!verify(signed.payload.as_bytes(), &signed.signature, &spare));
+        // The other key didn't sign it.
+        let other = update::key_in(TEST_KEYS, "6063df964ae762bc").unwrap();
+        assert!(!verify(signed.payload.as_bytes(), &signed.signature, &other));
     }
 }

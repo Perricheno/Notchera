@@ -1,17 +1,21 @@
-//! New versions (docs/updates.md): https://studio.oyenza.com/latest.json says
-//! which release is the latest, signed with a key from data/update-keys.txt.
-//! The app checks the signature with the system's own crypto
-//! (`services::update`); this module reads the file, refuses anything that
-//! isn't this repository's own release, and keeps what the app remembers
-//! between starts: when it last looked, what it found, what it announced.
+//! New versions: a small file says which release is the latest, signed with a
+//! key from data/update-keys.txt. The app checks the signature with the
+//! system's own crypto (`services::update`); this module reads the file,
+//! refuses anything that isn't this repository's own release, and keeps what
+//! the app remembers between starts: when it last looked, what it found, what
+//! it announced.
+//!
+//! Update checks are OFF ([`FEED_URL`] is `None`). To wire in Notchera's
+//! GitHub releases: publish the signed file, set `FEED_URL` to its address
+//! and add the public key to data/update-keys.txt.
 
 use serde::{Deserialize, Serialize};
 
-/// Where every copy looks.
-pub const FEED_URL: &str = "https://studio.oyenza.com/latest.json";
+/// Where every copy looks. `None`: it never looks, and offers no update.
+pub const FEED_URL: Option<&str> = None;
 /// Downloads only ever come from this repository's releases.
-const DOWNLOADS: &str = "https://github.com/lucacadalora/oyenza-studio/releases/download/v";
-const RELEASE_PAGE: &str = "https://github.com/lucacadalora/oyenza-studio/releases/tag/v";
+const DOWNLOADS: &str = "https://github.com/Perricheno/Notchera/releases/download/v";
+const RELEASE_PAGE: &str = "https://github.com/Perricheno/Notchera/releases/tag/v";
 /// The file's layout this version reads. A file with a newer one is ignored
 /// (a later version of the app will read it).
 pub const SCHEMA: u64 = 1;
@@ -31,8 +35,8 @@ pub const MAX_FILE_BYTES: u64 = 16 * 1024;
 const KEYS: &str = include_str!("../data/update-keys.txt");
 
 /// The public key (an uncompressed P-256 point) with this id, if trusted.
-pub fn trusted_key(id: &str) -> Option<[u8; 65]> {
-    KEYS.lines().filter(|l| !l.starts_with('#')).find_map(|l| {
+pub fn key_in(keys: &str, id: &str) -> Option<[u8; 65]> {
+    keys.lines().filter(|l| !l.starts_with('#')).find_map(|l| {
         let mut parts = l.split_whitespace();
         (parts.next()? == id).then_some(())?;
         let bytes = hex(parts.next()?)?;
@@ -53,6 +57,11 @@ pub struct Signed {
 /// Read the file's outer layer. The caller checks `signature` over the
 /// payload's bytes with `key` before calling [`parse_payload`].
 pub fn parse_file(text: &str) -> Result<Signed, String> {
+    parse_file_with(text, KEYS)
+}
+
+/// [`parse_file`], trusting the keys listed in `keys`.
+pub fn parse_file_with(text: &str, keys: &str) -> Result<Signed, String> {
     #[derive(Deserialize)]
     struct File {
         payload: String,
@@ -60,7 +69,7 @@ pub fn parse_file(text: &str) -> Result<Signed, String> {
         key: String,
     }
     let f: File = serde_json::from_str(text).map_err(|e| format!("not the update file ({e})"))?;
-    let key = trusted_key(&f.key).ok_or_else(|| format!("signed with key {:.16}, which this version doesn't trust", f.key))?;
+    let key = key_in(keys, &f.key).ok_or_else(|| format!("signed with key {:.16}, which this version doesn't trust", f.key))?;
     let signature: [u8; 64] = base64(&f.signature).and_then(|b| b.try_into().ok()).ok_or("the signature isn't 64 bytes of base64")?;
     Ok(Signed { payload: f.payload, signature, key })
 }
@@ -97,7 +106,7 @@ impl Release {
 }
 
 impl Download {
-    /// Its file's name ("Oyenza-Studio-Setup-0.2.5.exe"): plain letters,
+    /// Its file's name ("Notchera-Setup-0.2.5.exe"): plain letters,
     /// digits and `-_.`, as [`parse_payload`] made sure.
     pub fn file_name(&self) -> &str {
         self.url.rsplit('/').next().unwrap_or_default()
@@ -159,7 +168,7 @@ fn headline(text: &str, version: &str) -> String {
     let clean: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     let mut line = clean.split_whitespace().collect::<Vec<_>>().join(" ");
     if line.is_empty() {
-        line = format!("Oyenza Studio {version}");
+        line = format!("Notchera {version}");
     }
     if line.chars().count() > HEADLINE_MAX {
         line = line.chars().take(HEADLINE_MAX - 1).collect::<String>().trim_end().to_string() + "…";
@@ -273,34 +282,38 @@ pub(crate) fn base64(s: &str) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
+    const TEST_KEYS: &str = include_str!("../data/update-test-keys.txt");
     const V: &str = "0.2.3";
     const SHA: &str = "8f30919c3c13e7074ae0381d9b478e1ef5fb802476b637f5febefe949d26e26b";
 
     fn payload(version: &str, extra: &str) -> String {
         format!(
-            r#"{{"schema":1,"version":"{version}","date":"2026-10-25","headline":"Sing along from the closed island","notes":"https://github.com/lucacadalora/oyenza-studio/releases/tag/v{version}","windows":{{"url":"https://github.com/lucacadalora/oyenza-studio/releases/download/v{version}/Oyenza-Studio-Setup-{version}.exe","size":2457657,"sha256":"{SHA}"}}{extra}}}"#
+            r#"{{"schema":1,"version":"{version}","date":"2026-10-25","headline":"Sing along from the closed island","notes":"https://github.com/Perricheno/Notchera/releases/tag/v{version}","windows":{{"url":"https://github.com/Perricheno/Notchera/releases/download/v{version}/Notchera-Setup-{version}.exe","size":2457657,"sha256":"{SHA}"}}{extra}}}"#
         )
     }
 
     #[test]
-    fn the_built_in_keys_are_trusted_and_others_are_not() {
-        let k = trusted_key("4cb3280eaea65b50").expect("signing key");
+    fn only_listed_keys_are_trusted() {
+        let k = key_in(TEST_KEYS, "fbed53d682823c79").expect("listed");
         assert_eq!(k[0], 4);
-        assert!(trusted_key("f835f77c60bd2b7f").is_some(), "spare key");
-        assert_eq!(trusted_key("0000000000000000"), None);
-        assert_eq!(trusted_key(""), None);
+        assert!(key_in(TEST_KEYS, "6063df964ae762bc").is_some());
+        assert_eq!(key_in(TEST_KEYS, "0000000000000000"), None);
+        assert_eq!(key_in(TEST_KEYS, ""), None);
+        // The app itself trusts none until Notchera's own is added.
+        assert_eq!(key_in(KEYS, "fbed53d682823c79"), None);
     }
 
     #[test]
     fn the_file_reads_its_signature_and_key() {
         let sig = "A".repeat(85) + "Q==";
-        let file = format!(r#"{{"about":"…","payload":"{{}}","signature":"{sig}","key":"4cb3280eaea65b50"}}"#);
-        let s = parse_file(&file).unwrap();
+        let file = format!(r#"{{"about":"x","payload":"{{}}","signature":"{sig}","key":"fbed53d682823c79"}}"#);
+        let s = parse_file_with(&file, TEST_KEYS).unwrap();
         assert_eq!(s.payload, "{}");
         assert_eq!(s.signature.len(), 64);
-        assert!(parse_file(&file.replace("4cb3280eaea65b50", "deadbeefdeadbeef")).unwrap_err().contains("doesn't trust"));
-        assert!(parse_file(&file.replace(&sig, "AAAA")).is_err());
-        assert!(parse_file("<html>").is_err());
+        assert!(parse_file(&file).unwrap_err().contains("doesn't trust"));
+        assert!(parse_file_with(&file.replace("fbed53d682823c79", "deadbeefdeadbeef"), TEST_KEYS).unwrap_err().contains("doesn't trust"));
+        assert!(parse_file_with(&file.replace(&sig, "AAAA"), TEST_KEYS).is_err());
+        assert!(parse_file_with("<html>", TEST_KEYS).is_err());
     }
 
     #[test]
@@ -309,7 +322,7 @@ mod tests {
         assert_eq!((r.version.as_str(), r.date.as_str(), r.headline.as_str()), (V, "2026-10-25", "Sing along from the closed island"));
         assert_eq!(r.download(false).map(|d| d.size), Some(2457657));
         assert_eq!(r.download(true), None, "no DMG yet");
-        let mac = r#","mac":{"url":"https://github.com/lucacadalora/oyenza-studio/releases/download/v0.2.3/Oyenza-Studio-0.2.3-mac.dmg","size":3667341,"sha256":"fabc80efc387be83d7f82702bede7c3d2470f7aa6ef62cc2a8cd095a425f3fb9"}"#;
+        let mac = r#","mac":{"url":"https://github.com/Perricheno/Notchera/releases/download/v0.2.3/Notchera-0.2.3-mac.dmg","size":3667341,"sha256":"fabc80efc387be83d7f82702bede7c3d2470f7aa6ef62cc2a8cd095a425f3fb9"}"#;
         let r = parse_payload(&payload(V, mac)).unwrap();
         assert_eq!(r.download(true).map(|d| d.size), Some(3667341));
         // Each download knows its release's version (a Mac checks the app in the DMG against it).
@@ -323,9 +336,9 @@ mod tests {
     fn a_payload_pointing_elsewhere_is_refused() {
         let p = payload(V, "");
         // Downloads from another place, another version's folder, or a path that climbs out.
-        assert!(parse_payload(&p.replace("https://github.com/lucacadalora/oyenza-studio/releases/download", "https://example.com/x")).is_err());
+        assert!(parse_payload(&p.replace("https://github.com/Perricheno/Notchera/releases/download", "https://example.com/x")).is_err());
         assert!(parse_payload(&p.replace("download/v0.2.3/", "download/v0.2.2/")).is_err());
-        assert!(parse_payload(&p.replace("Oyenza-Studio-Setup-0.2.3.exe", "../../x/evil.exe")).is_err());
+        assert!(parse_payload(&p.replace("Notchera-Setup-0.2.3.exe", "../../x/evil.exe")).is_err());
         // Notes elsewhere, a bad hash, a newer layout, not a version.
         assert!(parse_payload(&p.replace("releases/tag/v0.2.3", "releases/tag/v9.9.9")).is_err());
         assert!(parse_payload(&p.replace(SHA, &SHA.to_uppercase())).is_err());
@@ -339,7 +352,7 @@ mod tests {
         let r = parse_payload(&payload(V, "").replace("Sing along from the closed island", &format!("{long}\\nmore"))).unwrap();
         assert!(r.headline.chars().count() <= HEADLINE_MAX && r.headline.ends_with('…') && !r.headline.contains('\n'), "{}", r.headline);
         let r = parse_payload(&payload(V, "").replace("Sing along from the closed island", "")).unwrap();
-        assert_eq!(r.headline, "Oyenza Studio 0.2.3");
+        assert_eq!(r.headline, "Notchera 0.2.3");
     }
 
     #[test]
@@ -404,7 +417,7 @@ mod tests {
     fn a_download_knows_its_file() {
         let r = parse_payload(&payload(V, "")).unwrap();
         let d = r.download(false).unwrap();
-        assert_eq!(d.file_name(), "Oyenza-Studio-Setup-0.2.3.exe");
+        assert_eq!(d.file_name(), "Notchera-Setup-0.2.3.exe");
         let bytes = b"not the installer";
         let real = Download { url: d.url.clone(), size: bytes.len() as u64, sha256: crate::sha256::hex(&crate::sha256::sha256(bytes)) };
         assert!(real.matches(bytes));

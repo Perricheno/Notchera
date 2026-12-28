@@ -772,7 +772,8 @@ impl App {
             services::screentime::start();
             self.try_add_tray();
             services::power::register_session(self.helper);
-            if !crate::autostart::packaged() {
+            // No updater (so no Check now anywhere) while there is nowhere to look.
+            if poni_core::update::FEED_URL.is_some() && !crate::autostart::packaged() {
                 self.updater = Some(crate::updates::Updater::start(paths::data_dir().join("update.json"), &mut self.st, crate::updates::unix_now()));
                 self.schedule_update();
                 self.fetch_setup();

@@ -1,0 +1,4 @@
+# Keys for the tests only; their private halves were thrown away. The first
+# signed update-sample.json, the second signed nothing.
+fbed53d682823c79 04eb62a17af8a4f95540f97aef01164b2b4075c211fc193b5eef6acc47cad6a566494a03a2c7f625275b48c1130ff9ed073777bb378e39ca8c4e18bb8476b89cd8
+6063df964ae762bc 049166eb8359683e9bf09dda7492a03bea721f3bf6bc223d82974d645b0bed20e3b733cc8b8fc232662161d8fdc5642c78f651ea97169c60dc47ae3e5550a330fd
