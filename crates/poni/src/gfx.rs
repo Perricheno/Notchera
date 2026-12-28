@@ -844,7 +844,7 @@ fn pick_mono_family(dwrite: &IDWriteFactory) -> Vec<u16> {
 }
 
 /// Fonts shipped inside the exe: Outfit (SIL Open Font License 1.1, see
-/// `res/fonts/OFL.txt`), the Oyenza Studio website's typeface, in the four weights
+/// `res/fonts/OFL.txt`), the typeface, in the four weights
 /// the island uses.
 const EMBEDDED_FONTS: [&[u8]; 4] = [
     include_bytes!("../res/fonts/Outfit-Regular.ttf"),
@@ -1724,7 +1724,7 @@ impl<'a> Canvas<'a> {
         self.g.look
     }
 
-    /// Run `f` painting colours exactly as given, outside the theme (Oyen's
+    /// Run `f` painting colours exactly as given, outside the theme (a look's
     /// own face).
     pub fn unthemed<R>(&mut self, f: impl FnOnce(&mut Canvas<'a>) -> R) -> R {
         let prev = self.g.look;

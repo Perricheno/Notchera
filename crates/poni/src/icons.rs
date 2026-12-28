@@ -33,7 +33,6 @@ pub enum Icon {
     Minus,
     Close,
     Clipboard,
-    Copy,
     Calendar,
     Clock,
     Cpu,
@@ -58,16 +57,6 @@ pub enum Icon {
     Phone,
     /// Oyenza: show a hidden sum.
     Eye,
-    /// Oyenza: money that arrived.
-    MoneyIn,
-    /// Oyenza: money that went out.
-    MoneyOut,
-    /// Oyenza: money moved between the person's own wallets.
-    Transfer,
-    /// Oyenza: a credit card bill.
-    Card,
-    /// Oyenza: the tab.
-    Wallet,
     /// Oyenza: signed out.
     Unlink,
     /// The header's Settings button.
@@ -88,12 +77,8 @@ pub enum Icon {
     Stop,
     /// A new version: an arrow down into a tray.
     Download,
-    /// Record (Oyenza Studio Recorder): a dot that fits inside `Circle`.
+    /// Record (the recorder app): a dot that fits inside `Circle`.
     Record,
-    /// The Stocks tab: a line climbing to the right, its arrowhead at the end.
-    Stocks,
-    /// A magnifying glass: the Stocks page's search.
-    Search,
     /// The Record tab: a ring with the record dot inside.
     Recorder,
     /// The Record page's targets: a display, an app window, a dragged-out area.
@@ -105,8 +90,6 @@ pub enum Icon {
     Mic,
     /// The Notifications tab: a bell.
     Bell,
-    /// The Notes tab (Meeting notes): a page with a sound wave over two lines of text.
-    Notes,
     /// Another app's message in a notice: a speech bubble.
     Message,
     /// The AI tab: a spark with a small one beside it.
@@ -131,9 +114,6 @@ pub enum Icon {
     Zai,
     MiniMax,
     OpenRouter,
-    /// The Oyenza mark (Oyen's head): Oyenza Inference. Not the Oyenza tab,
-    /// which is `Wallet`.
-    Oyenza,
     /// A padlock: an IELTS level not open yet. (The IELTS tab and its answer
     /// button use `Mic`, the Record page's microphone.)
     Lock,
@@ -170,7 +150,6 @@ pub fn service(id: ProviderId) -> Icon {
         ProviderId::Zai => Icon::Zai,
         ProviderId::MiniMax => Icon::MiniMax,
         ProviderId::OpenRouter => Icon::OpenRouter,
-        ProviderId::Oyenza => Icon::Oyenza,
     }
 }
 
@@ -214,7 +193,6 @@ pub fn parts(icon: Icon) -> &'static [Part] {
         Minus => p![f(PH_MINUS)],
         Close => p![f(PH_CLOSE)],
         Clipboard => p![f(PH_CLIPBOARD)],
-        Copy => p![f(PH_COPY)],
         Calendar => p![f(PH_CALENDAR)],
         Clock => p![f(PH_CLOCK)],
         Cpu => p![f(PH_CPU)],
@@ -238,11 +216,6 @@ pub fn parts(icon: Icon) -> &'static [Part] {
         Open => p![f(PH_OPEN)],
         Phone => p![f(PH_PHONE)],
         Eye => p![f(PH_EYE)],
-        MoneyIn => p![f(PH_MONEY_IN)],
-        MoneyOut => p![f(PH_MONEY_OUT)],
-        Transfer => p![f(PH_TRANSFER)],
-        Card => p![f(PH_CARD)],
-        Wallet => p![f(PH_WALLET)],
         Unlink => p![f(PH_UNLINK)],
         Gauge => p![f(PH_GAUGE)],
         App => p![f(PH_APP)],
@@ -260,10 +233,7 @@ pub fn parts(icon: Icon) -> &'static [Part] {
         Camera => p![f(PH_CAMERA)],
         Mic => p![f(PH_MIC)],
         Download => p![f(PH_DOWNLOAD)],
-        Stocks => p![f(PH_STOCKS)],
-        Search => p![f(PH_SEARCH)],
         Bell => p![f(PH_BELL)],
-        Notes => p![f(PH_NOTES)],
         Message => p![f(PH_MESSAGE)],
         Ai => p![f(PH_AI)],
         OpenAi => p![f(OPENAI)],
@@ -277,7 +247,6 @@ pub fn parts(icon: Icon) -> &'static [Part] {
         Zai => p![f(ZAI)],
         MiniMax => p![f(MINIMAX)],
         OpenRouter => p![f(OPENROUTER)],
-        Oyenza => p![f(OYENZA)],
         Lock => p![f(PH_LOCK)],
         Terminal => p![f(PH_TERMINAL)],
         Wifi => p![f(PH_WIFI)],
@@ -299,9 +268,7 @@ pub fn parts(icon: Icon) -> &'static [Part] {
 // a card or a notice is about. They come from CodexBar's provider icons (MIT,
 // github.com/steipete/CodexBar 0.74.1, Sources/CodexBar/Resources/
 // ProviderIcon-*.svg): moved onto the grid, rounded to 0.1, holes turned round
-// for the non-zero rule and OpenRouter's strokes outlined. OYENZA is the
-// Oyenza mark (`poni_core::oyen::mark`) with its small cut's eyes; a test below
-// keeps it the same as the mark.
+// for the non-zero rule and OpenRouter's strokes outlined.
 const OPENAI: &str = "M20.4 10.2c.2-.6.2-1.3.2-2-.1-.7-.3-1.4-.7-2-1-1.8-3.2-2.8-5.3-2.3-.5-.7-1.3-1.1-2.1-1.4\
     c-.8-.3-1.7-.3-2.5-.1-.9.1-1.7.5-2.3 1.1-.7.6-1.1 1.3-1.4 2.1-.7.2-1.3.5-1.9.9-.5.4-1 .9-1.4 1.5\
     c-1 1.9-.8 4.2.7 5.8-.3.6-.3 1.3-.3 2 .1.7.3 1.4.7 2 1 1.8 3.2 2.8 5.3 2.3.4.5 1 .9 1.6 1.2.6.3 1.3.5 2 .4\
@@ -373,15 +340,6 @@ const OPENROUTER: &str = "M1.9 10.2c-.1 0 0 0 .1 0 .1 0 .2 0 .3-.1.3 0 .6-.1 1-.
     c.9 0 1.7-.1 2.6-.1v3.6c-.8 0-1.6.1-2.4.1-.8.1-1.6.1-2.4 0-.4 0-.9-.1-1.3-.1-.4-.1-.9-.2-1.3-.4\
     c-.4-.1-.9-.3-1.3-.5-.5-.3-.9-.6-1.4-.9-.4-.3-.9-.7-1.4-1-.3-.2-.6-.4-.8-.6-.4-.2-.9-.5-1.3-.7\
     c-.6-.4-1.2-.5-1.9-.7-.3-.1-.6-.2-.9-.2-.1-.1-.3-.1-.4-.1 0 0-.1 0 0 0Zm20.3 6.9L16 20.7V13.6Z";
-const OYENZA: &str = "M16.8 3.1q.5-.6 1.3-.4.8.2 1 .9L21 10.8q0 .1 0 .2.8 1.4.8 3.1 0 4.4-1.9 5.8\
-    Q18 21.3 12 21.3q-6 0-7.9-1.4-1.9-1.4-1.9-5.8 0-1.7.8-3.1 0-.1 0-.2l.9-3.3q.1-.2.3-.4L7.9 4.8q.5-.3.8.1\
-    l1.5 1.8q.1 0 .1.1 0 0 .1 0 .1.1.1.1 0 0 .1 0 .1 0 .1 0 .6-.1 1.3-.1.7 0 1.3.1 0 0 .1 0 .1 0 .1 0 0 0 .1-.1\
-    q.1 0 .1 0 0-.1.1-.1ZM8.3 4.7q0 .1.1.1 0 0 .1 0 0 .1 0 .1.1.1.1.1l.7 1.6q0 .1 0 .1 0 0 0 .1.1.1.1.1\
-    q0 0 0 .1 0 0 0 .1 0 0-.1 0 0 .1 0 .1 0 0 0 .1 0 .1 0 .1 0 .1-.1.1 0 .1 0 .1-.1 0-.1.1 0 .1-.1.1-.1.1-.1.1\
-    q0 0-.1 0 0 0 0 .1 0 0-.1 0-.1 0-.1 0-.1 0-.1.1 0 0-.1 0-.1 0-.1 0 0 0-.1 0 0 0-.1 0l-3-.6Q5 7.5 5 7.4\
-    q0 0-.1 0 0-.1-.1-.1 0 0 0-.1 0-.1 0-.1 0 0-.1-.1 0 0 .1 0 0-.1 0-.1 0 0 0-.1 0-.1.1-.1 0-.1.1-.1L7.9 4.8\
-    q0 0 .1-.1 0 0 .1 0 0 0 .1 0 0 0 .1 0ZM7.08 15.22a1.51 1.51 0 1 0 3.02 0a1.51 1.51 0 1 0-3.02 0ZM13.9 15.22\
-    a1.51 1.51 0 1 0 3.02 0a1.51 1.51 0 1 0-3.02 0Z";
 
 #[cfg(test)]
 mod tests {
@@ -390,16 +348,16 @@ mod tests {
     const ALL: &[Icon] = &[
         Icon::Play, Icon::Pause, Icon::Next, Icon::Prev, Icon::Music, Icon::Lyrics, Icon::Timer, Icon::Coffee, Icon::Steps,
         Icon::Tray, Icon::ListChecks, Icon::Check, Icon::CheckCircle, Icon::Circle, Icon::Plus, Icon::Minus,
-        Icon::Close, Icon::Clipboard, Icon::Copy, Icon::Calendar, Icon::Clock, Icon::Cpu, Icon::Memory, Icon::Disk,
+        Icon::Close, Icon::Clipboard, Icon::Calendar, Icon::Clock, Icon::Cpu, Icon::Memory, Icon::Disk,
         Icon::Battery, Icon::Bolt, Icon::Bluetooth, Icon::Headphones, Icon::Volume, Icon::VolumeLow, Icon::VolumeMute,
         Icon::Pin, Icon::PinFill, Icon::Folder, Icon::File, Icon::Trash, Icon::Undo, Icon::Reset,
-        Icon::Sliders, Icon::Open, Icon::Phone, Icon::Eye, Icon::MoneyIn, Icon::MoneyOut, Icon::Transfer, Icon::Card, Icon::Wallet,
+        Icon::Sliders, Icon::Open, Icon::Phone, Icon::Eye, 
         Icon::Unlink, Icon::Gear,
         Icon::Gauge, Icon::App, Icon::Windows, Icon::Addons, Icon::Moon, Icon::Stop, Icon::Script, Icon::Record, Icon::Download,
-        Icon::Stocks, Icon::Search,
-        Icon::Recorder, Icon::Screen, Icon::AppWindow, Icon::Area, Icon::Camera, Icon::Mic, Icon::Bell, Icon::Notes, Icon::Message,
+        
+        Icon::Recorder, Icon::Screen, Icon::AppWindow, Icon::Area, Icon::Camera, Icon::Mic, Icon::Bell, Icon::Message,
         Icon::Ai, Icon::OpenAi, Icon::Claude, Icon::OpenCode, Icon::Gemini, Icon::Antigravity, Icon::Cursor, Icon::Copilot, Icon::Kimi, Icon::Zai,
-        Icon::MiniMax, Icon::OpenRouter, Icon::Oyenza,
+        Icon::MiniMax, Icon::OpenRouter,
         Icon::Lock,
         Icon::Terminal, Icon::Wifi, Icon::Airplane, Icon::Sun, Icon::Speaker, Icon::SpeakerMute, Icon::MicOff,
         Icon::Power, Icon::Hourglass, Icon::ChevronLeft, Icon::ChevronRight, Icon::ChevronUp, Icon::ChevronDown,
@@ -432,43 +390,6 @@ mod tests {
         for (n, i) in marks.iter().enumerate() {
             assert!(!marks[..n].contains(i), "{i:?} twice");
             assert!(!parts(*i).is_empty());
-        }
-    }
-
-    /// OYENZA is `mark::HEAD` and `FOLD` scaled by 3/16 about the mark's centre
-    /// (x 0, y -11.04, where the Mac menu bar centres it) onto the grid's, with
-    /// the small cut's eyes as circles. If the mark changes, make it again so.
-    #[test]
-    fn oyenza_is_the_oyenza_mark() {
-        use poni_core::oyen::mark;
-        use poni_core::svgpath::{parse, Seg};
-        // Each figure's end points' bounds, on the grid.
-        let figures = |d: &str, on_grid: bool| -> Vec<[f32; 4]> {
-            let mut out: Vec<[f32; 4]> = Vec::new();
-            for seg in parse(d).unwrap() {
-                let (x, y) = match seg {
-                    Seg::MoveTo(x, y) => {
-                        out.push([f32::MAX, f32::MAX, f32::MIN, f32::MIN]);
-                        (x, y)
-                    }
-                    Seg::LineTo(x, y) | Seg::QuadTo(_, _, x, y) | Seg::CubicTo(_, _, _, _, x, y) | Seg::ArcTo(_, _, _, _, _, x, y) => (x, y),
-                    Seg::Close => continue,
-                };
-                let (x, y) = if on_grid { (x, y) } else { (12.0 + x * 0.1875, 12.0 + (y + 11.04) * 0.1875) };
-                let b = out.last_mut().unwrap();
-                *b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
-            }
-            out
-        };
-        let ours = figures(OYENZA, true);
-        let theirs: Vec<[f32; 4]> = [mark::HEAD, mark::FOLD, mark::EYES_SMALL].into_iter().flat_map(|d| figures(d, false)).collect();
-        assert_eq!(ours.len(), theirs.len());
-        for (n, (a, b)) in ours.iter().zip(&theirs).enumerate() {
-            // The eyes are circles here, whose end points sit on their middle line.
-            let mid = |b: &[f32; 4]| if n >= 2 { [(b[1] + b[3]) / 2.0; 2] } else { [b[1], b[3]] };
-            for (u, v) in [(a[0], b[0]), (a[2], b[2]), (mid(a)[0], mid(b)[0]), (mid(a)[1], mid(b)[1])] {
-                assert!((u - v).abs() < 0.06, "figure {n}: {u} where the mark has {v}");
-            }
         }
     }
 }

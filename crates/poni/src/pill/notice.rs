@@ -114,7 +114,7 @@ pub(crate) fn guess(s: &str, size: f32) -> f32 {
 fn inline_done(st: &AppState, n: &Notice, a: InlineAction) -> bool {
     match a {
         InlineAction::StartFocus => st.pomodoro.is_active(),
-        // Oyenza: the sum is in place once Show took it.
+        // The hidden text is in place once Show took it.
         InlineAction::ShowAmount => n.reveal.is_none(),
         InlineAction::StopAdzan => !st.prayer.adzan,
         // Done once clicked: the app puts the check in the notice's icon.
@@ -216,7 +216,7 @@ mod tests {
 
     fn money(subtitle: &str, reveal: Option<&str>) -> Notice {
         Notice {
-            icon: Icon::MoneyIn,
+            icon: Icon::Bell,
             color: palette::GREEN,
             title: "Money in \u{b7} BCA".into(),
             title_dim: String::new(),

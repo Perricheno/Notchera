@@ -2,10 +2,9 @@
 //!
 //! Everything here is pure Rust with no OS calls so it can be unit-tested on
 //! any machine. The Windows crate (`poni`) owns all I/O and rendering and
-//! feeds clocks/dates into these types. Three modules use `std` I/O, which
-//! still runs anywhere: `store` (the JSON files), `phonedrop` (its small
-//! web server) and `pairdrop` (UDP sockets for the direct link to a paired
-//! phone), so the tests can drive them over real sockets.
+//! feeds clocks/dates into these types. Two modules use `std` I/O, which
+//! still runs anywhere: `store` (the JSON files) and `phonedrop` (its small
+//! web server), so the tests can drive them over real sockets.
 
 pub mod addons;
 pub mod agenda;
@@ -20,18 +19,12 @@ pub mod glass;
 pub mod hdr;
 pub mod health;
 pub mod hijri;
-pub mod ielts;
 pub mod look;
 pub mod lrc;
 pub mod lrclib;
 pub mod mediaremote;
-pub mod notes;
-pub mod notes_live;
 pub mod notifications;
 pub mod nowplaying;
-pub mod oyen;
-pub mod oyenza;
-pub mod pairdrop;
 pub mod peek;
 pub mod phonedrop;
 pub mod pomodoro;
@@ -46,7 +39,6 @@ pub mod sha256;
 pub mod shelf;
 pub mod spot;
 pub mod spring;
-pub mod stocks;
 pub mod store;
 pub mod svgpath;
 pub mod sysmon;

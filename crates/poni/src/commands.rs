@@ -19,8 +19,6 @@ pub enum MediaCmd {
 pub enum Sound {
     /// Gentle chime (timer finished, reminder).
     Chime,
-    /// Short tick (button feedback) — currently unused.
-    Tick,
 }
 
 /// Phone drop (the Shelf's phone panel).
@@ -32,47 +30,6 @@ pub enum PhoneCmd {
     Close,
     /// Answer the phone's question.
     Answer { id: u64, accept: bool },
-}
-
-/// Paired phones (also in the Shelf's phone panel; `services::pairdrop`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PairCmd {
-    /// Show a pairing QR code in the panel.
-    Begin,
-    /// Back to the same-Wi-Fi code (a pairing code stops working).
-    Back,
-    /// Show the paired phones.
-    List,
-    /// Forget a paired phone (by its room on the meeting server).
-    Remove(String),
-}
-
-/// Requests for the Oyenza worker (`services::oyenza`).
-#[derive(Clone, Debug, PartialEq)]
-pub enum OyenzaCmd {
-    /// Ask for a sign-in code to show.
-    SignIn,
-    /// Stop waiting for the code's approval.
-    Cancel,
-    /// Sign this PC out (and tell the server).
-    Disconnect,
-    /// Save a spend typed in the island.
-    Note(String),
-    /// Take back a spend just saved (its id).
-    Undo(String),
-    /// The Oyenza tab opened: today's money and the bills, now.
-    Refresh,
-    /// The Health tab opened: the steps from the phone, now (unless just asked for).
-    RefreshHealth,
-    /// Today's Try again: the day, now (unless just asked for).
-    RefreshDay,
-    /// A Pro add-on's page, or Add-ons, opened: whether the account has
-    /// Studio Pro, now (unless just asked).
-    CheckPro,
-    /// The account's page was opened from here: for a while the next looks
-    /// at Pro come closer together (`oyenza::PRO_BACK_GAP_S`), so Pro shows
-    /// soon after a voucher was used there.
-    AccountOpened,
 }
 
 /// Requests for Notifications (`services::notifications`).
@@ -98,12 +55,6 @@ pub enum UsageCmd {
     SetKey { secret: &'static str, key: String },
     /// Forget a typed key.
     ClearKey(&'static str),
-    /// Connect inference.oyenza.com: ask for a code to show.
-    Connect,
-    /// Stop waiting for the code's approval.
-    CancelConnect,
-    /// Disconnect inference.oyenza.com (its key stops working there too).
-    Disconnect,
     /// Start a service's own sign-in on this computer (Claude Code's
     /// `claude auth login`, or the Claude app): `studio_usage::claude::sign_in`.
     SignIn(ProviderId),
@@ -121,9 +72,6 @@ impl std::fmt::Debug for UsageCmd {
             UsageCmd::Refresh => f.write_str("Refresh"),
             UsageCmd::SetKey { secret, .. } => write!(f, "SetKey({secret})"),
             UsageCmd::ClearKey(secret) => write!(f, "ClearKey({secret})"),
-            UsageCmd::Connect => f.write_str("Connect"),
-            UsageCmd::CancelConnect => f.write_str("CancelConnect"),
-            UsageCmd::Disconnect => f.write_str("Disconnect"),
             UsageCmd::SignIn(id) => write!(f, "SignIn({})", id.key()),
             UsageCmd::Hide(id) => write!(f, "Hide({})", id.key()),
             UsageCmd::Show(id) => write!(f, "Show({})", id.key()),
@@ -131,44 +79,6 @@ impl std::fmt::Debug for UsageCmd {
     }
 }
 
-/// The IELTS page's buttons; `poni_core::ielts::Coach` decides what each
-/// does in the moment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IeltsCmd {
-    /// Mulai (and Lagi on the result): a session at the picked level.
-    Start,
-    /// The mic button: answer now, or stop the answer.
-    Mic,
-    /// Lewati: the next question, this one unscored.
-    Skip,
-    /// Udahan or Selesai: end the session.
-    Quit,
-    /// Coba lagi.
-    Retry,
-}
-
-/// The Notes page's buttons (the Meeting notes add-on).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NotesCmd {
-    /// Take notes: Oyen starts listening.
-    Start,
-    /// Stop: the meeting is over, its notes get written.
-    Stop,
-    /// Try again: hand the kept recording over again.
-    Retry,
-    /// Throw the kept recording away.
-    Discard,
-    /// Open the notes' file, or the notes folder.
-    Open,
-    Folder,
-    /// Copy the notes (without the transcript) as Markdown.
-    Copy,
-    /// Back to Take notes.
-    Done,
-    /// The Live words switch: words on the page while people talk (the
-    /// meeting's sound goes to Soniox during it), from the next meeting.
-    Live(bool),
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -186,8 +96,7 @@ pub enum Command {
     /// The Script page's Paste: the clipboard's text, line breaks kept,
     /// becomes the script.
     ScriptPaste,
-    /// The Script page's Record: Oyenza Studio Recorder records the screen
-    /// the island is on (`services::recorder`).
+    /// The Script page's Record: the recorder app records the screen
     RecordScreen,
     /// The Record page's Record: a recording of `settings.record`'s target
     /// with its camera, microphone and system sound (`services::recorder`).
@@ -211,10 +120,6 @@ pub enum Command {
     Play(Sound),
     /// Open a URL in the default browser.
     OpenUrl(String),
-    /// Open the account's page in the browser (`oyenza::ACCOUNT_PAGE`: its
-    /// plans, and where a voucher is used), and ask about Pro again as the
-    /// person comes back.
-    OpenAccount,
     /// Update to the version the update file offers: install it (Windows,
     /// once its Setup is downloaded), or its release page or DMG.
     Update,
@@ -237,10 +142,6 @@ pub enum Command {
     /// Show over games: ask Windows once for the right to read frames.
     AllowFps,
     Phone(PhoneCmd),
-    Pair(PairCmd),
-    Oyenza(OyenzaCmd),
-    Ielts(IeltsCmd),
-    Notes(NotesCmd),
     /// Get one of Prayer times' online city files ("ed", "near/55_-5"; the
     /// answer: `AppEvent::Cities`).
     GetCities(String),

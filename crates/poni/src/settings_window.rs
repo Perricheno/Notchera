@@ -1,6 +1,6 @@
-//! The Settings window's content: every setting Oyenza Studio has, in a
+//! The Settings window's content: every setting Notchera has, in a
 //! sidebar of sections (General, Appearance, Island, Music and lyrics,
-//! Pop-ups, Tabs, Add-ons, Focus, Prayer, Caffeine, AI, Oyenza, About), called
+//! Pop-ups, Tabs, Add-ons, Focus, Prayer, Caffeine, AI, About), called
 //! Advanced settings. The last row of the island's Settings page (behind
 //! the gear) and the menu's Advanced settings… open it, in a window of its
 //! own: on Windows a borderless one (`settings_host.rs`), on the Mac a real
@@ -163,12 +163,11 @@ pub enum Section {
     Prayer,
     Caffeine,
     Ai,
-    Oyenza,
     About,
 }
 
 impl Section {
-    pub const ALL: [Section; 13] = [
+    pub const ALL: [Section; 12] = [
         Section::General,
         Section::Appearance,
         Section::Island,
@@ -180,7 +179,6 @@ impl Section {
         Section::Prayer,
         Section::Caffeine,
         Section::Ai,
-        Section::Oyenza,
         Section::About,
     ];
 
@@ -197,7 +195,6 @@ impl Section {
             Section::Prayer => "Prayer times",
             Section::Caffeine => "Caffeine",
             Section::Ai => "AI usage",
-            Section::Oyenza => "Oyenza account",
             Section::About => "About",
         }
     }
@@ -216,7 +213,6 @@ impl Section {
             Section::Prayer => "prayer",
             Section::Caffeine => "caffeine",
             Section::Ai => "ai",
-            Section::Oyenza => "oyenza",
             Section::About => "about",
         }
     }
@@ -234,7 +230,6 @@ impl Section {
             Section::Prayer => Icon::Moon,
             Section::Caffeine => Icon::Coffee,
             Section::Ai => Icon::Ai,
-            Section::Oyenza => Icon::Oyenza,
             Section::About => Icon::Gear,
         }
     }
@@ -253,13 +248,12 @@ impl Section {
             Section::Prayer => Color::hex(0x30B0A0),
             Section::Caffeine => Color::hex(0xA2845E),
             Section::Ai => palette::PURPLE,
-            Section::Oyenza => palette::ORANGE,
             Section::About => Color::hex(0x8E8E93),
         }
     }
 
     /// Prayer times and Caffeine have a section only while their add-ons are
-    /// on, AI usage only with Studio Pro.
+    /// on, AI usage only while it is on.
     pub fn shown(self, st: &AppState) -> bool {
         match self {
             Section::Prayer => st.prayer_on(),
@@ -273,6 +267,22 @@ impl Section {
 /// The sections the sidebar lists now.
 pub fn sections(st: &AppState) -> Vec<Section> {
     Section::ALL.into_iter().filter(|s| s.shown(st)).collect()
+}
+
+/// The app's icon (`res/notchera.svg`, drawn at 128 px), `size` DIPs across
+/// and centred on `c`; decoded the first time a window draws it.
+fn app_icon(canvas: &mut Canvas, c: Point, size: f32) {
+    thread_local! {
+        static ICON: std::cell::OnceCell<Option<crate::gfx::Image>> = const { std::cell::OnceCell::new() };
+    }
+    const PNG: &[u8] = include_bytes!("../res/notchera-128.png");
+    #[cfg(windows)]
+    let decode = || crate::services::imaging::decode_bytes(PNG, 128).ok();
+    #[cfg(target_os = "macos")]
+    let decode = || crate::services::thumbs::decode(PNG, 128);
+    if let Some(img) = ICON.with(|i| i.get_or_init(decode).clone()) {
+        canvas.image(&img, Rect::from_center(c, size, size), size * 0.23);
+    }
 }
 
 // ---------------------------------------------------------------- rows
@@ -377,8 +387,6 @@ pub enum Block {
     Version,
     /// The themes as cards with a small picture of each.
     Themes,
-    /// The Oyenza account row (the island's Settings page has the same).
-    Account,
     /// The Add-ons page itself.
     Addons,
     /// A dim line of text.
@@ -443,18 +451,17 @@ const CLOSED_SIZES: [(ClosedSize, &str); 3] = [(ClosedSize::Compact, "Compact"),
 const SOUNDS: [(PrayerSound, &str); 3] = [(PrayerSound::Adzan, "Adzan"), (PrayerSound::Tone, "Tone"), (PrayerSound::Silent, "Silent")];
 /// Whose times and Hijri dates (the Prayer page's place picker has the same).
 const FOLLOWS: [(PrayerFollow, &str); 2] = [(PrayerFollow::Kemenag, "Kemenag"), (PrayerFollow::Muhammadiyah, "Muhammadiyah (KHGT)")];
-const THEMES: [(Theme, &str, &str); 5] = [
+const THEMES: [(Theme, &str, &str); 4] = [
     (Theme::Classic, "Classic", "A black island at the top edge"),
-    (Theme::Oyen, "Oyen", "Oyen lives in the island"),
     (Theme::Glass, "Glass", "Frosted glass over your screen"),
     (Theme::Pill, "Pill", "Floats just below the top edge"),
     (Theme::Diorama, "Diorama", "A little place that keeps your day"),
 ];
 /// Start with Windows, or at login on a Mac (its menu bar says so).
 const AUTOSTART: (&str, &str) = if cfg!(target_os = "macos") {
-    ("Start at login", "Opens Oyenza Studio when you log in")
+    ("Start at login", "Opens Notchera when you log in")
 } else {
-    ("Start with Windows", "Opens Oyenza Studio when you sign in")
+    ("Start with Windows", "Opens Notchera when you sign in")
 };
 const WIDTH_STEP: f32 = 20.0;
 const OFFSET_STEP: i32 = 100;
@@ -478,10 +485,9 @@ fn nearest(list: &[(u32, &str)], ms: u32) -> Option<usize> {
     list.iter().enumerate().min_by_key(|(_, (v, _))| v.abs_diff(ms)).map(|(i, _)| i)
 }
 
-fn idle_name(s: IdleStyle, theme: Theme) -> &'static str {
+fn idle_name(s: IdleStyle) -> &'static str {
     match s {
         IdleStyle::Clock => "Clock",
-        IdleStyle::Eyes if theme == Theme::Oyen => "Oyen",
         IdleStyle::Eyes => "Eyes",
         IdleStyle::Minimal => "Minimal",
         IdleStyle::Hidden => "Hidden",
@@ -561,7 +567,7 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
         }
         Section::Appearance => {
             let looks = status::looks(s.theme);
-            let look_names = looks.iter().map(|l| idle_name(*l, s.theme)).collect();
+            let look_names = looks.iter().map(|l| idle_name(*l)).collect();
             let shown = status::shown(s.theme, s.idle_style);
             let rest = vec![item(Key::IdleLook, "Idle look", Some("What the closed island shows"), Ctl::Choice(look_names, looks.iter().position(|l| *l == shown)))];
             let mut all = vec![Block::Themes, Block::Group(Some("Island at rest"), rest)];
@@ -632,7 +638,7 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             vec![
                 Block::Group(Some("When the island opens"), open),
                 Block::Group(Some("Tabs in the island"), tabs),
-                Block::Note("Oyenza and the add-ons' pages always have a tab."),
+                Block::Note("The add-ons' pages always have a tab."),
                 Block::Group(Some("Tab order"), order),
             ]
         }
@@ -693,7 +699,7 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             if u.notices {
                 rows.push(item(Key::AiNear, "Close to the limit at", None, Ctl::Stepper(format!("{} %", st.usage_near_pct()))));
             }
-            vec![Block::Group(None, rows), Block::Note("Services, keys and the Oyenza Inference connect are on the AI tab.")]
+            vec![Block::Group(None, rows), Block::Note("Services and keys are on the AI tab.")]
         }
         Section::Caffeine => {
             let c = s.caffeine.sane();
@@ -712,9 +718,9 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
                 Block::Note("Add what you drink on the island's Caffeine page."),
             ]
         }
-        Section::Oyenza => vec![Block::Account],
         Section::About => vec![
             Block::Version,
+            Block::Note("Based on Oyenza Studio (MIT)."),
             Block::Group(
                 None,
                 vec![
@@ -1368,12 +1374,12 @@ fn draw_close(ui: &mut Ui, card: Rect, m: &mut Motion) -> bool {
     resp.clicked
 }
 
-/// The sidebar: Oyen's tile and the window's name, then a row per section
+/// The sidebar: the app's icon and the window's name, then a row per section
 /// (About at the bottom). The highlight glides to the section picked.
 /// `top`: room for the Mac's window buttons.
 fn draw_sidebar(ui: &mut Ui, st: &mut AppState, side: Rect, section: Section, top: f32, m: &mut Motion) -> Option<Section> {
     let icon_c = Point::new(side.x + 20.0 + 12.0, side.y + top + 32.0);
-    crate::oyen::app_icon(ui.c, icon_c, 24.0);
+    app_icon(ui.c, icon_c, 24.0);
     ui.c.text("Advanced settings", Rect::new(icon_c.x + 20.0, side.y + top + 20.0, side.w - 60.0, 24.0), &TextStyle::headline());
     let list = sections(st);
     let about_at = side.bottom() - 12.0 - NAV_H;
@@ -1408,7 +1414,7 @@ fn draw_sidebar(ui: &mut Ui, st: &mut AppState, side: Rect, section: Section, to
         }
         let tile = Rect::new(r.x + 8.0, r.center().y - NAV_TILE / 2.0, NAV_TILE, NAV_TILE);
         if *s == Section::About {
-            crate::oyen::app_icon(ui.c, tile.center(), NAV_TILE);
+            app_icon(ui.c, tile.center(), NAV_TILE);
         } else {
             ui.c.fill_rrect(tile, 6.0, s.tint());
             ui.c.icon(s.icon(), Rect::from_center(tile.center(), 14.0, 14.0), palette::ON_ACCENT);
@@ -1450,7 +1456,6 @@ fn block_h(st: &AppState, b: &Block) -> f32 {
             }
         }
         Block::Themes => GROUP_TITLE_H + theme_cards_h(),
-        Block::Account => 72.0,
         Block::Addons => crate::pages::addons::height(st),
         Block::Note(_) => 18.0,
     }
@@ -1496,12 +1501,6 @@ fn draw_block(ui: &mut Ui, st: &mut AppState, b: &Block, bi: usize, at: Rect, vi
         }
         Block::Version => draw_version(ui, st, r, view, sf),
         Block::Themes => draw_themes(ui, st, r, view, sf, m),
-        Block::Account => {
-            fill_group(ui, r, sf.group);
-            if visible(r, view).is_some_and(|v| v.h >= r.h - 0.5) {
-                crate::pages::settings::draw_account(ui, st, r.inset(ROW_PAD, 14.0));
-            }
-        }
         Block::Addons => crate::pages::addons::draw(ui, st, r),
         Block::Note(t) => ui.c.text(t, Rect::new(r.x + 2.0, r.y, r.w, r.h), &TextStyle::footnote().color(palette::TEXT_FAINT)),
     }
@@ -1754,19 +1753,19 @@ fn fill_row(ui: &mut Ui, row: Rect, c: Color, (first, last): (bool, bool)) {
     ui.c.unclip();
 }
 
-/// The version card: Oyen's tile, "Oyenza Studio" and this version, and
+/// The version card: the app's icon, "Notchera" and this version, and
 /// Check now; with a later version out, what it brings and how to get it
 /// (the island's Update sheet does the same).
 fn draw_version(ui: &mut Ui, st: &mut AppState, r: Rect, view: Rect, sf: &Surfaces) {
     fill_group(ui, r, sf.group);
     let head = Rect::new(r.x + ROW_PAD, r.y, r.w - 2.0 * ROW_PAD, 72.0);
     let cy = head.center().y;
-    crate::oyen::app_icon(ui.c, Point::new(head.x + 20.0, cy), 40.0);
+    app_icon(ui.c, Point::new(head.x + 20.0, cy), 40.0);
     let tx = head.x + 54.0;
     let clickable = visible(r, view).is_some_and(|v| v.h >= r.h - 0.5);
     let check = clickable.then(|| crate::pages::settings::check_slot(ui, st, head)).flatten();
     let right = check.map_or(head.right(), |b| b.x - 12.0);
-    ui.c.text("Oyenza Studio", Rect::new(tx, cy - 20.0, (right - tx).max(0.0), 22.0), &TextStyle::headline());
+    ui.c.text("Notchera", Rect::new(tx, cy - 20.0, (right - tx).max(0.0), 22.0), &TextStyle::headline());
     ui.c.text(&format!("Version {VERSION}"), Rect::new(tx, cy + 2.0, (right - tx).max(0.0), 17.0), &TextStyle::footnote().color(palette::TEXT_DIM));
     if let Some(b) = check {
         crate::pages::settings::draw_check(ui, st, b);
@@ -1928,7 +1927,7 @@ fn diorama_spot(screen: Rect, px: (u32, u32), scale: f32) -> Rect {
 }
 
 /// A theme's island on a small screen: hanging from its top edge, glass,
-/// with Oyen's eyes, floating below it, or floating there as Diorama's
+/// floating below it, or floating there as Diorama's
 /// picture. Drawn as it is, in either mode.
 fn draw_theme_preview(c: &mut Canvas, theme: Theme, screen: Rect) {
     c.clip(screen);
@@ -1937,21 +1936,14 @@ fn draw_theme_preview(c: &mut Canvas, theme: Theme, screen: Rect) {
     let cx = screen.center().x;
     let clock = TextStyle::caption().weight(Weight::Semibold).tabular().center();
     match theme {
-        Theme::Classic | Theme::Oyen | Theme::Glass => {
+        Theme::Classic | Theme::Glass => {
             let body = Rect::new(cx - 34.0, screen.y, 68.0, 20.0);
             let (fill, border) = match theme {
                 Theme::Glass => (Color::white(0.30), Some(Color::white(0.45))),
                 _ => (palette::ISLAND, None),
             };
             c.notch(body, 9.0, 5.0, fill, border);
-            if theme == Theme::Oyen {
-                // Oyen's eyes peek over the island's edge.
-                for dx in [-6.0, 6.0] {
-                    c.fill_rrect(Rect::from_center(Point::new(cx + dx, body.center().y), 5.0, 8.0), 2.5, palette::ORANGE);
-                }
-            } else {
-                c.text("10:08", body, &clock.color(palette::TEXT));
-            }
+            c.text("10:08", body, &clock.color(palette::TEXT));
         }
         Theme::Pill => {
             let body = Rect::new(cx - 36.0, screen.y + THEME_FLOAT, 72.0, 20.0);
@@ -2256,8 +2248,6 @@ mod tests {
         assert!(!looks(&st).contains(&"Status"));
         st.settings.theme = Theme::Pill;
         assert!(looks(&st).contains(&"Status"));
-        st.settings.theme = Theme::Oyen;
-        assert!(looks(&st).contains(&"Oyen"));
         // Diorama rests as its picture: with the time, alone, or hidden. It
         // draws its clock for a status bar picked in Pill, and the picture
         // alone for eyes picked elsewhere.
@@ -2283,16 +2273,15 @@ mod tests {
     fn place(t: Theme) -> usize {
         match t {
             Theme::Classic => 0,
-            Theme::Oyen => 1,
-            Theme::Glass => 2,
-            Theme::Pill => 3,
-            Theme::Diorama => 4,
+            Theme::Glass => 1,
+            Theme::Pill => 2,
+            Theme::Diorama => 3,
         }
     }
 
     #[test]
     fn every_theme_has_a_card_in_the_pickers_order() {
-        assert_eq!(THEMES.map(|t| t.1), ["Classic", "Oyen", "Glass", "Pill", "Diorama"]);
+        assert_eq!(THEMES.map(|t| t.1), ["Classic", "Glass", "Pill", "Diorama"]);
         for (i, (theme, name, line)) in THEMES.iter().enumerate() {
             assert_eq!(place(*theme), i, "{name}");
             assert!(!line.is_empty(), "{name} says what it is");
@@ -2304,9 +2293,9 @@ mod tests {
         // The content column: the card less the sidebar and the padding.
         let r = Rect::new(SIDEBAR_W + PAD, CONTENT_Y, CARD_W - SIDEBAR_W - 2.0 * PAD, block_h(&state(), &Block::Themes));
         let cards: Vec<Rect> = (0..THEMES.len()).map(|i| theme_card(r, i)).collect();
-        // Five themes: three, then two, the same size.
+        // Four themes: three, then one, the same size.
         assert_eq!(cards.iter().filter(|c| c.y == cards[0].y).count(), 3);
-        assert_eq!(cards.iter().filter(|c| c.y == cards[3].y).count(), 2);
+        assert_eq!(cards.iter().filter(|c| c.y == cards[3].y).count(), 1);
         assert_eq!(r.h, GROUP_TITLE_H + 2.0 * THEME_CARD_H + THEME_GAP);
         for (i, c) in cards.iter().enumerate() {
             assert_eq!((c.w, c.h), (180.0, THEME_CARD_H), "card {i}");

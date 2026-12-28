@@ -9,7 +9,6 @@
 use crate::gfx::{TextStyle, Weight};
 use crate::icons::Icon;
 use crate::island::Geom;
-use crate::oyen;
 use crate::pages::{self, PageKind};
 use crate::state::{AppState, FpsAccess, HudKind, InlineAction, Notice};
 use crate::ui::{wid, PillStyle, Ui, PILL_SMALL};
@@ -30,13 +29,10 @@ pub enum Activity {
     Prayer,
     /// Show over games: frame rate, GPU and CPU while a full-screen app is in front.
     Game,
-    /// A screen recording with Oyenza Studio Recorder: its dot and time.
+    /// A screen recording with the recorder app: its dot and time.
     Recording,
     /// The Downloader add-on: how far its downloads are.
     Download,
-    /// Meeting notes: Oyen listening (his head moving with the voices, the
-    /// red dot and the time), then writing the notes.
-    Notes,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,12 +77,6 @@ const BOLT_INSET: f32 = BOLT * 5.0 / 24.0;
 const BOLT_VISIBLE: f32 = BOLT * 14.0 / 24.0;
 /// Gap between the idle clock and its battery badge.
 const BADGE_GAP: f32 = 6.0;
-/// Oyen theme: the head's width (DIPs) in the idle "Oyen" look, beside the
-/// idle clock and in the media pill, and the clock pill's extra width for him.
-const OYEN_IDLE_W: f32 = 30.0;
-const OYEN_CLOCK_W: f32 = 22.0;
-const OYEN_MEDIA_W: f32 = 24.0;
-const OYEN_CLOCK_LEAD: f32 = 12.0 + OYEN_CLOCK_W;
 /// The countdown before a prayer: the moon, then "Maghrib 10 min" (152,
 /// its words' room), then its OK.
 const PRAYER_W: f32 = 152.0 + PRAYER_OK_ROOM;
@@ -114,13 +104,6 @@ const DOWNLOAD_W: f32 = 96.0;
 const DOWNLOAD_MANY_W: f32 = 112.0;
 /// The capsule under the download count.
 const COUNT_FILL: Color = Color::white(0.16);
-/// A meeting being taken down: Oyen's head, the dot and the time; then
-/// Oyen with "Writing notes".
-const NOTES_W: f32 = 124.0;
-const NOTES_LONG_W: f32 = 140.0;
-const NOTES_WRITING_W: f32 = 170.0;
-const NOTES_HEAD_W: f32 = 24.0;
-
 /// Modes with the same key share content (no cross-fade between them).
 pub fn content_key(m: &Mode) -> u32 {
     match m {
@@ -132,7 +115,6 @@ pub fn content_key(m: &Mode) -> u32 {
         Mode::Activity(Activity::Game) => 6,
         Mode::Activity(Activity::Recording) => 7,
         Mode::Activity(Activity::Download) => 8,
-        Mode::Activity(Activity::Notes) => 9,
         Mode::Hud(t) => 10 + *t as u32,
         Mode::Notice => 20,
         Mode::Expanded(_) => 30,
@@ -176,10 +158,6 @@ pub fn current_activity(st: &AppState) -> Option<Activity> {
     if st.rec_live() && st.record_on() {
         return Some(Activity::Recording);
     }
-    // So does a meeting being taken down, and its notes on their way.
-    if st.notes.live() && st.notes_on() {
-        return Some(Activity::Notes);
-    }
     // The few minutes before a prayer come next: they don't come back.
     if prayer_countdown(st).is_some() {
         return Some(Activity::Prayer);
@@ -212,7 +190,7 @@ pub fn collapsed_mode(st: &AppState) -> Mode {
     // A notice that stays (a new version's) waits under a volume or
     // brightness change, a game's readout and a recording (its Stop stays
     // one click away), and shows again after.
-    let recording = (st.rec_live() && st.record_on()) || (st.notes.listening() && st.notes_on());
+    let recording = st.rec_live() && st.record_on();
     let waits = st.notice.as_ref().is_some_and(|n| n.stays()) && (st.hud.is_some() || st.game.active || recording);
     if st.notice.is_some() && !waits {
         Mode::Notice
@@ -332,12 +310,9 @@ fn classic_geom(m: &Mode, st: &AppState) -> Geom {
                     Some(ClockBadge::Low(_)) => 34.0,
                     None => 0.0,
                 };
-                let lead = if oyen::on(st.settings.theme) { OYEN_CLOCK_LEAD } else { 0.0 };
-                Geom::new(base + badge + lead, 30.0, 14.0)
+                Geom::new(base + badge, 30.0, 14.0)
             }
             IdleStyle::Minimal => Geom::new(150.0, 26.0, 12.0),
-            // A little taller than the eyes, so his ears clear the top edge.
-            IdleStyle::Eyes if oyen::on(st.settings.theme) => Geom::new(104.0, 36.0, 16.0),
             IdleStyle::Eyes => Geom::new(118.0, 30.0, 14.0),
             IdleStyle::Hidden => hidden_strip(),
         },
@@ -368,7 +343,6 @@ fn classic_geom(m: &Mode, st: &AppState) -> Geom {
         Mode::Activity(Activity::Game) => Geom::new(if game_temp(st).is_some() { GAME_W } else { GAME_NO_TEMP_W }, 32.0, 15.0),
         Mode::Activity(Activity::Recording) => Geom::new(recording_w(st), 32.0, 15.0),
         Mode::Activity(Activity::Download) => Geom::new(if download_many(st) { DOWNLOAD_MANY_W } else { DOWNLOAD_W }, 32.0, 15.0),
-        Mode::Activity(Activity::Notes) => Geom::new(notes_w(st), 32.0, 15.0),
         Mode::Hud(HudTag::Volume) => Geom::new(316.0, 40.0, 19.0),
         Mode::Hud(HudTag::Charging) | Mode::Hud(HudTag::LowBattery) => Geom::new(300.0, 40.0, 19.0),
         Mode::Hud(HudTag::Bluetooth) => Geom::new(336.0, 46.0, 22.0),
@@ -388,16 +362,13 @@ fn hidden_strip() -> Geom {
 }
 
 /// Needs continuous ambient frames (near 60 fps): animated equalizer while music plays.
-/// A paused (lingering) pill is static, once Oyen's notes are gone.
+/// A paused (lingering) pill is static.
 pub fn is_live(m: &Mode, st: &AppState) -> bool {
     if let Some(live) = crate::pill::is_live(m, st) {
         return live;
     }
     let Some(media) = st.media.as_ref() else { return false };
     match m {
-        Mode::Activity(Activity::Media) if oyen::on(st.settings.theme) => {
-            oyen::music_moving(st.now, media.is_playing(), st.media_paused_at, &st.ui.notes)
-        }
         Mode::Activity(Activity::Media) | Mode::Activity(Activity::MediaTimer) => media.is_playing(),
         _ => false,
     }
@@ -414,11 +385,7 @@ pub fn next_wake(m: &Mode, st: &AppState) -> Option<f64> {
             next = Some(next.map_or(t, |n: f64| n.min(t)));
         }
     };
-    if *m == Mode::Idle && oyen_idle(st) {
-        if !night(st) {
-            consider(oyen::next_rest_move(now));
-        }
-    } else if *m == Mode::Idle && st.settings.idle_style == IdleStyle::Eyes && !crate::pill::diorama::shows(st) {
+    if *m == Mode::Idle && st.settings.idle_style == IdleStyle::Eyes && !crate::pill::diorama::shows(st) {
         // (The Diorama theme rests as its picture, which has no eyes to blink.)
         let phase = now % BLINK_PERIOD;
         consider(if phase < BLINK_LEN { now - phase + BLINK_LEN } else { now - phase + BLINK_PERIOD });
@@ -431,7 +398,7 @@ pub fn next_wake(m: &Mode, st: &AppState) -> Option<f64> {
     if *m == Mode::Activity(Activity::Media) {
         consider(st.ui.peek_until);
         // The next sung line: the equalizer's frames stop while paused or
-        // on battery saver, and Oyen's when his notes are gone.
+        // on battery saver.
         if let Some(t) = crate::pill::lyric::next_wake(st) {
             consider(t);
         }
@@ -444,26 +411,6 @@ pub fn next_wake(m: &Mode, st: &AppState) -> Option<f64> {
 
 const BLINK_PERIOD: f64 = 5.5;
 const BLINK_LEN: f64 = 0.14;
-
-/// Oyen shows in the idle pill (the clock and "Oyen" looks of his theme).
-fn oyen_idle(st: &AppState) -> bool {
-    oyen::on(st.settings.theme) && matches!(st.settings.idle_style, IdleStyle::Clock | IdleStyle::Status | IdleStyle::Eyes)
-}
-
-/// Oyen sleeps from midnight to five.
-pub(crate) fn night(st: &AppState) -> bool {
-    st.local.hour < 5
-}
-
-/// Oyen at rest in the idle pill; he follows the cursor while it hovers.
-fn draw_oyen_rest(ui: &mut Ui, st: &AppState, body: Rect, cx: f32, w: f32, bar_y: f32) {
-    let look = ui.input.mouse.map(|p| (p.x - body.center().x) / (body.w / 2.0));
-    let (frame, moving) = oyen::rest(st.now, night(st), look);
-    if moving {
-        ui.request_anim();
-    }
-    oyen::peek(ui.c, &frame, cx, bar_y, w, body.y + 1.0);
-}
 
 pub fn draw(ui: &mut Ui, st: &mut AppState, m: &Mode, body: Rect) {
     // The Caffeine page's chart goes once the island has been closed a moment.
@@ -491,13 +438,6 @@ fn draw_idle(ui: &mut Ui, st: &mut AppState, body: Rect) {
     let cy = body.center().y;
     match st.settings.idle_style {
         IdleStyle::Clock | IdleStyle::Status => {
-            // Oyen theme: he peeks on the left and the clock centres in the rest.
-            let body = if oyen::on(st.settings.theme) {
-                draw_oyen_rest(ui, st, body, body.x + 11.0 + OYEN_CLOCK_W / 2.0, OYEN_CLOCK_W, body.bottom() - 5.0);
-                Rect::new(body.x + OYEN_CLOCK_LEAD, body.y, body.w - OYEN_CLOCK_LEAD, body.h)
-            } else {
-                body
-            };
             let time = fmt_clock(&st.local, st.settings.use_24h);
             let ts = TextStyle::body().weight(Weight::Semibold).tabular();
             let Some(badge) = clock_badge(st) else {
@@ -523,9 +463,6 @@ fn draw_idle(ui: &mut Ui, st: &mut AppState, body: Rect) {
                 ClockBadge::Low(_) => ui.c.text(&pct, Rect::new(x0, body.y, bw + 2.0, body.h), &pct_ts),
             }
             ui.c.text(&time, Rect::new(x0 + bw + BADGE_GAP, body.y, tw + 2.0, body.h), &ts);
-        }
-        IdleStyle::Eyes if oyen::on(st.settings.theme) => {
-            draw_oyen_rest(ui, st, body, body.center().x, OYEN_IDLE_W, body.bottom() - 7.0);
         }
         IdleStyle::Eyes => {
             // Eyes glance toward the cursor while hovering.
@@ -622,8 +559,7 @@ fn draw_peek(ui: &mut Ui, st: &AppState, x0: f32, x1: f32, body: Rect, alpha: f3
     });
 }
 
-/// Music, collapsed: the album art on the left, the equalizer (Oyen, in his
-/// theme) on the right, and between them the line being sung while the song
+/// Music, collapsed: the album art on the left, the equalizer on the right, and between them the line being sung while the song
 /// has synced lyrics, as in the Pill theme (`pill::media::middle`: the line,
 /// with its reading in Latin letters under it when it has one, or the title
 /// in the intro, the breaks and a new track's peek), else a new track's
@@ -638,19 +574,7 @@ pub fn draw_music(ui: &mut Ui, st: &mut AppState, body: Rect, words: bool) {
     let eq = Rect::new(body.right() - 34.0, cy - 8.0, 20.0, 16.0);
     let sings = words && crate::pill::lyric::sings(st);
     let alpha = if sings { 1.0 } else { peek_alpha(st, body.w) };
-    if oyen::on(st.settings.theme) {
-        // Oyen bops to the music where the equalizer would be, and a
-        // note floats up beside him on every beat (the ones on his
-        // left make way for the words: the sung line or the title).
-        let (cx, bar_y) = (body.right() - 26.0, body.bottom() - 5.0);
-        st.ui.notes.step(st.now, playing);
-        let sky = Rect::new(body.x, body.y + 1.0, body.w, body.h - 1.0);
-        oyen::notes(ui.c, &st.ui.notes, st.now, cx, bar_y, sky, 1.0 - alpha);
-        let f = oyen::music(st.now, playing, st.media_paused_at);
-        oyen::peek(ui.c, &f, cx, bar_y, OYEN_MEDIA_W, body.y + 1.0);
-    } else {
-        equalizer(ui, eq, st.media_accent(), playing, st.now);
-    }
+    equalizer(ui, eq, st.media_accent(), playing, st.now);
     if sings {
         use crate::pill::media::{middle, PAUSED_TEXT, TEXT_CLEAR};
         middle(ui, st, body, art.right() + TEXT_CLEAR, eq.x - TEXT_CLEAR, if playing { 1.0 } else { PAUSED_TEXT });
@@ -688,7 +612,7 @@ fn draw_activity(ui: &mut Ui, st: &mut AppState, a: Activity, body: Rect) {
             }
         }
         Activity::Prayer => {
-            // No Oyen here, in any theme: the moon, the minutes and OK only.
+            // The moon, the minutes and OK only.
             let Some((prayer, left)) = prayer_countdown(st) else { return };
             let col = st.accent;
             ui.c.icon(Icon::Moon, Rect::new(body.x + 14.0, cy - 8.0, 16.0, 16.0), col);
@@ -700,7 +624,6 @@ fn draw_activity(ui: &mut Ui, st: &mut AppState, a: Activity, body: Rect) {
         Activity::Game => draw_game(ui, st, body),
         Activity::Recording => draw_recording(ui, st, body),
         Activity::Download => draw_download(ui, st, body),
-        Activity::Notes => draw_notes(ui, st, body),
         Activity::MediaTimer => {
             // Art on the left; the ring sits right next to its countdown.
             art_or_icon(ui, st, art, playing);
@@ -727,38 +650,6 @@ pub(crate) fn draw_prayer_ok(ui: &mut Ui, body: Rect) -> f32 {
     body.right() - PRAYER_OK_ROOM
 }
 
-/// The meeting's pill: listening, "0:42" (an hour needs more); then the
-/// notes on their way.
-fn notes_w(st: &AppState) -> f32 {
-    match st.notes.phase {
-        poni_core::notes::Phase::Listening { .. } if st.notes.elapsed(st.now) >= 3600.0 => NOTES_LONG_W,
-        poni_core::notes::Phase::Listening { .. } => NOTES_W,
-        _ => NOTES_WRITING_W,
-    }
-}
-
-/// Oyen's head on the left, listening (it lifts with the voices) or
-/// writing; then the red dot and the time, or "Writing notes". In every
-/// theme: the notes are his.
-fn draw_notes(ui: &mut Ui, st: &AppState, body: Rect) {
-    let cy = body.center().y;
-    let listening = st.notes.listening();
-    let what = if listening { crate::oyen::Coach::Listen { level: st.notes.mic.max(st.notes.pc) } } else { crate::oyen::Coach::Write };
-    crate::oyen::coach(ui.c, Point::new(body.x + 12.0 + NOTES_HEAD_W / 2.0, cy - 1.0), NOTES_HEAD_W, ui.now, what);
-    // The head follows the voices, and the pencil its line.
-    ui.request_live();
-    let x = body.x + 12.0 + NOTES_HEAD_W + 8.0;
-    if listening {
-        ui.c.fill_circle(Point::new(x + 5.0, cy), 5.0, palette::RED);
-        let ts = TextStyle::body().weight(Weight::Semibold).tabular().color(palette::TEXT);
-        let text = poni_core::notes::fmt_length(st.notes.elapsed(st.now));
-        ui.c.text(&text, Rect::new(x + 14.0, body.y, body.right() - 14.0 - x - 14.0, body.h), &ts.right());
-    } else {
-        let ts = TextStyle::footnote().weight(Weight::Semibold).color(palette::TEXT_DIM);
-        ui.c.text("Writing notes\u{2026}", Rect::new(x, body.y, body.right() - 12.0 - x, body.h), &ts);
-    }
-}
-
 /// The recording pill: "0:42" fits the timer's width; an hour needs more.
 fn recording_w(st: &AppState) -> f32 {
     if st.rec_elapsed() >= 3600.0 {
@@ -776,7 +667,7 @@ fn draw_recording(ui: &mut Ui, st: &AppState, body: Rect) {
 }
 
 /// The recording's mark at `c`: the red dot; a solid pause mark while
-/// paused, so the dimmed time still reads on the light Oyen ground; a ring
+/// paused, so the dimmed time still reads on a light ground; a ring
 /// while it starts or saves. Shared with the notch's left ear.
 pub(crate) fn recording_mark(ui: &mut Ui, st: &AppState, c: Point) {
     match st.rec.phase {
@@ -939,7 +830,7 @@ fn draw_hud(ui: &mut Ui, st: &mut AppState, body: Rect) {
             st.ui.hud_level = shown;
             ui.c.fill_rrect(bar, 3.0, palette::TRACK);
             if shown > 0.0 {
-                // Classic fills the level in white; a look with its own accent (Oyen's) in it.
+                // Classic fills the level in white; a look with its own accent in it.
                 let level = match ui.c.look().accent {
                     Some(a) => a,
                     None => Color::white(0.95),
@@ -1006,7 +897,7 @@ fn battery_badge(ui: &mut Ui, right: f32, cy: f32, percent: u8, color: Color) ->
 fn inline_done(st: &AppState, a: InlineAction) -> bool {
     match a {
         InlineAction::StartFocus => st.pomodoro.is_active(),
-        // Oyenza: the sum is in place once Show took it.
+        // The hidden text is in place once Show took it.
         InlineAction::ShowAmount => st.notice.as_ref().is_some_and(|n| n.reveal.is_none()),
         InlineAction::StopAdzan => !st.prayer.adzan,
         // Done once clicked: the app puts the check in the notice's icon.
@@ -1211,7 +1102,7 @@ mod tests {
         let mut st = playing(Some("[00:10.00]紙の舟よ\n[00:14.00]Paper boats\n"));
         assert_eq!(geom(&media, &st).h, 32.0, "no readings: one row");
         st.lyrics.ruby = vec![vec![Ruby { text: "紙の舟よ".into(), roman: "kami no fune yo".into() }], Vec::new()];
-        for theme in [Theme::Classic, Theme::Oyen, Theme::Glass, Theme::Pill, Theme::Diorama] {
+        for theme in [Theme::Classic, Theme::Glass, Theme::Pill, Theme::Diorama] {
             st.settings.theme = theme;
             assert_eq!(geom(&media, &st).h, crate::pill::media::H_READS, "{theme:?}: the line over its reading");
         }
@@ -1342,12 +1233,11 @@ mod tests {
         st.downloads.add(url.into(), poni_core::ytdlp::Mode::Video, 0)
     }
 
-    /// The Downloader on for an account with Studio Pro, with `n` downloads
+    /// The Downloader on, with `n` downloads
     /// starting (no size known yet).
     fn with_downloads(mut st: AppState, n: usize) -> AppState {
         st.downloader_offered = true;
-        st.oyenza.link = crate::state::OyenzaLink::Connected { account: "a•••@example.com".into() };
-        st.oyenza.pro = Some(true);
+        st.settings.set_addon(poni_core::addons::DOWNLOADER.id, true);
         st.addons.insert(poni_core::addons::DOWNLOADER.id, poni_core::addons::Status::Ready);
         for i in 0..n {
             let id = add(&mut st, &format!("https://video.blender.org/w/{i}"));
@@ -1377,10 +1267,6 @@ mod tests {
         let mut mac = with_downloads(AppState::new(compact(), Store::default()), 1);
         mac.downloader_offered = false;
         assert_eq!(current_activity(&mac), None);
-        // Nor for an account without Studio Pro.
-        let mut free = with_downloads(AppState::new(compact(), Store::default()), 1);
-        free.oyenza.pro = Some(false);
-        assert_eq!(current_activity(&free), None);
     }
 
     #[test]
@@ -1388,7 +1274,7 @@ mod tests {
         use poni_core::settings::Theme;
         let m = Mode::Activity(Activity::Download);
         let mut st = with_downloads(AppState::new(compact(), Store::default()), 1);
-        for theme in [Theme::Classic, Theme::Oyen, Theme::Glass, Theme::Pill, Theme::Diorama] {
+        for theme in [Theme::Classic, Theme::Glass, Theme::Pill, Theme::Diorama] {
             st.settings.theme = theme;
             assert!(!is_live(&m, &st), "{theme:?}");
             assert_eq!(next_wake(&m, &st), None, "{theme:?}: it repaints as yt-dlp reports");
@@ -1420,7 +1306,7 @@ mod tests {
         // A second one, queued: the count shows beside the mark.
         add(&mut st, "https://archive.org/details/BigBuckBunny_124");
         assert!(download_many(&st));
-        for theme in [Theme::Classic, Theme::Oyen, Theme::Glass, Theme::Pill, Theme::Diorama] {
+        for theme in [Theme::Classic, Theme::Glass, Theme::Pill, Theme::Diorama] {
             st.settings.theme = theme;
             assert_eq!(geom(&m, &st).w, DOWNLOAD_MANY_W, "{theme:?}");
         }

@@ -1,92 +1,41 @@
-//! Today page: your days at a glance.
+//! Today page: the date with five weeks from this Monday on the left. With a
+//! calendar linked (`AppState::agenda`), the grid dots the dates that hold
+//! something and the right shows the schedule from now on: the meeting on now
+//! (or next, within the hour) with Join, the rest of today, then each later
+//! date; it scrolls, and clicking a date starts the list there. Without one,
+//! "Add a calendar link" over the stat tiles (CPU, memory, disk, battery or
+//! uptime). On an
+//! island narrower than [`COMPACT_BELOW`] the weeks make way. The header
+//! leaves the date out on this page, so the page always shows it.
 //!
-//! Signed in to Oyenza, with Google Calendar or Gmail switched on for it in
-//! oyenza.app (`poni_core::agenda`): on the left the date, the apps it reads
-//! (one switched off shows dimmed) and five weeks from this Monday, with a dot
-//! under each date for what's on it (a calendar event, a flight from Gmail, a
-//! bill due); on the right the schedule from now on: the meeting on now (or
-//! next, within the hour) with Join, the rest of today, then each date that
-//! holds something, to the end of the five weeks. The list scrolls with the
-//! wheel or trackpad and the grid rings the date at its top; clicking a date
-//! starts the list there, clicking an event opens it in Google Calendar. An
-//! app switched off, not connected or not loading says so on today's first
-//! lines, with the way to fix it; so do weeks the person hasn't agreed to in
-//! oyenza.app yet.
-//!
-//! Otherwise the same date and weeks (without dots), and beside them one card:
-//! sign in (signed out), pick the apps in oyenza.app (none switched on),
-//! getting the day, or try again. A server without the day (from before it,
-//! or with it switched off) keeps the page's stat tiles (CPU, memory, disk,
-//! battery or uptime). On an island narrower than [`COMPACT_BELOW`] the weeks
-//! make way. The header leaves the date out on this page, so the page always
-//! shows it.
-//!
-//! Stats are sampled once a second by the app only while the tiles show; the
-//! days are asked for by the Oyenza worker only while this page is open. The
-//! page itself never asks for continuous frames: "48 min left" and what's
-//! still to come move once a minute, and the list jumps to where it scrolls.
+//! Stats are sampled once a second by the app only while the page shows. The
+//! page itself never asks for continuous frames.
 
-use crate::commands::{Command, OyenzaCmd};
-use crate::gfx::{Image, TextStyle, Weight};
+use crate::commands::Command;
+use crate::gfx::{TextStyle, Weight};
 use crate::icons::Icon;
-use crate::pages::PageKind;
-use crate::state::{AgendaState, AppState, OyenzaLink, PowerState, SysStats};
+use crate::state::{AppState, PowerState, SysStats};
 use crate::ui::{wid, wid_n, PillStyle, Ui, PILL_SMALL};
-use poni_core::agenda::{self, Answer, Mark, Source, Sources, Weeks};
+use poni_core::agenda::{self, Weeks};
 use poni_core::datetime::{civil_from_days, days_from_civil, fmt_clock, weekday_from_days, LocalDateTime, MONTH_SHORT, WEEKDAY_SHORT};
 use poni_core::geom::{palette, Color, Point, Rect};
 use poni_core::sysmon::Module;
 
 const HEIGHT: f32 = 200.0;
 
-/// Below this content width the weeks make way for the list (the island can
+/// Below this content width the weeks make way for the tiles (the island can
 /// be made as narrow as 480).
 const COMPACT_BELOW: f32 = 480.0;
 const CELL_W: f32 = 23.0;
 const GRID_W: f32 = 7.0 * CELL_W;
-/// A week's row: the date, and its dots under it.
+/// A week's row.
 const CELL_H: f32 = 26.0;
 /// The initials row, under the weekday and the date.
 const GRID_Y: f32 = 48.0;
 const INITIALS_H: f32 = 16.0;
-const COL_GAP: f32 = 20.0;
-const LOGO: f32 = 14.0;
-const TILE_GAP: f32 = 8.0;
-const TILE_RADIUS: f32 = 16.0;
-const RING_R: f32 = 16.0;
-const RING_W: f32 = 4.0;
-/// Neutral track shared by every progress ring in the app.
-const RING_TRACK: Color = Color::white(0.14);
-const RING_ICON: f32 = 12.0;
-/// A flight from Gmail: its dot.
-const GMAIL_RED: Color = Color::hex(0xEA4335);
-/// A calendar event: its dot, Google Calendar's blue in every theme (the
-/// accent can be orange, as in Oyen, like a bill's dot).
-const CALENDAR_BLUE: Color = Color::hex(0x4285F4);
-
-const WEEKDAY_LONG: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const MONTH_LONG: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-/// Monday-first initials.
-const INITIALS: [&str; 7] = ["M", "T", "W", "T", "F", "S", "S"];
-
-/// Where oyenza.app switches the apps on and agrees to the weeks (Connected
-/// apps › Oyenza Studio), opened at Studio's switches.
-const APPS_URL: &str = "https://oyenza.app/settings/integrations?show=studio";
-
-/// [`APPS_URL`] naming the app asked for: connected there, it switches on for
-/// Studio by itself.
-fn apps_url(app: Option<Mark>) -> String {
-    match app {
-        Some(Mark::Calendar) => format!("{APPS_URL}&app=googlecalendar"),
-        Some(Mark::Gmail) => format!("{APPS_URL}&app=gmail"),
-        _ => APPS_URL.to_string(),
-    }
-}
-/// The list: a date's heading, a row, the card of the meeting on now, and a
-/// line that says what's wrong with the way to fix it.
+/// The list: a date's heading, a row, and the card of the meeting on now.
 const HEAD_H: f32 = 22.0;
 const ROW_H: f32 = 24.0;
-const NOTICE_H: f32 = 32.0;
 const FOCUS_H: f32 = 64.0;
 const FOCUS_GAP: f32 = 6.0;
 const DAY_GAP: f32 = 4.0;
@@ -98,67 +47,33 @@ const FADE: f32 = 22.0;
 const FADE_STEPS: usize = 8;
 /// A page drawn again after this long starts at today.
 const STALE_S: f64 = 1.0;
+/// A calendar event's dot.
+const CALENDAR_BLUE: Color = Color::hex(0x4285F4);
+/// The line over the tiles while no calendar is linked.
+const LINK_H: f32 = 22.0;
+const COL_GAP: f32 = 20.0;
+const TILE_GAP: f32 = 8.0;
+const TILE_RADIUS: f32 = 16.0;
+const RING_R: f32 = 16.0;
+const RING_W: f32 = 4.0;
+/// Neutral track shared by every progress ring in the app.
+const RING_TRACK: Color = Color::white(0.14);
+const RING_ICON: f32 = 12.0;
+
+const WEEKDAY_LONG: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTH_LONG: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+/// Monday-first initials.
+const INITIALS: [&str; 7] = ["M", "T", "W", "T", "F", "S", "S"];
 
 pub fn height(_st: &AppState) -> f32 {
     HEIGHT
 }
 
-/// What the right of the page holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Side {
-    /// The stat tiles: signed in to a server without the day.
-    Tiles,
-    /// The days, from the apps switched on.
-    Day,
-    Card(Ask),
-}
-
-/// The card beside the weeks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Ask {
-    SignIn,
-    /// Signing in: the code is on the Oyenza tab.
-    Code,
-    /// Signed in with no app switched on for Today.
-    NoApps,
-    Waiting,
-    Failed,
-}
-
-fn side(st: &AppState) -> Side {
-    match st.oyenza.link {
-        OyenzaLink::Off => Side::Card(Ask::SignIn),
-        OyenzaLink::Connecting { .. } => Side::Card(Ask::Code),
-        OyenzaLink::Connected { .. } => {
-            let o = &st.oyenza;
-            match (&o.agenda, o.agenda_state) {
-                (_, AgendaState::Unavailable) => Side::Tiles,
-                // Yesterday's answer, the page left open past midnight: the new day is on its way.
-                (Some(a), _) if a.day == st.day_key() => {
-                    if a.apps.any_on() {
-                        Side::Day
-                    } else {
-                        Side::Card(Ask::NoApps)
-                    }
-                }
-                (_, AgendaState::Failed) => Side::Card(Ask::Failed),
-                _ => Side::Card(Ask::Waiting),
-            }
-        }
-    }
-}
-
-/// The stat tiles show (the app samples the stats only meanwhile).
-pub fn shows_tiles(st: &AppState) -> bool {
-    side(st) == Side::Tiles
-}
-
 /// The day's "48 min left" and what's still to come move with the clock: a
 /// look at the next minute while the days show.
 pub fn next_wake(st: &AppState) -> Option<f64> {
-    (side(st) == Side::Day).then(|| st.now + (60 - st.local.second.min(59)) as f64)
+    st.agenda.is_some().then(|| st.now + (60 - st.local.second.min(59)) as f64)
 }
-
 pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     // Fixed layout height: the island's spring may still be opening.
     let area = Rect::new(area.x, area.y, area.w, HEIGHT);
@@ -166,91 +81,27 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     let x = if compact { area.x } else { area.x + GRID_W + COL_GAP };
     let right = Rect::new(x, area.y, (area.right() - x).max(0.0), area.h);
     let left = Rect::new(area.x, area.y, GRID_W, area.h);
-    let side = side(st);
-    if side == Side::Day {
+    if st.agenda.is_some() {
         draw_days(ui, st, left, right, compact);
         return;
     }
     if !compact {
         draw_weeks_grid(ui, st, left, None, None);
     }
-    // The bottom-right tile (or the card) shares the Pill card's corner.
+    ui.c.text("Add a calendar link", Rect::new(right.x + ROW_INSET, right.y, (right.w - ROW_INSET).max(0.0), 16.0), &TextStyle::footnote().weight(Weight::Semibold).color(palette::TEXT_DIM));
+    let right = Rect::new(right.x, right.y + LINK_H, right.w, right.h - LINK_H);
+    // The bottom-right tile shares the Pill card's corner.
     let card = super::card::pill_card(st, area);
-    match side {
-        Side::Card(ask) => draw_ask(ui, st, right, card, ask),
-        _ => draw_tiles(ui, st, right, card),
-    }
-}
-
-// ------------------------------------------------------------------ the card
-
-/// The card beside the weeks: the apps' logos, a title, a line, and a button.
-/// Heights are measured, so a wider font wraps instead of clipping.
-fn draw_ask(ui: &mut Ui, st: &mut AppState, r: Rect, card: Option<(Rect, f32)>, ask: Ask) {
-    if r.w < 120.0 {
-        return;
-    }
-    super::card::fill_box(ui, card, r, TILE_RADIUS, palette::SURFACE);
-    let inner = r.inset(16.0, 16.0);
-    let (title, body) = match ask {
-        Ask::SignIn => ("Your weeks, right here", "Your meetings from Google Calendar and flights from Gmail, today and the next five weeks, through your Oyenza account."),
-        Ask::Code => ("Your weeks, right here", "Approve the sign-in code in oyenza.app, then your days show here."),
-        Ask::NoApps => ("Pick what Today shows", "Switch on Google Calendar or Gmail in oyenza.app, under Connected apps › Oyenza Studio."),
-        Ask::Waiting => ("Getting your days…", "From the apps you switched on in oyenza.app."),
-        Ask::Failed => ("Couldn't get your days", "Check the connection, then try again."),
-    };
-    let mut y = inner.y;
-    if matches!(ask, Ask::SignIn | Ask::Code | Ask::NoApps) {
-        let mut x = inner.x;
-        for m in [Mark::Calendar, Mark::Gmail] {
-            if let Some(img) = logo(m) {
-                ui.c.image(&img, Rect::new(x, y, 28.0, 28.0), 7.0);
-            }
-            x += 34.0;
-        }
-        y += 28.0 + 10.0;
-    }
-    let title_st = TextStyle::headline().wrap().top();
-    let body_st = TextStyle::footnote().color(palette::TEXT_DIM).wrap().top();
-    let (_, title_h) = ui.c.measure(title, &title_st, inner.w);
-    let (_, body_h) = ui.c.measure(body, &body_st, inner.w);
-    ui.c.text(title, Rect::new(inner.x, y, inner.w, title_h + 1.0), &title_st);
-    y += title_h + 3.0;
-    ui.c.text(body, Rect::new(inner.x, y, inner.w, body_h + 1.0), &body_st);
-    y += body_h + 10.0;
-    let button = match ask {
-        Ask::SignIn => Some(("Sign in with Oyenza", None, PillStyle::Primary(palette::ORANGE))),
-        Ask::Code => Some(("Show the sign-in code", None, PillStyle::Primary(palette::ORANGE))),
-        Ask::NoApps => Some(("Open oyenza.app", Some(Icon::Open), PillStyle::Primary(palette::ORANGE))),
-        Ask::Failed => Some(("Try again", None, PillStyle::Utility)),
-        Ask::Waiting => None,
-    };
-    let Some((label, icon, style)) = button else { return };
-    // On the card's bottom edge, unless the text runs that far.
-    let by = (inner.bottom() - PILL_SMALL).max(y);
-    let w = ui.pill_width(label, icon.is_some(), true).min(inner.w);
-    if !ui.pill(wid("today.ask"), Rect::new(inner.x, by, w, PILL_SMALL), label, icon, style).clicked {
-        return;
-    }
-    match ask {
-        Ask::SignIn => {
-            st.oyenza.from_today = true;
-            st.cmd(Command::Oyenza(OyenzaCmd::SignIn));
-        }
-        Ask::Code => st.cmd(Command::SetPage(PageKind::Oyenza)),
-        Ask::NoApps => st.cmd(Command::OpenUrl(APPS_URL.into())),
-        Ask::Failed => st.cmd(Command::Oyenza(OyenzaCmd::RefreshDay)),
-        Ask::Waiting => {}
-    }
+    draw_tiles(ui, st, right, card);
 }
 
 // ------------------------------------------------------------------ the weeks
 
-/// The date, the apps Today reads (with the days), and five weeks from this
-/// Monday: today filled, a dot under each date for what's on it, and the date
-/// at the top of the list ringed. With the days, a date from today to the last
-/// one the answer speaks for can be clicked: returns the one clicked.
-fn draw_weeks_grid(ui: &mut Ui, st: &AppState, r: Rect, days: Option<(&Weeks, Sources)>, ring: Option<i64>) -> Option<i64> {
+/// The date and five weeks from this Monday: today filled, a dot under each
+/// date that holds something, and the date at the top of the list ringed. A
+/// date from today to the list's last one can be clicked: returns the one
+/// clicked.
+fn draw_weeks_grid(ui: &mut Ui, st: &AppState, r: Rect, days: Option<&Weeks>, ring: Option<i64>) -> Option<i64> {
     let t = st.local;
     if !valid_date(&t) {
         return None;
@@ -260,17 +111,6 @@ fn draw_weeks_grid(ui: &mut Ui, st: &AppState, r: Rect, days: Option<(&Weeks, So
     ui.c.text(&weekday, Rect::new(r.x, r.y, r.w, 16.0), &TextStyle::caption().weight(Weight::Bold).color(st.accent));
     let date = format!("{} {}", t.day, MONTH_LONG[(t.month.clamp(1, 12) - 1) as usize]);
     ui.c.text(&date, Rect::new(r.x, r.y + 16.0, r.w, 24.0), &TextStyle::value());
-    if let Some((_, apps)) = days {
-        // The apps it reads, at the top right; one switched off for Studio, dimmed.
-        let mut x = r.right() - LOGO;
-        for (m, s) in [(Mark::Gmail, apps.gmail), (Mark::Calendar, apps.googlecalendar)] {
-            if let Some(img) = logo(m) {
-                let lr = Rect::new(x, r.y + 1.0, LOGO, LOGO);
-                ui.c.with_alpha(if s == Source::Off { 0.35 } else { 1.0 }, |c| c.image(&img, lr, 3.5));
-            }
-            x -= LOGO + 5.0;
-        }
-    }
 
     // Every initial in one tone; weekend days are told apart by the dimmer numbers.
     let initials_st = TextStyle::caption().weight(Weight::Semibold).color(palette::TEXT_FAINT).center();
@@ -289,7 +129,7 @@ fn draw_weeks_grid(ui: &mut Ui, st: &AppState, r: Rect, days: Option<(&Weeks, So
         let num = Rect::new(cell.x, cell.y, cell.w, 20.0);
         let c = Point::new(num.center().x, num.center().y);
         let (_, _, d) = civil_from_days(day);
-        let open = days.is_some_and(|(w, _)| day >= today && day <= w.last);
+        let open = days.is_some_and(|w| day >= today && day <= w.last);
         let hovered = open && {
             let resp = ui.button(wid_n("today.date", i as u64), num);
             if resp.clicked {
@@ -317,13 +157,9 @@ fn draw_weeks_grid(ui: &mut Ui, st: &AppState, r: Rect, days: Option<(&Weeks, So
             let st_num = if d == 1 { num_st.weight(Weight::Bold) } else { num_st };
             ui.c.text(&label, num, &st_num.color(ink));
         }
-        // What's on: a dot for each kind, never for days gone by.
-        if let Some(k) = days.and_then(|(w, _)| w.kinds.get(&day)).filter(|_| day >= today) {
-            let dots: Vec<Color> = [(k.calendar, CALENDAR_BLUE), (k.flight, GMAIL_RED), (k.bill, palette::ORANGE)].into_iter().filter(|(on, _)| *on).map(|(_, c)| c).collect();
-            for (j, col) in dots.iter().enumerate() {
-                let x = c.x - (dots.len() as f32 - 1.0) * 2.5 + j as f32 * 5.0;
-                ui.c.fill_circle(Point::new(x, cell.y + 22.0), 1.5, *col);
-            }
+        // What's on: a dot, never for days gone by.
+        if day >= today && days.is_some_and(|w| w.busy.contains(&day)) {
+            ui.c.fill_circle(Point::new(c.x, cell.y + 22.0), 1.5, CALENDAR_BLUE);
         }
         // Where a month starts: a step line between its 1st and the days before it.
         if d == 1 && i > 0 {
@@ -350,21 +186,10 @@ enum Line {
     /// A date's heading ("TODAY · MON 26 OCT").
     Head,
     Focus,
-    Notice(Notice),
     /// "Nothing else today", "Nothing planned", "Nothing else in the next five weeks".
     Empty(&'static str),
     /// `Weeks::days[day].rows[row]`.
     Row(usize, usize),
-}
-
-/// Something on today's first lines that needs the person, with its button.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Notice {
-    CalendarOff,
-    Connect(Mark),
-    Failed(Mark),
-    /// The person hasn't agreed to the weeks in oyenza.app yet.
-    Weeks,
 }
 
 /// A line placed in the list: its top (from the list's top), height, and date.
@@ -376,43 +201,21 @@ struct Placed {
     line: Line,
 }
 
-/// What today's first lines say about the apps.
-fn notices(a: &Answer) -> Vec<Notice> {
-    let mut out = Vec::new();
-    match a.apps.googlecalendar {
-        Source::Off => out.push(Notice::CalendarOff),
-        Source::NotConnected => out.push(Notice::Connect(Mark::Calendar)),
-        Source::Failed | Source::Other => out.push(Notice::Failed(Mark::Calendar)),
-        Source::On => {}
-    }
-    // Gmail switched off is a choice: its logo dims, nothing more.
-    match a.apps.gmail {
-        Source::NotConnected => out.push(Notice::Connect(Mark::Gmail)),
-        Source::Failed | Source::Other => out.push(Notice::Failed(Mark::Gmail)),
-        Source::On | Source::Off => {}
-    }
-    out
-}
-
-/// The list, line by line: each date's heading, then (today) what needs the
-/// person, the meeting on now and what's still to come, then each later date.
-fn lay_out(w: &Weeks, a: &Answer) -> Vec<Placed> {
+/// The list, line by line: each date's heading, then (today) the meeting on
+/// now and what's still to come, then each later date.
+fn lay_out(w: &Weeks) -> Vec<Placed> {
     let mut out = Vec::new();
     let mut y = 0.0;
     let mut put = |y: &mut f32, h: f32, day: i64, line: Line| {
         out.push(Placed { y: *y, h, day, line });
         *y += h;
     };
-    let calendar_on = a.apps.googlecalendar == Source::On;
     for (i, d) in w.days.iter().enumerate() {
         put(&mut y, HEAD_H, d.day, Line::Head);
         if d.day == w.today {
-            for n in notices(a) {
-                put(&mut y, NOTICE_H, d.day, Line::Notice(n));
-            }
             if w.focus.is_some() {
                 put(&mut y, FOCUS_H + FOCUS_GAP, d.day, Line::Focus);
-            } else if d.rows.is_empty() && calendar_on {
+            } else if d.rows.is_empty() {
                 put(&mut y, ROW_H, d.day, Line::Empty(if w.today_had() { "Nothing else today" } else { "Nothing today" }));
             }
         } else if d.rows.is_empty() {
@@ -423,14 +226,11 @@ fn lay_out(w: &Weeks, a: &Answer) -> Vec<Placed> {
         }
         y += DAY_GAP;
     }
-    if a.weeks_to_allow() {
-        put(&mut y, NOTICE_H, w.last, Line::Notice(Notice::Weeks));
-    } else if w.days.len() == 1 && w.last > w.today && calendar_on {
+    if w.days.len() == 1 {
         put(&mut y, ROW_H, w.last, Line::Empty("Nothing else in the next five weeks"));
     }
     out
 }
-
 fn heading_y(lines: &[Placed], day: i64) -> Option<f32> {
     lines.iter().find(|l| l.line == Line::Head && l.day == day).map(|l| l.y)
 }
@@ -450,18 +250,16 @@ fn top_day(lines: &[Placed], scroll: f32) -> Option<i64> {
 
 /// The weeks on the left, the list on the right.
 fn draw_days(ui: &mut Ui, st: &mut AppState, left: Rect, list: Rect, compact: bool) {
-    let Some(answer) = st.oyenza.agenda.clone() else { return };
+    let Some(events) = st.agenda.clone() else { return };
     // Opened again after a while: from today (a jump just asked for, by a click or a self-test, goes ahead).
     if !st.ui.today_jump && st.now - st.ui.today_drawn > STALE_S {
         st.ui.today_scroll = 0.0;
         st.ui.today_pick = None;
-        st.ui.today_jump = false;
     }
     st.ui.today_drawn = st.now;
-    let show = st.settings.oyenza_show_amounts || st.oyenza.reveal;
     let now_min = st.local.hour as i32 * 60 + st.local.minute as i32;
-    let w = agenda::weeks(&answer, &st.oyenza.bills, &st.oyenza.bills_today, &st.day_key(), now_min, show, st.ui.today_pick);
-    let lines = lay_out(&w, &answer);
+    let w = agenda::weeks(&events, &st.day_key(), now_min, st.ui.today_pick);
+    let lines = lay_out(&w);
     let max = max_scroll(&lines, st.ui.today_pick);
     if std::mem::take(&mut st.ui.today_jump) {
         st.ui.today_scroll = st.ui.today_pick.and_then(|p| heading_y(&lines, p)).unwrap_or(0.0);
@@ -471,7 +269,7 @@ fn draw_days(ui: &mut Ui, st: &mut AppState, left: Rect, list: Rect, compact: bo
 
     if !compact {
         let ring = top_day(&lines, st.ui.today_scroll).filter(|d| *d != w.today);
-        if let Some(day) = draw_weeks_grid(ui, st, left, Some((&w, answer.apps)), ring) {
+        if let Some(day) = draw_weeks_grid(ui, st, left, Some(&w), ring) {
             // Today goes back to the top; another date starts the list (from the next frame, which the click asks for).
             st.ui.today_pick = (day != w.today).then_some(day);
             st.ui.today_jump = true;
@@ -479,11 +277,10 @@ fn draw_days(ui: &mut Ui, st: &mut AppState, left: Rect, list: Rect, compact: bo
     }
     draw_list(ui, st, list, &w, &lines, max);
 }
-
 fn draw_list(ui: &mut Ui, st: &mut AppState, view: Rect, w: &Weeks, lines: &[Placed], max: f32) {
     let scroll = st.ui.today_scroll;
     ui.c.clip(view);
-    for (i, l) in lines.iter().enumerate() {
+    for l in lines {
         let r = Rect::new(view.x, view.y + l.y - scroll, view.w, l.h);
         if r.bottom() <= view.y || r.y >= view.bottom() {
             continue;
@@ -499,7 +296,6 @@ fn draw_list(ui: &mut Ui, st: &mut AppState, view: Rect, w: &Weeks, lines: &[Pla
                     draw_focus(ui, st, card, f, intersect(card, view), whole);
                 }
             }
-            Line::Notice(n) => draw_notice(ui, st, r, n, i, whole),
             Line::Empty(text) => ui.c.text(text, Rect::new(r.x + ROW_INSET, r.y, r.w - 2.0 * ROW_INSET, r.h), &TextStyle::body().color(palette::TEXT_FAINT)),
             Line::Row(d, j) => {
                 let row = &w.days[d].rows[j];
@@ -528,57 +324,14 @@ fn draw_list(ui: &mut Ui, st: &mut AppState, view: Rect, w: &Weeks, lines: &[Pla
     ui.c.unclip();
 }
 
-/// "TODAY · MON 26 OCT", with when it was read (or "Offline") on the right.
+/// "TODAY · MON 26 OCT".
 fn draw_head(ui: &mut Ui, st: &AppState, r: Rect, day: i64, today: i64) {
     let text_r = Rect::new(r.x + ROW_INSET, r.y + 4.0, r.w - 2.0 * ROW_INSET, r.h - 4.0);
     let color = if day == today { st.accent } else { palette::TEXT_DIM };
     ui.c.text(&agenda::day_label(day, today).to_uppercase(), text_r, &TextStyle::caption().weight(Weight::Bold).color(color));
-    if day == today {
-        let (status, warn) = day_status(st);
-        if !status.is_empty() {
-            ui.c.text(&status, text_r, &TextStyle::caption().color(if warn { palette::ORANGE } else { palette::TEXT_FAINT }).right());
-        }
-    }
 }
-
-/// "Updated 10:10", or "Offline" (in orange) when the last ask failed.
-fn day_status(st: &AppState) -> (String, bool) {
-    if st.oyenza.agenda_state == AgendaState::Failed {
-        return ("Offline".into(), true);
-    }
-    (st.oyenza.agenda_unix.map(|at| super::health::updated_text(st, at)).unwrap_or_default(), false)
-}
-
-/// A line that says what's wrong, with the way to fix it on its right.
-fn draw_notice(ui: &mut Ui, st: &mut AppState, r: Rect, n: Notice, i: usize, whole: bool) {
-    let open = |app: Option<Mark>| Command::OpenUrl(apps_url(app));
-    let (mark, text, label, icon, style, cmd) = match n {
-        Notice::CalendarOff => (Some(Mark::Calendar), "Google Calendar is off for Studio", "Turn on", Some(Icon::Open), PillStyle::Primary(palette::ORANGE), open(Some(Mark::Calendar))),
-        Notice::Connect(Mark::Calendar) => (Some(Mark::Calendar), "Connect Google Calendar in oyenza.app", "Connect", Some(Icon::Open), PillStyle::Primary(palette::ORANGE), open(Some(Mark::Calendar))),
-        Notice::Connect(m) => (Some(m), "Connect Gmail in oyenza.app", "Connect", Some(Icon::Open), PillStyle::Primary(palette::ORANGE), open(Some(m))),
-        Notice::Failed(m) => {
-            let text = if m == Mark::Calendar { "Google Calendar didn't load" } else { "Gmail didn't load" };
-            (Some(m), text, "Try again", None, PillStyle::Utility, Command::Oyenza(OyenzaCmd::RefreshDay))
-        }
-        Notice::Weeks => (None, "Your next five weeks can show here too", "Allow", Some(Icon::Open), PillStyle::Primary(palette::ORANGE), open(None)),
-    };
-    let mut x = r.x + ROW_INSET;
-    if let Some(img) = mark.and_then(logo) {
-        let off = n == Notice::CalendarOff;
-        let lr = Rect::new(x, r.center().y - MARK / 2.0, MARK, MARK);
-        ui.c.with_alpha(if off { 0.35 } else { 1.0 }, |c| c.image(&img, lr, 4.0));
-        x += MARK + 8.0;
-    }
-    let pill_w = ui.pill_width(label, icon.is_some(), true);
-    let pill = Rect::new(r.right() - ROW_INSET - pill_w, r.center().y - PILL_SMALL / 2.0, pill_w, PILL_SMALL);
-    ui.c.text(text, Rect::new(x, r.y, (pill.x - 10.0 - x).max(0.0), r.h), &TextStyle::body());
-    if whole && ui.pill(wid_n("today.notice", i as u64), pill, label, icon, style).clicked {
-        st.cmd(cmd);
-    }
-}
-
 /// The meeting on now (or next): when, how long, its title, where, and Join.
-/// The card itself opens the event in Google Calendar.
+/// The card itself opens the event's page.
 fn draw_focus(ui: &mut Ui, st: &mut AppState, r: Rect, f: &agenda::Focus, hit: Option<Rect>, whole: bool) {
     let link = f.link.clone().filter(|l| agenda::open_ok(l));
     let mut hovered = false;
@@ -602,9 +355,7 @@ fn draw_focus(ui: &mut Ui, st: &mut AppState, r: Rect, f: &agenda::Focus, hit: O
     ui.c.text(&line, Rect::new(x + tag_w, r.y + 8.0, (w - tag_w).max(0.0), 15.0), &TextStyle::caption().tabular().color(palette::TEXT_DIM));
     ui.c.text(&f.title, Rect::new(x, r.y + 23.0, w, 21.0), &TextStyle::headline());
     if let Some(place) = &f.place {
-        if let Some(img) = logo(Mark::Calendar) {
-            ui.c.image(&img, Rect::new(x, r.y + 47.0, 14.0, 14.0), 3.5);
-        }
+        ui.c.fill_circle(Point::new(x + 7.0, r.y + 54.0), 3.0, CALENDAR_BLUE);
         ui.c.text(place, Rect::new(x + 19.0, r.y + 44.0, (w - 19.0).max(0.0), 20.0), &TextStyle::footnote().color(palette::TEXT_DIM));
     }
     if let Some(join) = &f.join {
@@ -615,7 +366,7 @@ fn draw_focus(ui: &mut Ui, st: &mut AppState, r: Rect, f: &agenda::Focus, hit: O
     }
 }
 
-/// One row: when, the app it came from, what, and a detail on the right.
+/// One row: when, a dot, what, and a detail on the right.
 fn draw_row(ui: &mut Ui, r: Rect, row: &agenda::Row, hovered: bool) {
     if hovered {
         ui.c.fill_rrect(r, 8.0, palette::SURFACE_HOVER);
@@ -623,17 +374,7 @@ fn draw_row(ui: &mut Ui, r: Rect, row: &agenda::Row, hovered: bool) {
     let x = r.x + ROW_INSET;
     ui.c.text(&row.when, Rect::new(x, r.y, 46.0, r.h), &TextStyle::footnote().tabular().color(palette::TEXT_DIM));
     let mark = Rect::new(x + 46.0, r.center().y - MARK / 2.0, MARK, MARK);
-    match row.mark {
-        Mark::Bill => {
-            ui.c.fill_circle(mark.center(), MARK / 2.0, palette::ORANGE.with_alpha(0.2));
-            ui.c.icon(Icon::Card, Rect::from_center(mark.center(), 11.0, 11.0), palette::ORANGE);
-        }
-        m => {
-            if let Some(img) = logo(m) {
-                ui.c.image(&img, mark, 4.0);
-            }
-        }
-    }
+    ui.c.fill_circle(mark.center(), 3.0, CALENDAR_BLUE);
     let detail_st = TextStyle::footnote().tabular().color(palette::TEXT_DIM).right();
     let right = r.right() - ROW_INSET;
     let detail_w = ui.c.measure(&row.detail, &detail_st, r.w * 0.4).0.ceil().min(r.w * 0.4);
@@ -666,36 +407,6 @@ fn fade(ui: &mut Ui, r: Rect, top: bool) {
         let y = if top { r.y + k as f32 * step } else { r.bottom() - (k as f32 + 1.0) * step };
         ui.c.fill_rect(Rect::new(r.x, y, r.w, step), palette::ISLAND.with_alpha(a));
     }
-}
-
-// ------------------------------------------------------------------ logos
-
-/// Google Calendar's and Gmail's own icons, the ones oyenza.app shows (64 px,
-/// about 5.6 KB together), decoded the first time a page draws one.
-const CALENDAR_PNG: &[u8] = include_bytes!("../../res/apps/googlecalendar.png");
-const GMAIL_PNG: &[u8] = include_bytes!("../../res/apps/gmail.png");
-
-thread_local! {
-    static LOGOS: std::cell::RefCell<Option<[Option<Image>; 2]>> = const { std::cell::RefCell::new(None) };
-}
-
-fn logo(m: Mark) -> Option<Image> {
-    let i = match m {
-        Mark::Calendar => 0,
-        Mark::Gmail => 1,
-        Mark::Bill => return None,
-    };
-    LOGOS.with(|l| l.borrow_mut().get_or_insert_with(|| [decode(CALENDAR_PNG), decode(GMAIL_PNG)])[i].clone())
-}
-
-#[cfg(windows)]
-fn decode(png: &[u8]) -> Option<Image> {
-    crate::services::imaging::decode_bytes(png, 64).ok()
-}
-
-#[cfg(target_os = "macos")]
-fn decode(png: &[u8]) -> Option<Image> {
-    crate::services::thumbs::decode(png, 64)
 }
 
 // ------------------------------------------------------------------ tiles
@@ -965,10 +676,4 @@ mod tests {
         assert!(boot_label(&LocalDateTime::default(), 10, true).is_none());
     }
 
-    #[test]
-    fn studio_links_name_the_app_asked_for() {
-        assert_eq!(apps_url(Some(Mark::Calendar)), "https://oyenza.app/settings/integrations?show=studio&app=googlecalendar");
-        assert_eq!(apps_url(Some(Mark::Gmail)), "https://oyenza.app/settings/integrations?show=studio&app=gmail");
-        assert_eq!(apps_url(None), APPS_URL);
-    }
 }

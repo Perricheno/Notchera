@@ -1,20 +1,16 @@
 //! Health page, the Health add-on's (off until switched on): today's steps
 //! against the goal, the week as bars, and where the numbers came from.
 //!
-//! The numbers come from the person's phone: Oyenza reads daily totals from
-//! Apple Health or Health Connect and, with Show on Oyenza Studio turned on
-//! there, a signed-in Oyenza Studio receives them (`AppState::health`, in
-//! memory only). Without numbers the page says how to get them; numbers more
-//! than two hours old stay, with a line asking to open Oyenza on the phone.
-//! Nothing here animates; the page only redraws when new numbers arrive (each
-//! check, every 15 minutes, brings them again, so that line comes on time).
-
-use crate::commands::{Command, OyenzaCmd};
+//! The numbers come from the person's phone, sent to this PC over the local
+//! network (`AppState::health`, in memory only; `App::health_readings` takes
+//! them). Without numbers the page asks to connect the iPhone; numbers more
+//! than two hours old stay, with a line saying so. Nothing here animates; the
+//! page only redraws when new numbers arrive.
 use crate::gfx::{ts, TextStyle, Weight};
 use crate::icons::Icon;
 use crate::pages::PageKind;
-use crate::state::{AppState, Notice, NoticeAction, OyenzaLink};
-use crate::ui::{wid, PillStyle, Ui, PILL_SMALL};
+use crate::state::{AppState, Notice, NoticeAction};
+use crate::ui::Ui;
 use poni_core::datetime::{fmt_clock, fmt_date_short, LocalDateTime};
 use poni_core::geom::{palette, Color, Point, Rect};
 use poni_core::health::{fmt_distance, fmt_steps, is_stale, HealthSnapshot};
@@ -25,7 +21,7 @@ const RING_R: f32 = 46.0;
 const RING_W: f32 = 10.0;
 const RING_BOX: f32 = 2.0 * RING_R + RING_W;
 const MID_GAP: f32 = 24.0;
-/// Before sign-in the explanation spans the middle and right columns, up to this width.
+/// Without numbers the explanation spans the middle and right columns, up to this width.
 const SIGNED_OUT_W: f32 = 400.0;
 /// The goal line sits at this fraction of the chart height (room for over-goal days).
 const GOAL_AT: f32 = 0.72;
@@ -50,7 +46,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         // No week to chart yet: the explanation takes the middle and right columns.
         draw_ring(ui, ring_c, None);
         let w = (area.right() - mid_x).clamp(0.0, SIGNED_OUT_W);
-        draw_not_connected(ui, st, Rect::new(mid_x, area.y, w, area.h), ring_c.y);
+        draw_not_connected(ui, Rect::new(mid_x, area.y, w, area.h), ring_c.y);
         return;
     };
     let today = st.local.day_key();
@@ -126,18 +122,18 @@ fn draw_today(ui: &mut Ui, st: &AppState, h: &HealthSnapshot, steps: u32, goal: 
 
     let faint = TextStyle::caption().color(palette::TEXT_FAINT);
     if is_stale(h.updated_at, st.unix) {
-        // Not updated for two hours (`STALE_AFTER_S`): opening Oyenza on the phone sends the newest.
+        // Not updated for two hours (`STALE_AFTER_S`).
         ui.c.text(&updated_text(st, h.updated_at), Rect::new(r.x, y + 92.0, r.w, 15.0), &faint);
         let hint = TextStyle::caption().color(palette::TEXT_DIM);
-        ui.c.text("Open Oyenza on your phone to update", Rect::new(r.x, y + 107.0, (right - r.x).max(r.w), 15.0), &hint);
+        ui.c.text("Bring your phone near this PC to update", Rect::new(r.x, y + 107.0, (right - r.x).max(r.w), 15.0), &hint);
     } else {
-        ui.c.text(&format!("From {} via Oyenza", h.source.name()), Rect::new(r.x, y + 92.0, r.w, 15.0), &faint);
+        ui.c.text(&format!("From {}", h.source.name()), Rect::new(r.x, y + 92.0, r.w, 15.0), &faint);
         ui.c.text(&updated_text(st, h.updated_at), Rect::new(r.x, y + 107.0, r.w, 15.0), &faint);
     }
 }
 
-/// "Updated 08:12" today, "Updated yesterday", or "Updated 21 Oct" (the Today page's day too).
-pub(crate) fn updated_text(st: &AppState, at: i64) -> String {
+/// "Updated 08:12" today, "Updated yesterday", or "Updated 21 Oct".
+fn updated_text(st: &AppState, at: i64) -> String {
     let local = st.local;
     let since_midnight = local.hour as i64 * 3600 + local.minute as i64 * 60 + local.second as i64;
     let ago = (st.unix - at).max(0);
@@ -154,57 +150,20 @@ pub(crate) fn updated_text(st: &AppState, at: i64) -> String {
     }
 }
 
-/// Title, explanation and a button (or the "Off in Oyenza" tag), stacked and
-/// centred on `center_y` (the ring's centre). Heights are measured, so a wider
-/// font wraps instead of clipping. Signed out, the button signs in to Oyenza
-/// right here (while a code waits, it shows the code). Signed in already
-/// (`services::oyenza`) with no steps, the switch is off on the phone (or its
-/// Oyenza can't send them yet): the text says where to turn it on.
-fn draw_not_connected(ui: &mut Ui, st: &mut AppState, r: Rect, center_y: f32) {
-    let signed_in = matches!(st.oyenza.link, OyenzaLink::Connected { .. });
-    let title = "Your steps, from your phone";
-    let body = if signed_in {
-        "Open Oyenza on your iPhone or Android and, under your steps in Health (Sehat), turn on Show on Oyenza Studio. Your daily steps then show here."
-    } else {
-        "Oyenza on your iPhone or Android reads them from Apple Health or Health Connect. Sign in to Oyenza to see them here."
-    };
+/// Title and explanation, stacked and centred on `center_y` (the ring's
+/// centre). Heights are measured, so a wider font wraps instead of clipping.
+fn draw_not_connected(ui: &mut Ui, r: Rect, center_y: f32) {
+    let title = "Connect your iPhone";
+    let body = "Your daily steps show here once your iPhone sends them to this PC over your Wi-Fi.";
     let title_st = TextStyle::headline().wrap().top();
     let body_st = TextStyle::footnote().color(palette::TEXT_DIM).wrap().top();
     let (_, title_h) = ui.c.measure(title, &title_st, r.w);
     let (_, body_h) = ui.c.measure(body, &body_st, r.w);
-    let (gap, tag_gap) = (6.0, 12.0);
-    let tag_h = if signed_in { 24.0 } else { PILL_SMALL };
-    let total = title_h + gap + body_h + tag_gap + tag_h;
+    let gap = 6.0;
+    let total = title_h + gap + body_h;
     let y = (center_y - total / 2.0).clamp(r.y, (r.bottom() - total).max(r.y));
     ui.c.text(title, Rect::new(r.x, y, r.w, title_h + 1.0), &title_st);
-    let body_y = y + title_h + gap;
-    ui.c.text(body, Rect::new(r.x, body_y, r.w, body_h + 1.0), &body_st);
-    let tag_y = body_y + body_h + tag_gap;
-    match st.oyenza.link {
-        OyenzaLink::Off => {
-            let label = "Sign in with Oyenza";
-            let w = ui.pill_width(label, false, true).min(r.w);
-            if ui.pill(wid("health.sign-in"), Rect::new(r.x, tag_y, w, PILL_SMALL), label, None, PillStyle::Primary(palette::ORANGE)).clicked {
-                st.cmd(Command::Oyenza(OyenzaCmd::SignIn));
-            }
-        }
-        OyenzaLink::Connecting { .. } => {
-            let label = "Show the sign-in code";
-            let w = ui.pill_width(label, false, true).min(r.w);
-            if ui.pill(wid("health.show-code"), Rect::new(r.x, tag_y, w, PILL_SMALL), label, None, PillStyle::Primary(palette::ORANGE)).clicked {
-                st.cmd(Command::SetPage(PageKind::Oyenza));
-            }
-        }
-        // Not a button: the switch is on the phone.
-        OyenzaLink::Connected { .. } => {
-            let label = "Off in Oyenza";
-            let tag_st = TextStyle::caption().weight(Weight::Semibold).color(palette::TEXT_DIM);
-            let (tw, _) = ui.c.measure(label, &tag_st, r.w);
-            let tag = Rect::new(r.x, tag_y, (tw.ceil() + 20.0).min(r.w), tag_h);
-            ui.c.fill_rrect(tag, tag.h / 2.0, palette::SURFACE);
-            ui.c.text(label, tag.inset(10.0, 0.0), &tag_st.center());
-        }
-    }
+    ui.c.text(body, Rect::new(r.x, y + title_h + gap, r.w, body_h + 1.0), &body_st);
 }
 
 /// Draw `s` at `x` inside `line`; returns the x after it.
