@@ -3122,6 +3122,10 @@ impl SelfTest {
                         if section == crate::settings_window::Section::PhoneFolder {
                             app.st.phone_folder = crate::services::phone_folder::Model::scene(light);
                         }
+                        if section == crate::settings_window::Section::Code {
+                            app.st.code.repos = [("notchera", r"C:\Users\someone\Documents\notchera"), ("website", r"D:\work\website")].map(|(n, p)| crate::services::code_today::Followed { name: n.into(), path: p.into() }).to_vec();
+                            app.st.code.heard = true;
+                        }
                         if section == crate::settings_window::Section::Profile {
                             self.checks.extend(profile_pictures(&mut app.st, &self.dir));
                             sample_profile(&mut app.st, false);
@@ -3131,6 +3135,7 @@ impl SelfTest {
                             seed_profile(&mut app.st, Scene::IdleClock);
                         }
                         app.st.phone_folder = Default::default();
+                        app.st.code = Default::default();
                         if let Some(was) = phone_was {
                             app.st.iphone = was;
                         }

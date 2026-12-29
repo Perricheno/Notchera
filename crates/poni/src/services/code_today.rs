@@ -30,6 +30,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
 use windows::Win32::System::Threading::{CreateEventW, GetCurrentThread, SetEvent, SetThreadPriority, WaitForMultipleObjects, INFINITE, THREAD_PRIORITY_BELOW_NORMAL};
 
 /// One command moves several branches: their rows are read together, this
@@ -46,13 +47,15 @@ const PATIENCE: Duration = Duration::from_secs(20);
 const EVERY: Duration = Duration::from_secs(10);
 /// ...and this many times as long as the last one took.
 const SHARE: u32 = 50;
+/// A count that failed is taken to have cost this much.
+const FAILED: Duration = Duration::from_secs(6);
 /// After a commit the same lines are committed and, until counted again,
 /// uncommitted. The total waits for that, no longer than this.
 const HOLD: Duration = Duration::from_secs(5);
 /// Room for the names in one notice; a build overflows it, which is fine.
 const NAMES: usize = 16 * 1024;
 /// Repositories, and folders watched (Windows waits for 64 things at most).
-const MOST_REPOS: usize = 24;
+pub const MOST_REPOS: usize = 24;
 const MOST_WATCHED: usize = 40;
 /// The tools' logs: how old, how many, and how much of each is looked at for
 /// the projects they worked on.
@@ -71,7 +74,7 @@ const NOISE: [&str; 7] = [".git", "target", "node_modules", "__pycache__", ".ven
 /// without commits is compared with.
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
-/// A repository that is followed, for the Settings page.
+/// A repository that is followed, for the Settings window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Followed {
     pub name: String,
@@ -169,6 +172,35 @@ fn plain(p: &Path) -> Option<PathBuf> {
 /// The repository `path` is in; `path` need not exist (any more).
 fn find(path: &Path) -> Option<Place> {
     path.ancestors().find_map(here)
+}
+
+/// The repository `p` is in or, when it holds several, all of them.
+fn places_in(p: &Path) -> Vec<Place> {
+    if let Some(place) = find(p) {
+        return vec![place];
+    }
+    let inside = std::fs::read_dir(long(p)).into_iter().flatten().flatten();
+    inside.filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).take(500).filter_map(|e| here(&p.join(e.file_name()))).collect()
+}
+
+/// Settings' "Add folder…": Windows' own picker, then the repositories in
+/// what was picked.
+pub fn pick(sink: EventSink) {
+    let started = std::thread::Builder::new().name("code-folder".into()).spawn({
+        let sink = sink.clone();
+        move || {
+            let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+            let picked = super::phone_folder::pick(sink.hwnd());
+            if com.is_ok() {
+                unsafe { CoUninitialize() };
+            }
+            let found = picked.map(|p| places_in(Path::new(&p)).iter().map(|x| x.shown().to_string_lossy().into_owned()).collect());
+            sink.send(AppEvent::CodeFolder(found));
+        }
+    });
+    if started.is_err() {
+        sink.send(AppEvent::CodeFolder(None));
+    }
 }
 
 /// The repository right in the folder `dir`.
@@ -558,12 +590,7 @@ impl Watcher {
 
     /// Follow the repository `p` is in or, when it holds several, all of them.
     fn add(&mut self, p: &Path) -> bool {
-        if let Some(place) = find(p) {
-            return self.follow(place);
-        }
-        let Ok(inside) = std::fs::read_dir(long(p)) else { return false };
-        let dirs: Vec<PathBuf> = inside.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| p.join(e.file_name())).take(500).collect();
-        dirs.iter().filter_map(|d| here(d)).fold(false, |any, place| self.follow(place) || any)
+        places_in(p).into_iter().fold(false, |any, place| self.follow(place) || any)
     }
 
     /// Start to follow a repository; false when it is already, or may not be.
@@ -942,9 +969,10 @@ impl Watcher {
         (tree.dirty, tree.soon) = (None, false);
         let (root, since, done, shared) = (tree.root.clone(), self.kept.day, self.done.clone(), shared.clone());
         let started = std::thread::Builder::new().name("code-lines".into()).spawn(move || {
-            let t0 = Instant::now();
-            let lines = uncommitted(&git, &root, &calm, since);
-            *done.lock().unwrap_or_else(|e| e.into_inner()) = Some((r, root, lines, t0.elapsed()));
+            // Processor time, not the clock's: on a busy PC this waits.
+            let mut cost = Duration::ZERO;
+            let lines = uncommitted(&git, &root, &calm, since, &mut cost);
+            *done.lock().unwrap_or_else(|e| e.into_inner()) = Some((r, root, lines, cost));
             unsafe {
                 let _ = SetEvent(shared.wake.0);
             }
@@ -958,8 +986,17 @@ impl Watcher {
             self.counting = false;
             if let Some(t) = self.repos[r].trees.iter_mut().find(|t| t.root == root) {
                 t.ran = Some((Instant::now(), took));
-                // Not told (locked, no longer there): what was known stays.
-                t.lines = lines.unwrap_or(t.lines);
+                match lines {
+                    Some(l) => t.lines = l,
+                    // Not told (locked, the PC too busy): what was known
+                    // stays, and it is asked again in some minutes.
+                    None if t.root.exists() => {
+                        let now = Instant::now();
+                        t.dirty = t.dirty.or(Some((now, now)));
+                        t.ran = Some((now, took.max(FAILED)));
+                    }
+                    None => {}
+                }
             }
         }
         let waiting = self.counting || self.repos.iter().any(|r| r.trees.iter().any(|t| t.soon));
@@ -1041,13 +1078,13 @@ fn calm(git: &Git, dir: &Path) -> Vec<String> {
 
 /// The lines of a working folder that aren't committed yet, in files that
 /// changed since `since`: what was left lying there last week is not today's.
-fn uncommitted(git: &Git, root: &Path, calm: &[String], since: i64) -> Option<Lines> {
+fn uncommitted(git: &Git, root: &Path, calm: &[String], since: i64, cost: &mut Duration) -> Option<Lines> {
     // The name of a filter could hold a "=": it can't be set like this then.
     if calm.iter().any(|c| c.matches('=').count() > 1) {
         return None;
     }
-    let ask = |args: &[&str]| git.ask(root, calm.iter().map(String::as_str).chain(args.iter().copied()), Pace::Idle);
-    let diff = |to| ask(&["diff", "--numstat", "-z", "-M", "--no-relative", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", to, "--"]);
+    let mut ask = |args: &[&str]| git.ask_at(root, calm.iter().map(String::as_str).chain(args.iter().copied()), Pace::Idle, cost);
+    let mut diff = |to| ask(&["diff", "--numstat", "-z", "-M", "--no-relative", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", to, "--"]);
     let out = match diff("HEAD") {
         Err(Failed::Refused) => diff(EMPTY_TREE),
         r => r,

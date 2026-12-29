@@ -98,7 +98,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect);  // draw and handle inp
 
 ## Further reading
 
-[AI usage](docs/ai-usage.md), [Downloader](docs/downloader.md) and its
+[AI usage](docs/ai-usage.md), [Code today](docs/code-today.md), [Downloader](docs/downloader.md) and its
 [pins](docs/downloader-pins.md), [Caffeine](docs/caffeine.md).
 
 ## Building

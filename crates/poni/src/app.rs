@@ -3,7 +3,7 @@
 
 use crate::activities::{self, Mode};
 use crate::clock;
-use crate::commands::{Command, MediaCmd, NotifyCmd, PhoneCmd, UsageCmd};
+use crate::commands::{CodeCmd, Command, MediaCmd, NotifyCmd, PhoneCmd, UsageCmd};
 use crate::events::{AppEvent, AppleMusicStatus, EventSink, SendHwnd, WM_APP_APPBAR, WM_APP_EVENT, WM_APP_FRAME, WM_APP_TRAY};
 use crate::gfx::{px_rect, px_union, scale_about, union_rect, Canvas, Gfx, HitMask};
 use crate::icons::Icon;
@@ -2164,6 +2164,39 @@ impl App {
         }
     }
 
+    /// "Add folder…" in Settings, Code today.
+    fn code_cmd(&mut self, c: CodeCmd) {
+        match c {
+            CodeCmd::AddFolder if self.st.code.picking => {}
+            CodeCmd::AddFolder => {
+                self.st.code.picking = true;
+                services::code_today::pick(self.sink.clone());
+            }
+        }
+    }
+
+    fn code_folder(&mut self, found: Option<Vec<String>>) {
+        self.st.code.picking = false;
+        let Some(mut found) = found else { return };
+        const MOST: usize = services::code_today::MOST_REPOS;
+        let c = &mut self.st.settings.code;
+        let none = found.is_empty();
+        let cut = c.added.len() + found.len() > MOST;
+        found.truncate(MOST.saturating_sub(c.added.len()));
+        let any = crate::settings_window::add_projects(c, found);
+        self.st.code.note = if none {
+            Some("No Git repository in that folder")
+        } else if cut {
+            Some("24 projects are the most it follows")
+        } else {
+            (!any).then_some("That one is already added")
+        };
+        if any {
+            self.st.cmd(Command::SaveSettings);
+        }
+        self.settings_dirty();
+    }
+
     /// Hide and Show change the AI tab's settings; the rest is its worker's.
     fn usage_cmd(&mut self, c: UsageCmd) {
         match c {
@@ -2300,7 +2333,8 @@ impl App {
             self.peek_game(if self.st.settings.game_peek { "peeks picked" } else { "picked to stay" });
         }
         // The AI tab's heads-up notices: its worker reads every few minutes only while they're on.
-        if before.usage != self.st.settings.usage {
+        // Code today goes along with it (`sync_code`).
+        if before.usage != self.st.settings.usage || before.code != self.st.settings.code {
             self.set_usage_watch();
         }
         // The display the island hangs on, or its width when open (the
@@ -2696,9 +2730,14 @@ impl App {
             AppEvent::Code(from, report) => {
                 if from == self.code_generation && self.code_watch.is_some() {
                     let news = self.st.settings.code.news;
+                    let known = self.st.code.heard && self.st.code.repos == report.repos;
                     self.st.code.report(*report, news, now);
+                    if !known {
+                        self.settings_dirty();
+                    }
                 }
             }
+            AppEvent::CodeFolder(found) => self.code_folder(found),
             AppEvent::Agents(from, marks) => {
                 if from == self.agent_generation && self.agent_watch.is_some() {
                     self.st.agents.set(marks, now);
@@ -4760,6 +4799,8 @@ impl App {
                     crate::autostart::report(self.sink.clone(), Some(on));
                 }
                 Command::Phone(c) => self.phone_cmd(c),
+                Command::Code(c) if !self.in_selftest => self.code_cmd(c),
+                Command::Code(_) => {}
                 Command::PhoneFolder(c) if !self.in_selftest => self.phone_folder.run(&mut self.st, &self.sink, c),
                 Command::PhoneFolder(_) => {}
                 Command::Usage(c) => self.usage_cmd(c),

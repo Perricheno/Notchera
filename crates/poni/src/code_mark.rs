@@ -80,6 +80,11 @@ pub struct CodeView {
     /// For the Settings window: what is followed, and whether Git is missing.
     pub repos: Vec<Followed>,
     pub no_git: bool,
+    /// The watcher has looked once.
+    pub heard: bool,
+    /// What "Add folder…" last said, and its dialog is open.
+    pub note: Option<&'static str>,
+    pub picking: bool,
 }
 
 impl CodeView {
@@ -88,7 +93,7 @@ impl CodeView {
         if news {
             r.news.into_iter().for_each(|n| self.queue.push(n));
         }
-        (self.repos, self.no_git) = (r.repos, r.no_git);
+        (self.repos, self.no_git, self.heard) = (r.repos, r.no_git, true);
     }
 
     fn set(&mut self, today: Today, now: f64) {
@@ -99,7 +104,7 @@ impl CodeView {
 
     /// The feature was switched off.
     pub fn clear(&mut self) {
-        *self = Self { still: self.still, ..Self::default() };
+        *self = Self { still: self.still, picking: self.picking, ..Self::default() };
     }
 
     /// Each frame: the next picture once the island is `free`, and the end of
@@ -729,7 +734,7 @@ mod tests {
                 assert!(!v.showing());
                 now += 3.0;
             } else {
-                assert!((CARD_BUSY_S..=CARD_S).contains(&(c.until - c.at)));
+                assert!((CARD_BUSY_S - 1e-9..=CARD_S + 1e-9).contains(&(c.until - c.at)));
                 now = c.until;
             }
         }

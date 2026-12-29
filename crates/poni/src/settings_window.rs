@@ -50,7 +50,7 @@ const TITLE_H: f32 = 30.0;
 const CONTENT_Y: f32 = 70.0;
 /// Sidebar rows.
 const NAV_Y: f32 = 64.0;
-const NAV_H: f32 = 26.0;
+const NAV_H: f32 = 25.0;
 const NAV_GAP: f32 = 1.0;
 const NAV_TILE: f32 = 22.0;
 /// Rows: one line, or a label over a dim line.
@@ -174,11 +174,13 @@ pub enum Section {
     Weather,
     Caffeine,
     Ai,
+    /// Commits, pushes, pulls and lines (`settings_code.rs`, Windows).
+    Code,
     About,
 }
 
 impl Section {
-    pub const ALL: [Section; 18] = [
+    pub const ALL: [Section; 19] = [
         Section::General,
         Section::Appearance,
         Section::Island,
@@ -196,6 +198,7 @@ impl Section {
         Section::Weather,
         Section::Caffeine,
         Section::Ai,
+        Section::Code,
         Section::About,
     ];
 
@@ -218,6 +221,7 @@ impl Section {
             Section::Weather => "Sun & weather",
             Section::Caffeine => "Caffeine",
             Section::Ai => "AI usage",
+            Section::Code => "Code today",
             Section::About => "About",
         }
     }
@@ -242,6 +246,7 @@ impl Section {
             Section::Weather => "weather",
             Section::Caffeine => "caffeine",
             Section::Ai => "ai",
+            Section::Code => "code",
             Section::About => "about",
         }
     }
@@ -265,6 +270,7 @@ impl Section {
             Section::Weather => Icon::Sun,
             Section::Caffeine => Icon::Coffee,
             Section::Ai => Icon::Ai,
+            Section::Code => Icon::Commit,
             Section::About => Icon::Gear,
         }
     }
@@ -289,6 +295,7 @@ impl Section {
             Section::Weather => Color::hex(0x30B0A0),
             Section::Caffeine => Color::hex(0xA2845E),
             Section::Ai => palette::PURPLE,
+            Section::Code => palette::GREEN,
             Section::About => Color::hex(0x8E8E93),
         }
     }
@@ -297,7 +304,7 @@ impl Section {
     /// on, AI usage only while it is on.
     pub fn shown(self, st: &AppState) -> bool {
         match self {
-            Section::Clipboard => cfg!(windows),
+            Section::Clipboard | Section::Code => cfg!(windows),
             Section::Weather => st.weather_on(),
             Section::Caffeine => st.caffeine_on(),
             Section::Ai => st.ai_usage_on(),
@@ -388,6 +395,8 @@ pub enum Key {
     AiNotices,
     AiWorking,
     AiNear,
+    CodeCounter,
+    CodeNews,
     SettingsFile,
     DataFolder,
     ReleaseNotes,
@@ -449,12 +458,20 @@ pub use mail::PASSWORD_ID;
 #[cfg(windows)]
 #[path = "settings_phone_folder.rs"]
 mod phone_folder;
+#[cfg(windows)]
+#[path = "settings_code.rs"]
+mod code;
+#[cfg(windows)]
+pub use code::add as add_projects;
 
 /// A section's content, top to bottom.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Block {
     #[cfg(windows)]
     PhoneFolder,
+    /// The projects Code today follows.
+    #[cfg(windows)]
+    Code,
     /// The Profile page's form (pages/profile.rs).
     #[cfg(windows)]
     Profile,
@@ -815,6 +832,10 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             }
             vec![Block::Group(None, rows), Block::Note("Services and keys are on the AI tab.")]
         }
+        #[cfg(windows)]
+        Section::Code => code::blocks(st),
+        #[cfg(not(windows))]
+        Section::Code => vec![],
         Section::Caffeine => {
             let c = s.caffeine.sane();
             let remind = format!("On the island, {} minutes before", caffeine::REMIND_BEFORE);
@@ -1065,6 +1086,8 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
         Key::AiNotices => s.usage.notices = !s.usage.notices,
         Key::AiWorking => s.usage.working = !s.usage.working,
         Key::AiNear => s.usage.near_pct = (s.usage.near_pct as i32 + step * 5).clamp(50, 95) as u8,
+        Key::CodeCounter => s.code.counter = !s.code.counter,
+        Key::CodeNews => s.code.news = !s.code.news,
         Key::SettingsFile => {
             st.cmd(Command::OpenPath(crate::paths::settings_path().to_string_lossy().into_owned()));
             return;
@@ -1614,6 +1637,8 @@ fn block_h(st: &AppState, b: &Block) -> f32 {
         Block::Iphone => crate::pages::iphone::phone_height(st),
         #[cfg(windows)]
         Block::PhoneFolder => phone_folder::HEIGHT,
+        #[cfg(windows)]
+        Block::Code => code::height(st),
         Block::Note(_) => 18.0,
     }
 }
@@ -1668,6 +1693,8 @@ fn draw_block(ui: &mut Ui, st: &mut AppState, b: &Block, bi: usize, at: Rect, vi
         Block::Iphone => crate::pages::iphone::draw_phone(ui, st, r, view, sf.group),
         #[cfg(windows)]
         Block::PhoneFolder => phone_folder::draw(ui, st, r, view, sf),
+        #[cfg(windows)]
+        Block::Code => code::draw(ui, st, r, view, sf),
         Block::Note(t) => ui.c.text(t, Rect::new(r.x + 2.0, r.y, r.w, r.h), &TextStyle::footnote().color(palette::TEXT_FAINT)),
     }
     next

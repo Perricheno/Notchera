@@ -339,7 +339,8 @@ fn perform(action: &Action, mut folder: Folder, hwnd: SendHwnd) -> Result<Model,
     Ok(m)
 }
 
-fn pick(owner: SendHwnd) -> Option<String> {
+/// Windows' own folder picker, on a thread with COM.
+pub(super) fn pick(owner: SendHwnd) -> Option<String> {
     use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
     use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
     unsafe {

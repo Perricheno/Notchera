@@ -62,6 +62,11 @@ impl Git {
 
     /// Ask in the folder `dir`; what Git wrote.
     pub fn ask<S: AsRef<OsStr>>(&self, dir: &Path, args: impl IntoIterator<Item = S>, pace: Pace) -> Result<Vec<u8>, Failed> {
+        self.ask_at(dir, args, pace, &mut Duration::ZERO)
+    }
+
+    /// [`ask`](Self::ask), and add the processor time it took to `cost`.
+    pub fn ask_at<S: AsRef<OsStr>>(&self, dir: &Path, args: impl IntoIterator<Item = S>, pace: Pace, cost: &mut Duration) -> Result<Vec<u8>, Failed> {
         let mut cmd = Command::new(&self.exe);
         // What a terminal or a hook that started Notchera had set for its
         // own repository is not for this one.
@@ -109,6 +114,7 @@ impl Git {
             job.end();
         }
         let ended = child.wait();
+        *cost += job.used();
         match (answer, ended) {
             (Some(a), Ok(s)) if s.success() => Ok(a),
             (Some(_), Ok(_)) => Err(Failed::Refused),
