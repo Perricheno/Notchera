@@ -13,11 +13,12 @@
 //! out for a while, and every request has a deadline and a size limit.
 
 use super::{parse, Payload, ROUTES};
+use crate::listen::Listener;
 use crate::phonedrop::{device_label, http, token};
 use serde_json::json;
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read};
-use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
@@ -88,6 +89,7 @@ impl Shared {
 
 pub struct Server {
     shared: Arc<Shared>,
+    listener: Arc<Listener>,
     accept: Option<JoinHandle<()>>,
 }
 
@@ -101,11 +103,11 @@ pub fn local_peer(ip: IpAddr) -> bool {
 
 impl Server {
     pub fn start(bind: SocketAddr, pc_name: String, sink: impl Fn(Event) + Send + Sync + 'static) -> io::Result<Server> {
-        let listener = TcpListener::bind(bind)?;
+        let listener = Arc::new(Listener::bind(bind)?);
         let shared = Arc::new(Shared { addr: listener.local_addr()?, pc_name, sink: Box::new(sink), stop: AtomicBool::new(false), connections: AtomicUsize::new(0), state: Mutex::default() });
-        let s = shared.clone();
-        let accept = thread::Builder::new().name("iphone-link".into()).spawn(move || accept_loop(listener, s))?;
-        Ok(Server { shared, accept: Some(accept) })
+        let (l, s) = (listener.clone(), shared.clone());
+        let accept = thread::Builder::new().name("iphone-link".into()).spawn(move || accept_loop(&l, s))?;
+        Ok(Server { shared, listener, accept: Some(accept) })
     }
 
     pub fn addr(&self) -> SocketAddr {
@@ -130,8 +132,7 @@ impl Server {
         if self.shared.stop.swap(true, Ordering::SeqCst) {
             return;
         }
-        // Wake the blocking accept() with a connection of our own.
-        let _ = TcpStream::connect_timeout(&self.shared.addr, Duration::from_millis(500));
+        self.listener.close();
         if let Some(h) = self.accept.take() {
             let _ = h.join();
         }
@@ -144,8 +145,8 @@ impl Drop for Server {
     }
 }
 
-fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
-    for conn in listener.incoming() {
+fn accept_loop(listener: &Listener, shared: Arc<Shared>) {
+    while let Some(conn) = listener.accept() {
         if shared.stop.load(Ordering::SeqCst) {
             break;
         }
