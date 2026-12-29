@@ -4238,8 +4238,8 @@ impl App {
         self.weather_popups(now, &place);
     }
 
-    /// "Sunset" as it happens, and rain or snow about to start. Both off
-    /// unless asked for.
+    /// "Sunset in 10 min", "Sunset" as it happens, and rain or snow about to
+    /// start. All off unless asked for.
     fn weather_popups(&mut self, now: i64, place: &WeatherPlace) {
         let offset = pages::weather::offset_s(&self.st);
         if self.st.settings.weather.notify_sun {
@@ -4250,6 +4250,7 @@ impl App {
                     let when = pages::weather::clock(&self.st, at, offset);
                     let subtitle = format!("{when} \u{b7} {}", place.name);
                     self.weather_notice(event.name(), subtitle);
+                    self.weather_tone();
                 }
                 self.st.weather.sun_due = Some(match poni_core::sky::next_event(place.lat, place.lng, now) {
                     Some((event, at)) => (at, Some(event)),
@@ -4259,6 +4260,7 @@ impl App {
         } else {
             self.st.weather.sun_due = None;
         }
+        self.weather_reminder(now, place, offset);
         if self.st.settings.weather.notify_rain && now >= self.st.weather.rain_quiet_until {
             if let Some((fall, at)) = self.st.forecast().and_then(|f| f.starting(now)) {
                 let title = match fall {
@@ -4270,6 +4272,32 @@ impl App {
                 self.st.weather.rain_quiet_until = now + 3 * 3600;
                 self.weather_notice(title, subtitle);
             }
+        }
+    }
+
+    /// Once, within the 10 minutes before the next of the page's moments.
+    fn weather_reminder(&mut self, now: i64, place: &WeatherPlace, offset: i64) {
+        if !self.st.settings.weather.remind_before {
+            self.st.weather.remind = None;
+            return;
+        }
+        if self.st.weather.remind.is_none_or(|(at, ..)| now >= at) {
+            self.st.weather.remind = poni_core::sky::next_moment(place.lat, place.lng, now, offset).map(|(m, at)| (at, m, false));
+        }
+        let Some((at, moment, told)) = self.st.weather.remind else { return };
+        if told || at - now > 600 {
+            return;
+        }
+        self.st.weather.remind = Some((at, moment, true));
+        let when = pages::weather::clock(&self.st, at, offset);
+        let title = format!("{} in {} min", moment.name(), (at - now + 59) / 60);
+        self.weather_notice(&title, format!("{when} \u{b7} {}", place.name));
+        self.weather_tone();
+    }
+
+    fn weather_tone(&mut self) {
+        if !self.st.settings.weather.silent {
+            self.st.cmd(Command::Play(crate::commands::Sound::Chime));
         }
     }
 

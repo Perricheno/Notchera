@@ -2,7 +2,7 @@
 //! is lit tonight. Flat shapes, coloured as the things they are.
 
 use crate::gfx::Canvas;
-use poni_core::geom::{Color, Point, Rect};
+use poni_core::geom::{Color, Point};
 use poni_core::svgpath::Seg;
 use poni_core::weather::Sky;
 use std::f32::consts::{PI, TAU};
@@ -132,8 +132,3 @@ pub fn moon(cv: &mut Canvas, c: Point, r: f32, phase: f32, south: bool) {
     cv.stroke_circle(c, r, Color::white(0.22), 0.8);
 }
 
-/// A rounded rectangle filled from `top` to `bottom`.
-pub fn gradient_box(cv: &mut Canvas, r: Rect, radius: f32, top: Color, bottom: Color) {
-    let segs = super::card::rrect_segments(r, [radius.min(r.w / 2.0).min(r.h / 2.0); 4]);
-    cv.fill_path_stops(&segs, r.y, r.bottom(), &[(0.0, top), (1.0, bottom)]);
-}

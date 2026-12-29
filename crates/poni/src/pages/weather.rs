@@ -1,13 +1,17 @@
-//! Sun & weather tab, while that add-on is on. On top: the temperature now,
-//! the sky in words, today's high and low, the place and a countdown to the
-//! next sunrise or sunset; beside it a card of the sky with the sun's path
-//! through the day (golden and blue hours, the moon once the sun is down),
-//! the day's length and the moon's phase. Under them the next hours, which
-//! scroll, seven days, and the wind, humidity and UV. "Change place" swaps in
-//! the picker.
+//! Sun & weather tab, while that add-on is on. On the left, the next of the
+//! day's five moments (first light, sunrise, noon, sunset, last light) and a
+//! countdown to it in hours, minutes and seconds, with its time beside it. On
+//! the right, today on one arc: the five as dots, the sun or the moon where
+//! the day stands now, the part gone brighter than the part to come, and each
+//! one's name and time under its dot (past ones dim, the next one lit). Above
+//! the arc: the moon's phase, and in one line the temperature, the sky, high
+//! and low and the day's length. Then whether the pop-ups make a sound, the
+//! hours and days of the forecast (in place of the arc) and the reminder.
+//! "Change place" swaps in the picker.
 //!
 //! The sun and the moon are worked out here (`poni_core::sky`), so they work
-//! offline; the forecast comes from the app (`services::weather`).
+//! offline; the forecast comes from the app (`services::weather`). Times are
+//! on the place's own clock.
 //!
 //! The countdown ticks once a second while the page is open ([`next_wake`])
 //! and someone is at the PC; nothing runs for it otherwise.
@@ -18,37 +22,83 @@ use crate::gfx::{TextStyle, Weight};
 use crate::icons::Icon;
 use crate::state::{AppState, Locate};
 use crate::ui::{wid, wid_n, PillStyle, Ui, PILL_SMALL};
-use poni_core::datetime::{civil_from_days, fmt_clock, weekday_from_days, LocalDateTime, WEEKDAY_SHORT};
+use poni_core::datetime::{civil_from_days, fmt_clock, weekday_from_days, LocalDateTime, MONTH_SHORT, WEEKDAY_SHORT};
 use poni_core::geom::{palette, Color, Point, Rect};
 use poni_core::settings::WeatherPlace;
-use poni_core::sky::{self, DayKind, SunEvent, BLUE, DAY_S, GOLDEN, HORIZON};
+use poni_core::sky::{self, DayKind, Moment, DAY_S, HORIZON};
+use poni_core::svgpath::Seg;
 use poni_core::weather::openmeteo::{CREDIT, CREDIT_URL};
 use poni_core::weather::{coarse, words, Sky, Units, REFRESH_S};
+use std::f32::consts::PI;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const HEIGHT: f32 = 292.0;
+const HEIGHT: f32 = 146.0;
 const EMPTY_H: f32 = 176.0;
-/// The top block: the reading on the left, the sky card on the right.
-const TOP_H: f32 = 128.0;
-const LEFT_MIN: f32 = 172.0;
-const LEFT_MAX: f32 = 204.0;
-const GAP: f32 = 6.0;
-const HOURS_H: f32 = 66.0;
+/// The next moment's column; the arc takes the rest, at least [`SLOT_MIN`]
+/// for each time under its dot (the column narrows for that on a narrow
+/// island, down to [`LEFT_MIN`], where the countdown still fits).
+const LEFT_W: f32 = 232.0;
+const LEFT_MIN: f32 = 190.0;
+const SLOT_MIN: f32 = 50.0;
+const COL_GAP: f32 = 12.0;
+/// The left column's rows: the name, the countdown (its time and day beside
+/// it, [`AT_GAP`] after it), the place.
+const NAME_H: f32 = 22.0;
+const COUNT_Y: f32 = 22.0;
+const COUNT_H: f32 = 38.0;
+const AT_GAP: f32 = 14.0;
+const PLACE_Y: f32 = 70.0;
+/// The arc, from the area's top: the moon and the weather in the first row,
+/// the arc's ends and its top under them, then each name and time under the
+/// dots.
+const INFO_H: f32 = 15.0;
+/// At least this between the moon and the weather on that row.
+const INFO_GAP: f32 = 12.0;
+const ARC_END_Y: f32 = 56.0;
+const ARC_TOP_Y: f32 = 28.0;
+const LABEL_Y: f32 = 64.0;
+const TIME_Y: f32 = 78.0;
+/// The five sit at the middles of equal slots along the arc; the night before
+/// and after runs out to its ends.
+const SLOTS: [f32; 5] = [0.1, 0.3, 0.5, 0.7, 0.9];
+/// The dotted line: a dot this often (DIPs), kept this clear of the moments'
+/// dots and of the sun or moon.
+const LINE_STEP: f32 = 6.0;
+const LINE_DOT: f32 = 1.15;
+const DOT_CLEAR: f32 = 11.0;
+const MARK_CLEAR: f32 = 12.0;
+const DOT_R: f32 = 3.5;
+/// The next moment: a ring in the accent around a smaller dot, so the sun
+/// reads as arriving in it as the time comes (the ring clears its glow).
+const NEXT_RING: f32 = 9.5;
+const NEXT_DOT: f32 = 3.0;
+const SUN_R: f32 = 5.0;
+const SUN_HALO: f32 = 8.0;
+const MOON_R: f32 = 8.0;
+const MOON_ICON: f32 = 12.0;
+/// The day gone and the day to come along the line; the dots, past and later;
+/// the words of past moments.
+const GONE: Color = Color::white(0.42);
+const TO_COME: Color = Color::white(0.16);
+const PAST_DOT: Color = Color::white(0.30);
+const LATER_DOT: Color = Color::white(0.62);
+const PAST_TEXT: Color = Color::white(0.40);
+/// The moon's lavender (the night side of the arc).
+const MOON: Color = Color::hex(0xB9AEF7);
+const FOOT_Y: f32 = 114.0;
+const FOOT_H: f32 = 28.0;
+/// The forecast in place of the arc: the hours, the days, its bottom row.
+const HOURS_H: f32 = 62.0;
 const DAYS_H: f32 = 52.0;
+const GAP: f32 = 4.0;
 /// An hour's cell is at least this wide; the strip shows whole cells.
 const HOUR_W: f32 = 48.0;
-const FOOT_H: f32 = PILL_SMALL;
+const BOX: Color = Color::white(0.055);
 /// The picker: the search row, two columns of results, a line under them.
 const SEARCH_H: f32 = 32.0;
 const RESULT_H: f32 = 26.0;
 /// Typing rests this long before a search goes out.
 const DEBOUNCE_S: f64 = 0.45;
-/// The curve's samples through the day.
-const SAMPLES: usize = 96;
-
-const BOX: Color = Color::white(0.055);
-const GOLD: Color = Color::hex(0xFFB84D);
-const BLUE_HOUR: Color = Color::hex(0x6E8BFF);
 /// Where location is allowed for Notchera: Windows' Settings › Privacy &
 /// security › Location, or the Mac's System Settings › Privacy & Security ›
 /// Location Services.
@@ -80,11 +130,13 @@ pub fn next_wake(st: &AppState) -> Option<f64> {
         return (typed.trim().chars().count() >= 2 && *typed != st.weather.asked).then_some(at + DEBOUNCE_S);
     }
     st.settings.weather.place.as_ref()?;
+    if st.weather.forecast_open && st.forecast().is_some() {
+        return None;
+    }
     // Right after the wall clock's next whole second, so each frame shows a new one.
     let into = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| f64::from(d.subsec_micros()) / 1e6);
     Some(crate::clock::mono() + 1.0 - into)
 }
-
 // ------------------------------------------------------------------ place
 
 /// `place` becomes the place shown; its coordinates are kept rounded.
@@ -98,6 +150,7 @@ pub fn set_place(st: &mut AppState, mut place: WeatherPlace) {
         st.weather.failures = 0;
         st.weather.last_try = None;
         st.weather.sun_due = None;
+        st.weather.remind = None;
         st.weather.scroll = [0.0; 2];
     }
     st.settings.weather.place = Some(place);
@@ -139,23 +192,32 @@ fn hour_label(st: &AppState, unix: i64, offset: i64) -> String {
     }
 }
 
+/// "UTC+5", "UTC+5:30", "UTC\u{2212}3": the place's clock, named where it
+/// isn't the PC's.
+fn zone_label(offset_s: i64) -> String {
+    let sign = if offset_s < 0 { '\u{2212}' } else { '+' };
+    let m = offset_s.abs() / 60;
+    match m % 60 {
+        0 => format!("UTC{sign}{}", m / 60),
+        rest => format!("UTC{sign}{}:{rest:02}", m / 60),
+    }
+}
+
 // ------------------------------------------------------------------ the sun
 
 /// The sun's day at the place shown.
 #[derive(Clone, Debug)]
 pub struct SunView {
     key: (u64, u64, i64),
-    day: sky::Day,
-    /// Today's length less yesterday's, seconds.
-    change: i64,
-    next: Option<(SunEvent, i64)>,
-    golden: Vec<(i64, i64)>,
-    blue: Vec<(i64, i64)>,
-    curve: Vec<f32>,
+    /// Today's five moments ([`Moment::ALL`]).
+    today: [Option<i64>; 5],
+    kind: DayKind,
+    length_s: i64,
+    next: Option<(Moment, i64)>,
 }
 
 /// Works the sun's day out again when the place or the date changed, and the
-/// next event once it has passed.
+/// next moment once it has passed.
 fn sun_view(st: &mut AppState) -> Option<SunView> {
     let p = st.settings.weather.place.as_ref()?;
     let (lat, lng) = (p.lat, p.lng);
@@ -166,62 +228,57 @@ fn sun_view(st: &mut AppState) -> Option<SunView> {
         let day = sky::day(lat, lng, start);
         st.weather.sun = Some(SunView {
             key,
-            change: day.length_s - sky::day(lat, lng, start - DAY_S).length_s,
-            next: sky::next_event(lat, lng, now),
-            golden: sky::spans(lat, lng, start, start + DAY_S, GOLDEN),
-            blue: sky::spans(lat, lng, start, start + DAY_S, BLUE),
-            curve: (0..=SAMPLES).map(|i| sky::altitude(lat, lng, start + DAY_S * i as i64 / SAMPLES as i64) as f32).collect(),
-            day,
+            today: sky::moments(lat, lng, start),
+            kind: day.kind,
+            length_s: day.length_s,
+            next: sky::next_moment(lat, lng, now, off),
         });
     }
     let v = st.weather.sun.as_mut()?;
     if v.next.is_some_and(|(_, at)| at <= now) {
-        v.next = sky::next_event(lat, lng, now);
+        v.next = sky::next_moment(lat, lng, now, off);
     }
     Some(v.clone())
 }
 
-/// "Sunrise in 5:58:12", or in days through a polar night or day.
-fn countdown(event: SunEvent, secs: i64) -> String {
+/// "01:24:59": hours, minutes and seconds to go.
+fn countdown(secs: i64) -> String {
     let s = secs.max(0);
-    if s >= 2 * DAY_S {
-        format!("{} in {} days", event.name(), (s + DAY_S / 2) / DAY_S)
-    } else {
-        format!("{} in {}:{:02}:{:02}", event.name(), s / 3600, s / 60 % 60, s % 60)
-    }
+    format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
 }
 
-/// "7 h 42 m".
-fn length(secs: i64) -> String {
+/// The day's length, or that the sun doesn't set or rise.
+fn day_length(kind: DayKind, secs: i64) -> String {
     let m = (secs + 30) / 60;
-    format!("{} h {:02} m", m / 60, m % 60)
-}
-
-/// "+1 m 12 s" against yesterday.
-fn change(secs: i64) -> String {
-    let sign = if secs < 0 { '\u{2212}' } else { '+' };
-    let s = secs.abs();
-    if s >= 60 {
-        format!("{sign}{} m {:02} s", s / 60, s % 60)
-    } else {
-        format!("{sign}{s} s")
+    match kind {
+        DayKind::PolarDay => "Polar day".to_string(),
+        DayKind::PolarNight => "Polar night".to_string(),
+        DayKind::Normal => format!("Day {} h {:02} m", m / 60, m % 60),
     }
 }
 
-/// The sky's colours (top, bottom) with the sun `alt` degrees up.
-fn sky_colors(alt: f32) -> (Color, Color) {
-    const STOPS: [(f32, u32, u32); 6] = [
-        (-14.0, 0x0A0E22, 0x141A36),
-        (-7.0, 0x111A44, 0x27295A),
-        (-2.0, 0x222A5E, 0x6B3F5C),
-        (3.0, 0x2C3F6E, 0x8A5238),
-        (9.0, 0x1D4A78, 0x49718C),
-        (20.0, 0x12477A, 0x2A6C9C),
-    ];
-    let i = STOPS.iter().position(|s| alt < s.0).unwrap_or(STOPS.len());
-    let (a, b) = (STOPS[i.saturating_sub(1)], STOPS[i.min(STOPS.len() - 1)]);
-    let t = if b.0 > a.0 { ((alt - a.0) / (b.0 - a.0)).clamp(0.0, 1.0) } else { 0.0 };
-    (Color::lerp(Color::hex(a.1), Color::hex(b.1), t), Color::lerp(Color::hex(a.2), Color::hex(b.2), t))
+/// Where `now` sits along the day's arc, 0 (the place's midnight, the left
+/// end) to 1 (the next midnight, the right end): each moment at the middle of
+/// its slot ([`SLOTS`]), the time between two spread evenly between their
+/// dots. A moment that doesn't happen is passed over.
+fn day_pos(now: i64, midnight: i64, at: [Option<i64>; 5]) -> f32 {
+    let (mut t0, mut p0) = (midnight, 0.0f32);
+    let marks = at.iter().zip(SLOTS).filter_map(|(t, p)| t.map(|t| (t, p)));
+    let last = at.iter().flatten().copied().max().map_or(0, |t| t + 1);
+    for (t1, p1) in marks.chain([((midnight + DAY_S).max(last), 1.0)]) {
+        if now < t1 {
+            let k = ((now - t0) as f32 / (t1 - t0).max(1) as f32).clamp(0.0, 1.0);
+            return p0 + (p1 - p0) * k;
+        }
+        (t0, p0) = (t1, p1);
+    }
+    1.0
+}
+
+/// The left column's width on an island `w` wide: [`LEFT_W`], less on a
+/// narrow island so each moment keeps [`SLOT_MIN`] on the arc.
+fn left_width(w: f32) -> f32 {
+    (w - COL_GAP - 5.0 * SLOT_MIN).clamp(LEFT_MIN, LEFT_W)
 }
 
 // ------------------------------------------------------------------ page
@@ -235,165 +292,255 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         no_place(ui, st, area);
         return;
     };
-    let left_w = (area.w * 0.35).clamp(LEFT_MIN, LEFT_MAX);
-    reading(ui, st, Rect::new(area.x, area.y, left_w, TOP_H), &sun);
-    let card = Rect::new(area.x + left_w + 10.0, area.y, area.w - left_w - 10.0, TOP_H);
-    sky_card(ui, st, card, &sun);
-    let y = area.y + TOP_H + GAP;
-    let strips = Rect::new(area.x, y, area.w, HOURS_H + GAP + DAYS_H);
+    if st.weather.forecast_open && st.forecast().is_some() {
+        forecast_view(ui, st, area);
+        return;
+    }
+    let accent = st.accent;
+    let left_w = left_width(area.w);
+    next_column(ui, st, Rect::new(area.x, area.y, left_w, FOOT_Y), &sun);
+
+    // ---- Right: the moon and the weather, then today on its arc.
+    let gx = area.x + left_w + COL_GAP;
+    let arc = Rect::new(gx, area.y, area.right() - gx, FOOT_Y);
+    info_row(ui, st, Rect::new(gx, area.y, arc.w, INFO_H), &sun);
+    draw_day(ui, st, arc, &sun, accent);
+
+    // ---- Footer. Left: Change place. Right, under the arc: the pop-ups'
+    // sound, the forecast, the reminder.
+    let fy = area.y + FOOT_Y;
+    let py = fy + (FOOT_H - PILL_SMALL) / 2.0;
+    let change_w = ui.pill_width("Change place", false, true);
+    if ui.pill(wid("weather.change"), Rect::new(area.x, py, change_w, PILL_SMALL), "Change place", None, PillStyle::Utility).clicked {
+        open_picker(st);
+    }
+    let names = ["Tone", "Silent"];
+    // Never over the pill when the column narrows.
+    let sx = gx.max(area.x + change_w + COL_GAP);
+    if let Some(i) = super::settings::picker(ui, "weather.sound", sx, fy + 2.0, 24.0, &names, usize::from(st.settings.weather.silent)) {
+        st.settings.weather.silent = i == 1;
+        st.cmd(Command::SaveSettings);
+    }
+    let before = "10 min before";
+    let bw = ui.c.measure(before, &TextStyle::body(), 200.0).0.ceil() + 10.0 + 30.0;
+    let on = st.settings.weather.remind_before;
+    if super::settings::switch_row(ui, wid("weather.before"), Rect::new(area.right() - bw, fy, bw, FOOT_H), before, Some(on), accent) {
+        st.settings.weather.remind_before = !on;
+        st.cmd(Command::SaveSettings);
+    }
+    // Only where there's a forecast to show and room for it.
     if st.forecast().is_some() {
-        hours(ui, st, Rect::new(area.x, y, area.w, HOURS_H));
-        days(ui, st, Rect::new(area.x, y + HOURS_H + GAP, area.w, DAYS_H));
-    } else {
-        ui.c.fill_rrect(strips, 12.0, BOX);
-        let (title, hint) = if st.weather.loading {
-            ("Getting the forecast\u{2026}", "The sun and moon above are worked out on this PC")
-        } else if st.weather.failures > 0 {
-            ("No forecast: the weather service can't be reached", "It's tried again shortly. The sun and moon work offline")
-        } else {
-            ("No forecast yet", "It arrives in a moment")
-        };
-        let mid = strips.y + strips.h / 2.0;
-        ui.c.text(title, Rect::new(strips.x, mid - 19.0, strips.w, 18.0), &TextStyle::body().weight(Weight::Semibold).center());
-        ui.c.text(hint, Rect::new(strips.x, mid + 2.0, strips.w, 16.0), &TextStyle::footnote().color(palette::TEXT_DIM).center());
+        let fx = sx + super::settings::picker_width(ui, &names) + 8.0;
+        let fw = ui.pill_width("Forecast", false, true);
+        if fx + fw + 8.0 <= area.right() - bw && ui.pill(wid("weather.forecast"), Rect::new(fx, py, fw, PILL_SMALL), "Forecast", None, PillStyle::Utility).clicked {
+            st.weather.forecast_open = true;
+        }
     }
-    footer(ui, st, Rect::new(area.x, area.bottom() - FOOT_H, area.w, FOOT_H));
 }
 
-/// The left column.
-fn reading(ui: &mut Ui, st: &AppState, r: Rect, sun: &SunView) {
-    let dim = TextStyle::footnote().color(palette::TEXT_DIM);
-    let Some(p) = st.settings.weather.place.as_ref() else { return };
-    let name_style = TextStyle::body().weight(Weight::Semibold);
-    ui.c.text(&p.name, Rect::new(r.x, r.y, r.w, 17.0), &name_style);
-    let nw = ui.c.measure(&p.name, &name_style, r.w).0.ceil() + 6.0;
-    if !p.region.is_empty() && nw + 30.0 < r.w {
-        ui.c.text(&p.region, Rect::new(r.x + nw, r.y, r.w - nw, 17.0), &dim);
-    }
-    let now = st.weather_now();
-    let units = st.settings.weather.units(&st.region);
-    let current = st.forecast().and_then(|f| f.current(now));
-    let big = TextStyle::new(46.0).weight(Weight::Medium);
-    let temp = current.map_or_else(|| "\u{2014}".to_string(), |c| units.degrees(c.temp));
-    let tw = ui.c.measure(&temp, &big, r.w).0.ceil();
-    ui.c.text(&temp, Rect::new(r.x - 1.0, r.y + 18.0, tw + 4.0, 52.0), &big);
-    let alt = sky::altitude(p.lat, p.lng, now);
-    if let Some(c) = current {
-        art::sky(ui.c, Sky::of(c.code), alt < HORIZON, Point::new(r.x + tw + 30.0, r.y + 45.0), 36.0);
-        ui.c.text(words(c.code), Rect::new(r.x, r.y + 70.0, r.w, 18.0), &TextStyle::body().weight(Weight::Semibold));
-        let mut line = Vec::new();
-        if let Some(f) = c.feels {
-            line.push(format!("Feels {}", units.degrees(f)));
-        }
-        if let Some(d) = st.forecast().and_then(|f| f.today(now)) {
-            line.push(format!("H {}  L {}", units.degrees(d.high), units.degrees(d.low)));
-        }
-        ui.c.text(&line.join("  \u{b7}  "), Rect::new(r.x, r.y + 88.0, r.w, 16.0), &dim);
-    } else {
-        ui.c.text("No reading", Rect::new(r.x, r.y + 70.0, r.w, 18.0), &dim);
-    }
-    let next = match sun.next {
-        Some((e, at)) => countdown(e, at - now),
-        None => "No sunrise or sunset soon".to_string(),
-    };
-    let y = r.bottom() - 18.0;
-    art::sun(ui.c, Point::new(r.x + 5.5, y + 9.0), 2.8);
-    ui.c.text(&next, Rect::new(r.x + 17.0, y, r.w - 17.0, 18.0), &TextStyle::footnote().weight(Weight::Semibold).tabular().color(GOLD));
-}
-
-/// The sky card: today's sun from midnight to midnight.
-fn sky_card(ui: &mut Ui, st: &AppState, r: Rect, sun: &SunView) {
+/// The next moment, the time to it, its time and day; the place under them.
+fn next_column(ui: &mut Ui, st: &AppState, r: Rect, sun: &SunView) {
     let Some(p) = st.settings.weather.place.as_ref() else { return };
     let (now, off) = (st.weather_now(), offset_s(st));
-    let day = &sun.day;
-    let alt = sky::altitude(p.lat, p.lng, now) as f32;
-    let (top, bottom) = sky_colors(alt);
-    art::gradient_box(ui.c, r, 14.0, top, bottom);
-
-    let soft = TextStyle::caption().color(Color::white(0.72));
-    // The moon: its shape tonight, its name and how much is lit.
-    let moon = sky::moon(now);
-    art::moon(ui.c, Point::new(r.x + 18.0, r.y + 17.0), 8.0, moon.phase as f32, p.lat < 0.0);
-    let lit = format!("{} {:.0}%", moon.name(), moon.lit * 100.0);
-    ui.c.text(&lit, Rect::new(r.x + 32.0, r.y + 9.0, r.w * 0.5 - 32.0, 16.0), &soft);
-    // The day's length and how it changed.
-    let len = match day.kind {
-        DayKind::PolarDay => "Polar day".to_string(),
-        DayKind::PolarNight => "Polar night".to_string(),
-        DayKind::Normal => format!("Day {}  {}", length(day.length_s), change(sun.change)),
-    };
-    ui.c.text(&len, Rect::new(r.x + r.w * 0.5, r.y + 9.0, r.w * 0.5 - 12.0, 16.0), &soft.clone().tabular().right());
-
-    // The plot: the horizon, the bands, the sun's height through the day.
-    let (x0, w) = (r.x + 14.0, r.w - 28.0);
-    let horizon = r.y + 82.0;
-    let (up, down) = (50.0, 17.0);
-    let high = sun.curve.iter().copied().fold(1.0f32, f32::max);
-    let low = sun.curve.iter().copied().fold(-1.0f32, f32::min);
-    // A low winter sun looks low: the full height is a sun well up in the sky.
-    let rise_h = up * (high / 50.0).clamp(0.42, 1.0);
-    let y_of = |a: f32| if a >= 0.0 { horizon - a / high * rise_h } else { horizon + a / low * down };
-    let x_of = |t: i64| x0 + w * ((t - day.start) as f32 / DAY_S as f32).clamp(0.0, 1.0);
-    for (spans, color) in [(&sun.blue, BLUE_HOUR), (&sun.golden, GOLD)] {
-        for &(a, b) in spans.iter() {
-            let (a, b) = (x_of(a), x_of(b));
-            // A glow on the horizon that dies away above and below.
-            let w = (b - a).max(1.0);
-            for (band, from, to) in [(Rect::new(a, horizon - 24.0, w, 24.0), 0.0, 0.40), (Rect::new(a, horizon, w, down), 0.40, 0.0)] {
-                ui.c.fill_path_fade(&super::card::rrect_segments(band, [0.0; 4]), color, band.y, band.bottom(), from, to);
+    let dim = TextStyle::caption().color(palette::TEXT_DIM);
+    if let Some((moment, at)) = sun.next {
+        ui.c.text(moment.name(), Rect::new(r.x, r.y, r.w, NAME_H), &TextStyle::value().color(st.accent));
+        let count = countdown(at - now);
+        let cs = TextStyle::display().weight(Weight::Medium).tabular();
+        let cw = ui.c.measure(&count, &cs, r.w).0.ceil();
+        ui.c.text(&count, Rect::new(r.x, r.y + COUNT_Y, cw + 2.0, COUNT_H), &cs);
+        let ax = r.x + cw + AT_GAP;
+        let aw = (r.right() - ax).max(0.0);
+        let day = |t: i64| (t + off).div_euclid(DAY_S);
+        let when = match day(at) - day(now) {
+            0 => "today".to_string(),
+            1 => "tomorrow".to_string(),
+            _ => {
+                let (_, month, date) = civil_from_days(day(at));
+                format!("{date} {}", MONTH_SHORT[usize::from(month - 1)])
             }
-        }
-    }
-    ui.c.line(Point::new(x0, horizon), Point::new(x0 + w, horizon), Color::white(0.22), 1.0);
-    let t_now = ((now - day.start) as f32 / DAY_S as f32).clamp(0.0, 1.0);
-    let at = |i: usize| (x0 + w * i as f32 / SAMPLES as f32, y_of(sun.curve[i]));
-    for i in 0..SAMPLES {
-        let (a, b) = (at(i), at(i + 1));
-        let above = sun.curve[i] + sun.curve[i + 1] >= 0.0;
-        let gone = (i as f32 + 0.5) / SAMPLES as f32 <= t_now;
-        let color = match (above, gone) {
-            (true, true) => Color::white(0.95),
-            (true, false) => Color::white(0.45),
-            (false, true) => Color::white(0.36),
-            (false, false) => Color::white(0.18),
         };
-        ui.c.line(Point::new(a.0, a.1), Point::new(b.0, b.1), color, if above { 1.8 } else { 1.3 });
+        ui.c.text(&clock(st, at, off), Rect::new(ax, r.y + COUNT_Y + 2.0, aw, 19.0), &TextStyle::headline().tabular());
+        ui.c.text(&when, Rect::new(ax, r.y + COUNT_Y + 21.0, aw, 15.0), &dim);
+    }
+    let name_style = TextStyle::footnote().weight(Weight::Semibold);
+    ui.c.text(&p.name, Rect::new(r.x, r.y + PLACE_Y, r.w, 17.0), &name_style);
+    let after = r.x + ui.c.measure(&p.name, &name_style, r.w).0.ceil() + 6.0;
+    if !p.region.is_empty() && after < r.right() - 40.0 {
+        ui.c.text(&p.region, Rect::new(after, r.y + PLACE_Y, r.right() - after, 17.0), &TextStyle::footnote().color(palette::TEXT_DIM));
+    }
+    let mut line = place_line(st).to_string();
+    if off != i64::from(st.pc_offset_min()) * 60 {
+        line = format!("{line} \u{b7} {} time", zone_label(off));
+    }
+    ui.c.text(&line, Rect::new(r.x, r.y + PLACE_Y + 17.0, r.w, 16.0), &dim);
+}
+
+/// How the place was chosen, under its name.
+fn place_line(st: &AppState) -> &'static str {
+    if !st.settings.weather.follow_location {
+        return "Picked by you";
+    }
+    match st.weather.locate {
+        Locate::Asking => "Finding your location",
+        Locate::Denied => "Location is off",
+        Locate::Unknown => "Your last location",
+        _ => "From your location",
+    }
+}
+
+/// The row above the arc. Left: the moon's phase. Right: the weather in one
+/// quiet line (a click opens the hours and days) with the day's length; only
+/// the length while there is no forecast.
+fn info_row(ui: &mut Ui, st: &mut AppState, r: Rect, sun: &SunView) {
+    let Some(p) = st.settings.weather.place.as_ref() else { return };
+    let now = st.weather_now();
+    let moon = sky::moon(now);
+    let style = TextStyle::caption();
+    let dim = TextStyle::caption().color(palette::TEXT_DIM);
+    art::moon(ui.c, Point::new(r.x + 5.0, r.y + r.h / 2.0), 5.0, moon.phase as f32, p.lat < 0.0);
+
+    let units = st.settings.weather.units(&st.region);
+    let length = day_length(sun.kind, sun.length_s);
+    let reading = st.forecast().and_then(|f| {
+        let c = f.current(now)?;
+        let range = f.today(now).map(|d| format!("H {}  L {}", units.degrees(d.high), units.degrees(d.low)));
+        Some((Sky::of(c.code), units.degrees(c.temp), words(c.code), range))
+    });
+    let night = sky::altitude(p.lat, p.lng, now) < HORIZON;
+    let line = |with_words: bool| {
+        let mut parts = Vec::new();
+        if let Some((_, temp, sky_words, range)) = &reading {
+            parts.push(if with_words { format!("{temp} {sky_words}") } else { temp.clone() });
+            parts.extend(range.clone());
+        }
+        parts.push(length.clone());
+        parts.join(" \u{b7} ")
+    };
+    // The sky's little picture stands before the line.
+    let art_w = if reading.is_some() { 17.0 } else { 0.0 };
+    let name = moon.name();
+    let name_w = 14.0 + ui.c.measure(name, &style, r.w).0.ceil() + INFO_GAP;
+    // The words go first where the row is short, then the moon's name.
+    let fits = |ui: &mut Ui, text: &str, room: f32| ui.c.measure(text, &dim, 900.0).0.ceil() + art_w <= room;
+    let (text, named) = [(true, true), (false, true), (true, false)]
+        .into_iter()
+        .map(|(w, n)| (line(w), n))
+        .find(|(text, named)| fits(ui, text, r.w - if *named { name_w } else { 14.0 }))
+        .unwrap_or_else(|| (line(false), false));
+    if named {
+        ui.c.text(name, Rect::new(r.x + 14.0, r.y, name_w - 14.0, r.h), &style);
+    }
+    let tw = ui.c.measure(&text, &dim, 900.0).0.ceil().min(r.w - 14.0 - art_w);
+    let tx = r.right() - tw;
+    ui.c.text(&text, Rect::new(tx, r.y, tw + 1.0, r.h), &dim);
+    if let Some((sky_now, ..)) = reading {
+        art::sky(ui.c, sky_now, night, Point::new(tx - 10.0, r.y + r.h / 2.0), 13.0);
+        if ui.button(wid("weather.now"), Rect::new(tx - art_w, r.y, tw + art_w, r.h)).clicked {
+            st.weather.forecast_open = true;
+        }
+    }
+}
+
+/// Today along an arc in `r`: the line dotted (the day gone brighter), the
+/// five moments on it, the sun or the moon where now is, and each one's name
+/// and time under its dot.
+fn draw_day(ui: &mut Ui, st: &AppState, r: Rect, sun: &SunView, accent: Color) {
+    let Some(p) = st.settings.weather.place.as_ref() else { return };
+    let (now, off) = (st.weather_now(), offset_s(st));
+    let here = day_pos(now, sun.key.2, sun.today);
+    let point = |pos: f32| Point::new(r.x + pos * r.w, r.y + ARC_END_Y - (ARC_END_Y - ARC_TOP_Y) * (PI * pos).sin());
+
+    // The dotted line as two fills (the day gone, the day to come), not one
+    // draw a dot. Each dot is a tiny hexagon: at this size it reads as round,
+    // and a filled shape draws the same everywhere (Wine's Direct2D leaves
+    // out the round ends of a hair-long line).
+    let n = ((r.w / LINE_STEP).round() as usize).max(2);
+    let (mut gone, mut to_come) = (Vec::new(), Vec::new());
+    for i in 0..=n {
+        let pos = i as f32 / n as f32;
+        let near = |p: f32, d: f32| ((p - pos) * r.w).abs() < d;
+        if SLOTS.iter().any(|&s| near(s, DOT_CLEAR)) || near(here, MARK_CLEAR) {
+            continue;
+        }
+        let p = point(pos);
+        let segs = if pos <= here { &mut gone } else { &mut to_come };
+        for k in 0..6 {
+            let a = k as f32 * PI / 3.0;
+            let (x, y) = (p.x + LINE_DOT * a.cos(), p.y + LINE_DOT * a.sin());
+            segs.push(if k == 0 { Seg::MoveTo(x, y) } else { Seg::LineTo(x, y) });
+        }
+        segs.push(Seg::Close);
+    }
+    for (segs, c) in [(gone, GONE), (to_come, TO_COME)] {
+        if !segs.is_empty() {
+            ui.c.path(&segs, Some(c), None);
+        }
     }
 
-    // Sunrise, solar noon and sunset, marked and timed.
-    let label_y = r.bottom() - 19.0;
-    let mut taken: Vec<(f32, f32)> = Vec::new();
-    let marks = [(day.rise, true), (day.set, true), ((day.kind != DayKind::PolarNight).then_some(day.noon), false)];
-    for (t, on_horizon) in marks {
-        let Some(t) = t else { continue };
-        let x = x_of(t);
-        let text = clock(st, t, off);
-        let text = if on_horizon { text } else { format!("Noon {text}") };
-        if on_horizon {
-            ui.c.fill_circle(Point::new(x, horizon), 2.4, GOLD);
-        } else {
-            let peak = y_of(day.noon_alt as f32);
-            ui.c.line(Point::new(x, peak - 5.0), Point::new(x, peak - 1.0), Color::white(0.6), 1.0);
+    // The next moment may be tomorrow's (first light, after dusk): its time then.
+    let next_i = sun.next.and_then(|(m, _)| Moment::ALL.iter().position(|&x| x == m));
+    let slot_w = r.w / SLOTS.len() as f32;
+    for (i, moment) in Moment::ALL.iter().enumerate() {
+        let c = point(SLOTS[i]);
+        let is_next = next_i == Some(i);
+        let t = match sun.next {
+            Some((_, at)) if is_next => Some(at),
+            _ => sun.today[i],
+        };
+        // One that doesn't happen today reads as gone.
+        let past = !is_next && t.is_none_or(|t| t <= now);
+        if !is_next {
+            ui.c.fill_circle(c, DOT_R, if past { PAST_DOT } else { LATER_DOT });
         }
-        let style = if on_horizon { TextStyle::caption().tabular() } else { soft.clone().tabular() };
-        let tw = ui.c.measure(&text, &style, 120.0).0.ceil();
-        let lx = (x - tw / 2.0).clamp(r.x + 8.0, r.right() - 8.0 - tw);
-        if taken.iter().all(|&(a, b)| lx + tw + 6.0 < a || lx > b + 6.0) {
-            taken.push((lx, lx + tw));
-            ui.c.text(&text, Rect::new(lx, label_y, tw + 2.0, 15.0), &style);
+        let (name_c, time_c) = match (is_next, past) {
+            (true, _) => (accent, palette::TEXT),
+            (false, true) => (PAST_TEXT, PAST_TEXT),
+            (false, false) => (palette::TEXT_DIM, palette::TEXT),
+        };
+        let weight = if is_next { Weight::Semibold } else { Weight::Regular };
+        let x0 = r.x + SLOTS[i] * r.w - slot_w / 2.0;
+        let name_style = TextStyle::caption().weight(weight).color(name_c).center();
+        let mut name = moment.name();
+        // A narrow island has no room for the longer two.
+        if ui.c.measure(name, &name_style, 200.0).0 > slot_w {
+            name = match moment {
+                Moment::FirstLight => "Dawn",
+                Moment::LastLight => "Dusk",
+                _ => name,
+            };
         }
+        ui.c.text(name, Rect::new(x0, r.y + LABEL_Y, slot_w, 14.0), &name_style);
+        let time = t.map_or_else(|| "\u{2014}".to_string(), |t| clock(st, t, off));
+        ui.c.text(&time, Rect::new(x0, r.y + TIME_Y, slot_w, 16.0), &TextStyle::footnote().weight(weight).tabular().color(time_c).center());
     }
 
-    // Where the sun is now, or the moon once it's down.
-    let m = Point::new(x0 + w * t_now, y_of(alt));
-    if f64::from(alt) >= HORIZON {
-        ui.c.fill_circle(m, 10.0, art::SUN.with_alpha(0.18));
-        ui.c.fill_circle(m, 7.5, art::SUN.with_alpha(0.22));
-        ui.c.fill_circle(m, 5.0, art::SUN);
+    // Where the day stands: the sun while it's up, else the moon.
+    let m = point(here);
+    if sky::altitude(p.lat, p.lng, now) >= HORIZON {
+        ui.c.fill_circle(m, SUN_HALO, art::SUN.with_alpha(0.22));
+        ui.c.fill_circle(m, SUN_R, art::SUN);
     } else {
-        ui.c.fill_circle(m, 9.0, art::MOONLIGHT.with_alpha(0.14));
-        art::moon(ui.c, m, 5.5, moon.phase as f32, p.lat < 0.0);
+        ui.c.fill_circle(m, MOON_R, MOON.with_alpha(0.22));
+        ui.c.icon(Icon::Moon, Rect::from_center(m, MOON_ICON, MOON_ICON), MOON);
     }
+    // The next one's ring goes over the sun, which arrives in it.
+    if let Some(i) = next_i {
+        let c = point(SLOTS[i]);
+        ui.c.stroke_circle(c, NEXT_RING, accent, 1.5);
+        if (c.x - m.x).abs() > NEXT_RING {
+            ui.c.fill_circle(c, NEXT_DOT, accent);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- forecast
+
+/// The next hours and seven days, in place of the arc.
+fn forecast_view(ui: &mut Ui, st: &mut AppState, area: Rect) {
+    hours(ui, st, Rect::new(area.x, area.y, area.w, HOURS_H));
+    days(ui, st, Rect::new(area.x, area.y + HOURS_H + GAP, area.w, DAYS_H));
+    footer(ui, st, Rect::new(area.x, area.bottom() - PILL_SMALL, area.w, PILL_SMALL));
 }
 
 /// The scroll of strip `k` in `r`, holding `content` wide: wheel and finger.
@@ -452,10 +599,10 @@ fn hours(ui: &mut Ui, st: &mut AppState, r: Rect) {
         let label = if i == 0 { "Now".to_string() } else { hour_label(st, h.at, off) };
         ui.c.text(&label, Rect::new(cell.x, cell.y + 3.0, cell.w, 14.0), &TextStyle::caption().color(palette::TEXT_DIM).tabular().center());
         let night = sky::altitude(p.lat, p.lng, h.at + 1800) < HORIZON;
-        art::sky(ui.c, Sky::of(h.code), night, Point::new(cell.x + cell.w / 2.0, cell.y + 27.0), 20.0);
-        ui.c.text(&units.degrees(h.temp), Rect::new(cell.x, cell.y + 37.0, cell.w, 15.0), &TextStyle::footnote().weight(Weight::Semibold).tabular().center());
+        art::sky(ui.c, Sky::of(h.code), night, Point::new(cell.x + cell.w / 2.0, cell.y + 25.0), 19.0);
+        ui.c.text(&units.degrees(h.temp), Rect::new(cell.x, cell.y + 34.0, cell.w, 15.0), &TextStyle::footnote().weight(Weight::Semibold).tabular().center());
         if let Some(c) = chance(h.chance) {
-            ui.c.text(&c, Rect::new(cell.x, cell.y + 50.0, cell.w, 13.0), &TextStyle::caption().color(art::RAIN).center());
+            ui.c.text(&c, Rect::new(cell.x, cell.y + 47.0, cell.w, 13.0), &TextStyle::caption().color(art::RAIN).center());
         }
     }
     ui.c.unclip();
@@ -514,11 +661,11 @@ fn age(st: &AppState) -> Option<String> {
     Some(if offline { format!("Offline, updated {ago}") } else { format!("Updated {ago}") })
 }
 
-/// Change place; wind, humidity and UV (or the forecast's age); the credit.
+/// Back to the arc; wind, humidity and UV (or the forecast's age); the credit.
 fn footer(ui: &mut Ui, st: &mut AppState, r: Rect) {
-    let w = ui.pill_width("Change place", false, true);
-    if ui.pill(wid("weather.change"), Rect::new(r.x, r.y, w, PILL_SMALL), "Change place", None, PillStyle::Utility).clicked {
-        open_picker(st);
+    let w = ui.pill_width("Back", false, true);
+    if ui.pill(wid("weather.back"), Rect::new(r.x, r.y, w, PILL_SMALL), "Back", None, PillStyle::Utility).clicked {
+        st.weather.forecast_open = false;
     }
     // The provider's credit, beside its data.
     let cs = TextStyle::caption();
@@ -601,6 +748,7 @@ fn no_place(ui: &mut Ui, st: &mut AppState, area: Rect) {
 
 fn open_picker(st: &mut AppState) {
     st.weather.picking = true;
+    st.weather.forecast_open = false;
     st.weather.query.clear();
     st.weather.typed = Default::default();
     st.weather.asked.clear();
@@ -711,27 +859,52 @@ mod tests {
     use super::*;
 
     #[test]
-    fn counts_down_to_the_sun() {
-        assert_eq!(countdown(SunEvent::Sunrise, 5 * 3600 + 58 * 60 + 12), "Sunrise in 5:58:12");
-        assert_eq!(countdown(SunEvent::Sunset, 59), "Sunset in 0:00:59");
-        assert_eq!(countdown(SunEvent::Sunrise, 23 * DAY_S + 100), "Sunrise in 23 days");
-        assert_eq!(countdown(SunEvent::Sunset, -3), "Sunset in 0:00:00");
+    fn counts_down_in_hours_minutes_and_seconds() {
+        assert_eq!(countdown(8 * 60), "00:08:00");
+        assert_eq!(countdown(2 * 3600 + 37 * 60 + 27), "02:37:27");
+        assert_eq!(countdown(-3), "00:00:00");
     }
 
     #[test]
-    fn says_the_day_and_its_change() {
-        assert_eq!(length(7 * 3600 + 42 * 60), "7 h 42 m");
-        assert_eq!(change(72), "+1 m 12 s");
-        assert_eq!(change(-42), "\u{2212}42 s");
+    fn says_the_days_length_and_the_places_clock() {
+        assert_eq!(day_length(DayKind::Normal, 7 * 3600 + 42 * 60), "Day 7 h 42 m");
+        assert_eq!(day_length(DayKind::PolarNight, 0), "Polar night");
+        assert_eq!(zone_label(18_000), "UTC+5");
+        assert_eq!(zone_label(19_800), "UTC+5:30");
+        assert_eq!(zone_label(-10_800), "UTC\u{2212}3");
     }
 
     #[test]
-    fn the_sky_darkens_as_the_sun_goes() {
-        let bright = |a: f32| {
-            let (t, b) = sky_colors(a);
-            t.r + t.g + t.b + b.r + b.g + b.b
-        };
-        assert!(bright(30.0) > bright(-7.0));
-        assert!(bright(-7.0) > bright(-30.0));
+    fn the_day_runs_along_the_arc_through_each_dot() {
+        let mid = 1_000_000;
+        let at = [430, 480, 720, 960, 1010].map(|m| Some(mid + m * 60));
+        let pos = |min: i64| day_pos(mid + min * 60, mid, at);
+        assert_eq!(pos(0), 0.0, "midnight: the left end");
+        assert_eq!(pos(480), SLOTS[1], "sunrise on its dot");
+        assert_eq!(pos(1010), SLOTS[4], "last light on its dot");
+        assert_eq!(pos(24 * 60), 1.0, "the next midnight: the right end");
+        assert!((pos((480 + 720) / 2) - 0.4).abs() < 0.002, "halfway between two is halfway between their dots");
+        // It only ever moves on, also with moments missing (a polar day) or
+        // one after midnight.
+        let polar = [None, None, Some(mid + 720 * 60), None, None];
+        let late = [200, 260, 800, 1430, 1500].map(|m| Some(mid + m * 60));
+        for marks in [at, polar, late] {
+            let mut last = -1.0;
+            for m in 0..24 * 60 {
+                let p = day_pos(mid + m * 60, mid, marks);
+                assert!(p >= last && (0.0..=1.0).contains(&p), "{m} min: {p}");
+                last = p;
+            }
+        }
+        assert_eq!(day_pos(mid + 720 * 60, mid, polar), SLOTS[2]);
+    }
+
+    #[test]
+    fn a_narrow_island_keeps_room_for_every_moment_on_the_arc() {
+        assert_eq!(left_width(584.0), LEFT_W);
+        let w = 444.0;
+        let left = left_width(w);
+        assert!(left < LEFT_W && left >= LEFT_MIN);
+        assert!((w - left - COL_GAP) / 5.0 >= SLOT_MIN - 2.0, "{left}");
     }
 }
