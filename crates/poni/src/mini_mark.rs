@@ -238,7 +238,10 @@ mod tests {
         let mut st = state(Theme::Classic);
         st.settings.idle_style = IdleStyle::Hidden;
         settle(&mut st, Mini::Usb, 1.0, false);
-        assert_eq!(activities::geom(&Mode::Mini, &st).h, 30.0);
+        for (size, h) in [(ClosedSize::Compact, 30.0), (ClosedSize::Mac, 36.0)] {
+            st.settings.closed_size = size;
+            assert_eq!(activities::geom(&Mode::Mini, &st).h, h);
+        }
     }
 
     #[test]

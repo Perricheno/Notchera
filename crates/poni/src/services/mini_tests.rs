@@ -3,6 +3,7 @@
 
 use super::*;
 use std::sync::mpsc::RecvTimeoutError;
+use std::time::Duration;
 
 const NONE: MiniSettings = MiniSettings { copied: false, opened: false, screenshot: false, downloaded: false, usb: false, layout: false, caps: false };
 

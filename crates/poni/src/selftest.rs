@@ -895,25 +895,6 @@ enum MiniPicture {
 }
 
 impl MiniPicture {
-    const ALL: [Self; 16] = [
-        Self::Text,
-        Self::Picture,
-        Self::Link,
-        Self::Files,
-        Self::Opened,
-        Self::Screenshot,
-        Self::Downloaded,
-        Self::LongName,
-        Self::Usb,
-        Self::Layout,
-        Self::CapsOn,
-        Self::CapsOff,
-        Self::Pop,
-        Self::Still,
-        Self::Music,
-        Self::Hidden,
-    ];
-
     fn name(self) -> &'static str {
         match self {
             Self::Text => "mini-copied-text",

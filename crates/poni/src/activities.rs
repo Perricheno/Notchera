@@ -301,9 +301,10 @@ pub(crate) fn pick_accent(settings: &poni_core::settings::Settings, theme: Color
 fn closed_sized(m: &Mode, st: &AppState, g: Geom) -> Geom {
     let applies = match m {
         Mode::Idle => st.settings.idle_style != IdleStyle::Hidden && !crate::pill::diorama::shows(st),
-        // A commit's picture is one of the closed island's own, as is a
-        // mini notice.
-        Mode::Activity(_) | Mode::Code | Mode::Mini => true,
+        // A commit's picture is one of the closed island's own.
+        Mode::Activity(_) | Mode::Code => true,
+        // As high as what rests there, that picture too.
+        Mode::Mini => resting_mode(st) != Mode::Idle || !crate::pill::diorama::shows(st),
         _ => false,
     };
     let Some((w, h, r)) = closed_least(st).filter(|_| applies) else { return g };

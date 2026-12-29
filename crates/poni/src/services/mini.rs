@@ -21,7 +21,7 @@ use poni_core::mini::{self as core, Apps, Arriving, Change, Copied, Keys, Mini, 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 use windows::core::{w, HSTRING};
 use windows::Win32::Foundation::{BOOL, HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Globalization::LCIDToLocaleName;
