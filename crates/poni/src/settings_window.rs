@@ -386,6 +386,7 @@ pub enum Key {
     CaffeineDayLimit,
     CaffeineRemind,
     AiNotices,
+    AiWorking,
     AiNear,
     SettingsFile,
     DataFolder,
@@ -808,6 +809,10 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             if u.notices {
                 rows.push(item(Key::AiNear, "Close to the limit at", None, Ctl::Stepper(format!("{} %", st.usage_near_pct()))));
             }
+            // The Mac app has no watcher for it.
+            if cfg!(windows) {
+                rows.push(switch(Key::AiWorking, "Who is working now", Some("Claude's and Codex's marks on the closed island while they work"), u.working));
+            }
             vec![Block::Group(None, rows), Block::Note("Services and keys are on the AI tab.")]
         }
         Section::Caffeine => {
@@ -1058,6 +1063,7 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
         Key::CaffeineDayLimit => s.caffeine.day_limit_mg = step_mg(s.caffeine.sane().day_limit_mg, step, DAY_LIMIT_MG),
         Key::CaffeineRemind => s.caffeine.remind = !s.caffeine.remind,
         Key::AiNotices => s.usage.notices = !s.usage.notices,
+        Key::AiWorking => s.usage.working = !s.usage.working,
         Key::AiNear => s.usage.near_pct = (s.usage.near_pct as i32 + step * 5).clamp(50, 95) as u8,
         Key::SettingsFile => {
             st.cmd(Command::OpenPath(crate::paths::settings_path().to_string_lossy().into_owned()));

@@ -490,6 +490,9 @@ pub struct App {
     sysmon_rest: poni_core::sysmon::Rest,
     /// What the AI tab's worker was last told (`set_usage_watch`).
     usage_watch: services::usage::Watch,
+    /// Who is working now: its watcher while it is on, and which one that is.
+    agent_watch: Option<services::agent_activity::AgentWatch>,
+    agent_generation: u32,
     /// Show over games: the game's frames, counted while the readout shows.
     frames: Option<services::frames::Frames>,
     /// The process whose frames count (the full-screen app).
@@ -743,6 +746,8 @@ impl App {
             sysmon_on: false,
             sysmon_rest: poni_core::sysmon::Rest::default(),
             usage_watch: services::usage::Watch::default(),
+            agent_watch: None,
+            agent_generation: 0,
             frames: None,
             game_pid: None,
             game_peek_until: 0.0,
@@ -1164,10 +1169,19 @@ impl App {
         if self.mode == Mode::Activity(activities::Activity::Download) {
             self.st.page = PageKind::Downloads;
         }
+        // Pressed on the marks of who is working, whatever is beside them: the AI page.
+        if self.on_agent_mark() {
+            self.st.page = PageKind::Ai;
+        }
         self.st.hud = None;
         if !opened {
             self.expand();
         }
+    }
+
+    /// The pointer (or finger) is on the marks of who is working.
+    fn on_agent_mark(&self) -> bool {
+        self.input.mouse.and_then(|p| self.hit_at(p)).is_some_and(|h| h.id == wid(crate::agent_mark::MARK_ID))
     }
 
     fn release_mouse(&mut self) {
@@ -1916,6 +1930,9 @@ impl App {
                 } else if self.mode == Mode::Activity(activities::Activity::Dictation) {
                     // The words and the card's buttons stay under a resting
                     // pointer; a click still opens the page.
+                } else if self.on_agent_mark() && self.st.settings.idle_style != IdleStyle::Hidden {
+                    // Nor from under a pointer on the marks of who is working,
+                    // there to be clicked (the rest of the island opens).
                 } else if self.input.mouse.and_then(|p| self.hit_at(p)).is_some_and(|h| h.id == wid(pill::diorama::BALL_ID)) {
                     // And Diorama's resting pill under a pointer resting on its
                     // glass ball, which is there to be slid.
@@ -2058,6 +2075,7 @@ impl App {
     /// while nobody is at the PC, the notices also on battery saver. Its
     /// thread starts the first time either wants it (`Services::usage_watch`).
     fn set_usage_watch(&mut self) {
+        self.sync_agents();
         // The self-test's scenes show made-up readings: nothing is read.
         let here = !self.locked && !self.display_off && self.selftest.is_none();
         let w = services::usage::Watch {
@@ -2075,6 +2093,25 @@ impl App {
         self.usage_watch = w;
         if let Some(s) = self.services.as_ref() {
             s.usage_watch(w);
+        }
+    }
+
+    /// Who is working now: its watcher runs while the mark is switched on and
+    /// somebody is at the PC. Every frame; it starts or ends only on a change.
+    fn sync_agents(&mut self) {
+        // The self-test shows made-up marks, and says itself whether they move.
+        if self.selftest.is_some() || self.in_selftest {
+            return;
+        }
+        self.st.agents.still = self.animations_off || self.st.power.saver || self.locked || self.display_off || self.fullscreen_on;
+        let on = self.st.settings.usage.working && self.st.ai_usage_on() && !self.locked && !self.display_off;
+        if on == self.agent_watch.is_some() || (on && self.services.is_none()) {
+            return;
+        }
+        self.agent_generation = self.agent_generation.wrapping_add(1);
+        self.agent_watch = if on { services::agent_activity::AgentWatch::start(self.agent_generation, self.sink.clone()) } else { None };
+        if !on {
+            self.st.agents.set(Default::default(), self.st.now);
         }
     }
 
@@ -2214,7 +2251,7 @@ impl App {
             self.peek_game(if self.st.settings.game_peek { "peeks picked" } else { "picked to stay" });
         }
         // The AI tab's heads-up notices: its worker reads every few minutes only while they're on.
-        if before.usage.notices != self.st.settings.usage.notices {
+        if before.usage != self.st.settings.usage {
             self.set_usage_watch();
         }
         // The display the island hangs on, or its width when open (the
@@ -2606,6 +2643,12 @@ impl App {
             AppEvent::Voice(report) => self.on_voice(report),
             AppEvent::Profile(report) => self.on_profile(report),
             AppEvent::Usage(ev) => self.on_usage(ev),
+            // (One from a watcher already ended says nothing.)
+            AppEvent::Agents(from, marks) => {
+                if from == self.agent_generation && self.agent_watch.is_some() {
+                    self.st.agents.set(marks, now);
+                }
+            }
             AppEvent::Download { id, line } => self.download_line(id, line),
             AppEvent::DownloadEnded { id, ok } => self.download_ended(id, ok),
             AppEvent::Log(s) => pinfo!("{s}"),
@@ -3368,7 +3411,7 @@ impl App {
     /// The closed island rests invisible, a strip at the top edge that only
     /// catches the pointer: the Hidden idle look, or stepped aside.
     fn rests_hidden(&self) -> bool {
-        self.mode == Mode::Aside || (self.mode == Mode::Idle && self.st.settings.idle_style == IdleStyle::Hidden)
+        self.mode == Mode::Aside || (self.mode == Mode::Idle && self.st.settings.idle_style == IdleStyle::Hidden && !crate::agent_mark::shows(&self.mode, &self.st))
     }
 
     /// Step aside: where the island rests (what it shows at rest, the clock

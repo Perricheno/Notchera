@@ -698,6 +698,55 @@ fn seed_downloads(st: &mut AppState, scene: Scene) {
     st.downloads = jobs;
 }
 
+/// The marks of who is working (`agent_mark`), on invented states.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AgentPicture {
+    Claude,
+    Codex,
+    Both,
+    Waiting,
+    Finished,
+    /// Three Claude sessions and two of Codex.
+    Several,
+    Music,
+    Timer,
+    /// Windows' animations are off: still marks.
+    Still,
+    /// With the Hidden look: the marks alone.
+    Hidden,
+}
+
+impl AgentPicture {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "agents-claude",
+            Self::Codex => "agents-codex",
+            Self::Both => "agents-both",
+            Self::Waiting => "agents-waiting",
+            Self::Finished => "agents-finished",
+            Self::Several => "agents-several",
+            Self::Music => "agents-music",
+            Self::Timer => "agents-timer",
+            Self::Still => "agents-still",
+            Self::Hidden => "agents-hidden",
+        }
+    }
+
+    fn marks(self) -> poni_core::agent_activity::Marks {
+        use poni_core::agent_activity::{Mark, Marks, State};
+        let one = |state| Some(Mark { state, count: 1 });
+        let (claude, codex) = match self {
+            Self::Claude | Self::Timer => (one(State::Working), None),
+            Self::Codex => (None, one(State::Working)),
+            Self::Waiting => (one(State::Waiting), one(State::Working)),
+            Self::Finished => (one(State::Finished), one(State::Finished)),
+            Self::Several => (Some(Mark { state: State::Working, count: 3 }), Some(Mark { state: State::Working, count: 2 })),
+            Self::Both | Self::Music | Self::Still | Self::Hidden => (one(State::Working), one(State::Working)),
+        };
+        Marks { claude, codex }
+    }
+}
+
 /// The Clipboard page's pictures, all on invented entries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ClipPicture {
@@ -1178,6 +1227,8 @@ enum Scene {
     /// (`pages::usage::picture`): its plans, troubles, nothing found, ...
     Ai(AiPicture),
     Clipboard(ClipPicture),
+    /// Claude's and Codex's marks on the closed island while they work.
+    Agents(AgentPicture),
     /// The AI tab's heads-up notice: Claude Code close to its 5-hour limit.
     AiNotice,
     /// ...and Codex out of it.
@@ -1336,6 +1387,8 @@ fn first_scene() -> usize {
         SCENES.iter().position(|&s| s == Scene::Page(PageKind::Voice)).unwrap_or(0)
     } else if std::env::var("PONI_SELFTEST_ONLY").is_ok_and(|v| v.trim() == "mail") {
         SCENES.iter().position(|&s| s == Scene::MailCard).unwrap_or(0)
+    } else if std::env::var("PONI_SELFTEST_ONLY").is_ok_and(|v| v.trim() == "agents") {
+        SCENES.iter().position(|&s| s == Scene::Agents(AgentPicture::Claude)).unwrap_or(0)
     } else {
         0
     }
@@ -1413,7 +1466,7 @@ const SAMPLE_SCRIPT: &str = "Hi everyone, this one takes two minutes. Today I'll
 Drop any file on the island and it waits on the Shelf. Press the phone button, scan the code, and the file is on your phone. \
 No cable, no account, nothing to install on the phone.\n\nThat's it. Thanks for watching.";
 
-const SCENES: [Scene; 148] = [
+const SCENES: [Scene; 158] = [
     Scene::IdleClock,
     Scene::IdleEyes,
     Scene::Media,
@@ -1568,6 +1621,17 @@ const SCENES: [Scene; 148] = [
     Scene::CaffeineAdd,
     Scene::CaffeineEmpty,
     Scene::CaffeineLate,
+    // Who is working now (PONI_SELFTEST_ONLY=agents starts here).
+    Scene::Agents(AgentPicture::Claude),
+    Scene::Agents(AgentPicture::Codex),
+    Scene::Agents(AgentPicture::Both),
+    Scene::Agents(AgentPicture::Waiting),
+    Scene::Agents(AgentPicture::Finished),
+    Scene::Agents(AgentPicture::Several),
+    Scene::Agents(AgentPicture::Music),
+    Scene::Agents(AgentPicture::Timer),
+    Scene::Agents(AgentPicture::Still),
+    Scene::Agents(AgentPicture::Hidden),
     // Not the Terminal page: drawing it starts a real shell.
     Scene::Page(PageKind::Control),
     Scene::Page(PageKind::ScreenTime),
@@ -1714,6 +1778,7 @@ impl Scene {
             Scene::MailPage => "mail-page-codes".into(),
             Scene::MailPageStore => "mail-page-codes-store".into(),
             Scene::Clipboard(p) => p.name().into(),
+            Scene::Agents(p) => p.name().into(),
             Scene::VoicePageListening => "voice-page-listening".into(),
             Scene::VoiceQuiet => "voice-card-quiet".into(),
             Scene::VoiceListening => "voice-card-listening".into(),
@@ -1830,7 +1895,7 @@ impl Scene {
     }
 
     fn media_playing(self) -> bool {
-        matches!(self, Scene::Media | Scene::MediaTimer | Scene::MediaLyric | Scene::AsideLyric | Scene::AsidePeek | Scene::IslandDrag) || self.expanded()
+        matches!(self, Scene::Media | Scene::MediaTimer | Scene::MediaLyric | Scene::AsideLyric | Scene::AsidePeek | Scene::IslandDrag | Scene::Agents(AgentPicture::Music)) || self.expanded()
     }
 
     /// The island is off the middle of the screen.
@@ -1849,7 +1914,7 @@ impl Scene {
     }
 
     fn timer_running(self) -> bool {
-        matches!(self, Scene::Timer | Scene::MediaTimer) || self.expanded()
+        matches!(self, Scene::Timer | Scene::MediaTimer | Scene::Agents(AgentPicture::Timer)) || self.expanded()
     }
 }
 
@@ -3212,6 +3277,7 @@ impl SelfTest {
         st.settings.idle_style = match scene {
             Scene::IdleEyes => IdleStyle::Eyes,
             Scene::IdleStatus => IdleStyle::Status,
+            Scene::Agents(AgentPicture::Hidden) => IdleStyle::Hidden,
             _ => IdleStyle::Clock,
         };
         if st.settings.theme != self.theme {
@@ -3393,7 +3459,7 @@ impl SelfTest {
         let system = scene.page() == Some(PageKind::System);
         let health = scene.page() == Some(PageKind::Health) || scene == Scene::HealthNotice;
         let meeting = scene.page() == Some(PageKind::Meeting) || scene == Scene::MeetingPill;
-        let ai = scene.page() == Some(PageKind::Ai) || matches!(scene, Scene::AiNotice | Scene::AiNoticeOut);
+        let ai = scene.page() == Some(PageKind::Ai) || matches!(scene, Scene::AiNotice | Scene::AiNoticeOut | Scene::Agents(_));
         // Notifications (on by default, but only in the Store copy: the self-test
         // runs the download): as the Store copy for its page, its notices and
         // the Settings scene with its chip.
@@ -3461,6 +3527,10 @@ impl SelfTest {
             st.app_icons.entry(path.to_string()).or_insert_with(|| Some(sample_icon(rgb)));
         }
         seed_ai(st, scene, now);
+        match scene {
+            Scene::Agents(p) => crate::agent_mark::settle(st, p.marks(), p == AgentPicture::Still),
+            _ => st.agents = Default::default(),
+        }
         seed_clipboard(st, scene);
         if let Some(p) = scene.page() {
             st.page = p;
@@ -3877,7 +3947,8 @@ impl SelfTest {
                 let held = (l.year, l.month, l.day, l.hour, l.minute) == (t.year, t.month, t.day, t.hour, t.minute);
                 checks.push(check("diorama-time", held, format!("the app's clock reads {} {:02}:{:02}, the picture is of {} {:02}:{:02}", l.day_key(), l.hour, l.minute, t.day_key(), t.hour, t.minute)));
             }
-            if picture {
+            // (The marks of who is working lie on the picture: not compared.)
+            if picture && !matches!(scene, Scene::Agents(_)) {
                 let sight = Sight::of(&app.st, rest);
                 let origin = app.selftest_capture_rect();
                 diorama_checks(&frame, app.island_body(), (origin.left, origin.top), scale, &sight, crate::pill::diorama::geom(&app.st), &mut checks);
@@ -3951,6 +4022,21 @@ impl SelfTest {
             let hidden = crate::window::capture_excluded(app.hwnd());
             let wine = under_wine();
             checks.push(check("recording-hidden-from-capture", hidden == can || (wine && !hidden), format!("display affinity: {}, Windows build {build:?}", if hidden { "left out of capture" } else { "in capture" })));
+        }
+        if let Scene::Agents(p) = scene {
+            // Moving or not, the marks never run the frame clock: a step is
+            // a timer's one-shot wake. (A playing song's bars do run it.)
+            if p != AgentPicture::Music {
+                checks.push(check("agents-frame-clock", !wants_frames, format!("the frame clock is {}", if wants_frames { "running" } else { "parked" })));
+            }
+            let at = app.selftest_hit_center(wid(crate::agent_mark::MARK_ID));
+            checks.push(check("agents-shown", at.is_some(), format!("the marks are at {at:?}")));
+            // A real press on them opens the AI page, whatever else shows.
+            if let Some(at) = at.filter(|_| matches!(p, AgentPicture::Both | AgentPicture::Music)) {
+                app.st.page = PageKind::Media;
+                let opened = app.selftest_press(at);
+                checks.push(check("agents-click", opened && app.st.page == PageKind::Ai, format!("opened: {opened}, on page '{}'", app.st.page.key())));
+            }
         }
         if scene.downloader() {
             // The Downloads tab shows once the Downloader is on, not while

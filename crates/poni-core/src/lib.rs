@@ -8,6 +8,7 @@
 //! The one OS call is in `listen`: ending a server's wait for connections.
 
 pub mod addons;
+pub mod agent_activity;
 pub mod agenda;
 pub mod applemusic;
 pub mod artlight;

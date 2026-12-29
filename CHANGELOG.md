@@ -11,6 +11,7 @@
 - **Transfer results:** after a phone transfer the Shelf shows its size, time, average and best speed, and the PC's Wi-Fi band and link rate where Windows says.
 - **Every tab can be hidden** in Settings, add-ons' tabs too; a hidden tab's add-on keeps working.
 - **AI usage** also works from the Claude desktop app's sign-in.
+- **Who is working now** (with AI usage, on Windows): Claude's and Codex's marks on the closed island while they work, with a dot when Claude waits for you and a tick when a turn is done. A click opens the AI tab; a switch in Settings, AI, turns it off.
 
 ## 0.1.0
 
