@@ -439,6 +439,10 @@ pub struct WeatherState {
     pub sun: Option<crate::pages::weather::SunView>,
     /// The next sunrise or sunset to tell about, and when.
     pub sun_due: Option<(i64, Option<poni_core::sky::SunEvent>)>,
+    /// The moment the reminder waits for (its time), and whether it was told.
+    pub remind: Option<(i64, poni_core::sky::Moment, bool)>,
+    /// The hours and days show instead of the arc.
+    pub forecast_open: bool,
     /// No pop-up about rain or snow before this (UTC seconds).
     pub rain_quiet_until: i64,
     /// The strips' scroll (hours, days), and the one a finger holds with

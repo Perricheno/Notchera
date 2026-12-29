@@ -467,7 +467,9 @@ mod pure {
             12030 => "connection aborted",
             12031 => "connection reset",
             12152 => "invalid server response",
-            12157 | 12175 => "secure connection failed",
+            12157 => "secure connection failed",
+            // WinINet's "content decoding failed"; WinHTTP's "secure failure".
+            12175 => "reply could not be decoded",
             12037 | 12038 | 12044 | 12045 => "certificate problem",
             _ => "network error",
         }

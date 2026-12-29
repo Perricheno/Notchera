@@ -145,6 +145,53 @@ pub fn next_event(lat: f64, lng: f64, now: i64) -> Option<(SunEvent, i64)> {
     })
 }
 
+/// The five moments of a day the page follows, in the order they come.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Moment {
+    /// Civil dawn: the sun 6 degrees under, coming up.
+    FirstLight,
+    Sunrise,
+    Noon,
+    Sunset,
+    /// Civil dusk.
+    LastLight,
+}
+
+impl Moment {
+    pub const ALL: [Moment; 5] = [Moment::FirstLight, Moment::Sunrise, Moment::Noon, Moment::Sunset, Moment::LastLight];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Moment::FirstLight => "First light",
+            Moment::Sunrise => "Sunrise",
+            Moment::Noon => "Noon",
+            Moment::Sunset => "Sunset",
+            Moment::LastLight => "Last light",
+        }
+    }
+}
+
+/// The five moments around the solar noon of the date starting at `start`, in
+/// [`Moment::ALL`]'s order, so those that happen are in time order too (a
+/// sunset after midnight stays with its own day). `None` where the sun never
+/// crosses that height: a polar day or night, a white night.
+pub fn moments(lat: f64, lng: f64, start: i64) -> [Option<i64>; 5] {
+    let noon = day(lat, lng, start).noon;
+    let before = |level| crossings(lat, lng, noon - DAY_S / 2, noon, level).iter().rev().find(|c| c.1).map(|c| c.0);
+    let after = |level| crossings(lat, lng, noon, noon + DAY_S / 2, level).iter().find(|c| !c.1).map(|c| c.0);
+    [before(BLUE.0), before(HORIZON), Some(noon), after(HORIZON), after(BLUE.0)]
+}
+
+/// The first of the five moments after `now`, on the place's clock `offset`
+/// seconds east of UTC. There is always one: the sun has a noon every day.
+pub fn next_moment(lat: f64, lng: f64, now: i64, offset: i64) -> Option<(Moment, i64)> {
+    let today = (now + offset).div_euclid(DAY_S) * DAY_S - offset;
+    (-1..=2)
+        .flat_map(|d| Moment::ALL.into_iter().zip(moments(lat, lng, today + d * DAY_S)))
+        .filter_map(|(m, t)| t.filter(|&t| t > now).map(|t| (m, t)))
+        .min_by_key(|&(_, t)| t)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Moon {
     /// Where the month stands: 0 new, 0.25 first quarter, 0.5 full, 0.75 last.
@@ -258,6 +305,29 @@ mod tests {
         assert!(golden[0].0 < d.rise.unwrap() && d.rise.unwrap() < golden[0].1);
         assert!(golden[1].0 < d.set.unwrap() && d.set.unwrap() < golden[1].1);
         assert_eq!(blue[0].1, golden[0].0);
+    }
+
+    #[test]
+    fn the_five_moments_run_in_order() {
+        let start = at(2026, 12, 29, 0, 0) - 5 * 3600;
+        let five = moments(51.13, 71.43, start).map(|t| t.expect("all five in an Astana winter"));
+        assert!(five.windows(2).all(|w| w[0] < w[1]), "{five:?}");
+        assert_eq!(Some(five[1]), day(51.13, 71.43, start).rise);
+        // Each is the next until it passes; after the last, tomorrow's first.
+        assert_eq!(next_moment(51.13, 71.43, five[0] - 1, 5 * 3600), Some((Moment::FirstLight, five[0])));
+        assert_eq!(next_moment(51.13, 71.43, five[2], 5 * 3600), Some((Moment::Sunset, five[3])));
+        let (m, t) = next_moment(51.13, 71.43, five[4], 5 * 3600).unwrap();
+        assert!(m == Moment::FirstLight && t > five[4] + 3600, "{m:?} {t}");
+    }
+
+    #[test]
+    fn a_polar_day_and_night_have_fewer_moments() {
+        // Tromso: in June only noon; in December twilight and noon, no sun.
+        let june = moments(69.65, 18.96, at(2026, 6, 21, 0, 0) - 2 * 3600);
+        assert_eq!(june.map(|t| t.is_some()), [false, false, true, false, false]);
+        let dec = moments(69.65, 18.96, at(2026, 12, 29, 0, 0) - 3600);
+        assert_eq!(dec.map(|t| t.is_some()), [true, false, true, false, true]);
+        assert!(next_moment(69.65, 18.96, at(2026, 6, 21, 12, 0), 2 * 3600).is_some_and(|(m, _)| m == Moment::Noon));
     }
 
     #[test]

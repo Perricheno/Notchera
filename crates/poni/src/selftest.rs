@@ -865,6 +865,8 @@ fn seed_weather(st: &mut AppState, scene: Scene) {
             | Scene::WeatherPolar
             | Scene::WeatherPicker
             | Scene::WeatherIdle
+            | Scene::WeatherForecast
+            | Scene::WeatherLongName
     );
     st.weather = Default::default();
     st.settings.weather = WeatherSettings::default();
@@ -887,6 +889,7 @@ fn seed_weather(st: &mut AppState, scene: Scene) {
         Scene::WeatherNight => ("Astana", "Kazakhstan", 51.1, 71.4, 18_000, at(2026, 12, 29, 23, 40, 18_000), 0, -21.0),
         Scene::WeatherSnow => ("Astana", "Kazakhstan", 51.1, 71.4, 18_000, at(2026, 12, 29, 11, 0, 18_000), 73, -12.0),
         Scene::WeatherRain => ("London", "England", 51.5, -0.1, 3600, at(2027, 4, 14, 18, 55, 3600), 63, 11.0),
+        Scene::WeatherLongName => ("Llanfairpwllgwyngyllgogerychwyrndrobwll", "Wales, United Kingdom", 53.2, -4.2, 3600, at(2027, 6, 21, 23, 30, 3600), 45, 12.0),
         Scene::WeatherPolar => ("Troms\u{f8}", "Norway", 69.6, 19.0, 3600, at(2026, 12, 29, 12, 0, 3600), 3, -4.0),
         _ => ("London", "England", 51.5, -0.1, 3600, at(2027, 6, 15, 14, 30, 3600), 1, 23.0),
     };
@@ -895,6 +898,8 @@ fn seed_weather(st: &mut AppState, scene: Scene) {
     st.settings.weather.place = Some(WeatherPlace { name: name.into(), region: region.into(), lat, lng, offset_min: Some((off / 60) as i32) });
     st.settings.weather.closed_temp = scene == Scene::WeatherIdle;
     st.weather.picking = scene == Scene::WeatherPicker;
+    st.weather.forecast_open = scene == Scene::WeatherForecast;
+    st.settings.weather.remind_before = scene != Scene::WeatherNight;
     if st.weather.picking {
         st.weather.query = "Lond".into();
         st.weather.typed = (st.weather.query.clone(), 0.0);
@@ -1043,7 +1048,11 @@ enum Scene {
     /// ...the place picker with a search's answers.
     WeatherPicker,
     /// The closed island with the temperature beside the clock.
-    WeatherIdle,    /// Show over games: the readout over a game.
+    WeatherIdle,
+    /// The hours and days, in place of the arc.
+    WeatherForecast,
+    /// A very long name, far from the PC's clock, after dusk.
+    WeatherLongName,    /// Show over games: the readout over a game.
     GameStats,
     /// ...before the one-time OK: the frame rate waits, the rest shows.
     GameStatsAllow,
@@ -1335,7 +1344,7 @@ const SAMPLE_SCRIPT: &str = "Hi everyone, this one takes two minutes. Today I'll
 Drop any file on the island and it waits on the Shelf. Press the phone button, scan the code, and the file is on your phone. \
 No cable, no account, nothing to install on the phone.\n\nThat's it. Thanks for watching.";
 
-const SCENES: [Scene; 136] = [
+const SCENES: [Scene; 138] = [
     Scene::IdleClock,
     Scene::IdleEyes,
     Scene::Media,
@@ -1400,7 +1409,9 @@ const SCENES: [Scene; 136] = [
     Scene::WeatherOffline,
     Scene::WeatherNoPlace,
     Scene::WeatherPicker,
-    Scene::WeatherIdle,    Scene::GameStats,
+    Scene::WeatherIdle,
+    Scene::WeatherForecast,
+    Scene::WeatherLongName,    Scene::GameStats,
     Scene::GameStatsAllow,
     Scene::SystemGames,
     Scene::SystemGamesAllow,
@@ -1600,6 +1611,8 @@ impl Scene {
             Scene::WeatherPolar => "page-weather-polar".into(),
             Scene::WeatherPicker => "page-weather-picker".into(),
             Scene::WeatherIdle => "idle-weather".into(),
+            Scene::WeatherForecast => "page-weather-forecast".into(),
+            Scene::WeatherLongName => "page-weather-long-name".into(),
             Scene::MessageNotice => "message-notice".into(),
             Scene::MessageHidden => "message-hidden-notice".into(),
             Scene::NotifyAsk => "page-notifications-ask".into(),
@@ -1662,7 +1675,7 @@ impl Scene {
             | Scene::SystemPowerEstimate => Some(PageKind::System),
             Scene::AddonsDownloading | Scene::AddonsOn | Scene::AddonsOffline | Scene::AddonsFailed => Some(PageKind::Addons),
             Scene::JaOffer | Scene::JaGetting => Some(PageKind::Media),
-            Scene::WeatherNight | Scene::WeatherSnow | Scene::WeatherRain | Scene::WeatherNoPlace | Scene::WeatherOffline | Scene::WeatherPolar | Scene::WeatherPicker => Some(PageKind::Weather),
+            Scene::WeatherNight | Scene::WeatherSnow | Scene::WeatherRain | Scene::WeatherNoPlace | Scene::WeatherOffline | Scene::WeatherPolar | Scene::WeatherPicker | Scene::WeatherForecast | Scene::WeatherLongName => Some(PageKind::Weather),
             Scene::ScriptReading | Scene::ScriptRecorder => Some(PageKind::Script),
             Scene::RecordLive => Some(PageKind::Record),
             Scene::AddonsRecorder | Scene::AddonsDownloader => Some(PageKind::Addons),

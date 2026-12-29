@@ -349,6 +349,11 @@ pub struct WeatherSettings {
     /// Pop-ups, both off until asked for.
     pub notify_rain: bool,
     pub notify_sun: bool,
+    /// A pop-up 10 minutes before each of the page's five moments, off until
+    /// asked for.
+    pub remind_before: bool,
+    /// Those pop-ups and sunrise and sunset's make no sound (else a tone).
+    pub silent: bool,
     /// The temperature on the closed island.
     pub closed_temp: bool,
 }

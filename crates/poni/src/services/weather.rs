@@ -66,16 +66,21 @@ fn spawn(sink: EventSink, work: impl FnOnce() -> AppEvent + Send + 'static, fail
     }
 }
 
+/// What the lookups offer to take compressed: gzip only. Windows' HttpClient
+/// offers `deflate` as well on its own, api.open-meteo.com then picks it, and
+/// Windows can't decode the (correct, zlib-wrapped) reply: every forecast
+/// failed with 0x80072F8F, which reads as a failed secure connection.
+const ENCODING: [(&str, &str); 1] = [("Accept-Encoding", "gzip")];
+
 /// The body of a reply. The URL carries the place, so errors never repeat it.
 fn get(url: &str) -> Result<String, String> {
     let client = Client::private(USER_AGENT).map_err(|e| e.to_string())?;
-    let resp = client.get(url, TIMEOUT).map_err(|e| e.to_string())?;
+    let resp = client.get_with_headers(url, &ENCODING, TIMEOUT).map_err(|e| e.to_string())?;
     match resp.status {
         200 => Ok(resp.body),
         s => Err(format!("HTTP {s}")),
     }
 }
-
 /// The forecast for a point (already rounded); the answer is `AppEvent::Forecast`.
 pub fn forecast(lat: f64, lng: f64, now: i64, sink: EventSink) {
     let work = move || {
@@ -118,4 +123,55 @@ pub fn name_place(lat: f64, lng: f64, sink: EventSink) {
         AppEvent::PlaceName { lat, lng, city: best }
     };
     spawn(sink, work, AppEvent::PlaceName { lat, lng, city: None });
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    /// In a process of its own: late in the whole suite, earlier tests have
+    /// left the apartment and unloaded Windows' HTTP from under windows-rs'
+    /// cached factories.
+    #[test]
+    fn a_lookup_offers_gzip_and_never_deflate() {
+        let run = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .args(["services::weather::tests::the_lookup_on_the_wire", "--exact", "--ignored"])
+            .status()
+            .expect("the run");
+        assert!(run.success(), "{run}");
+    }
+
+    #[test]
+    #[ignore = "run by the test above"]
+    fn the_lookup_on_the_wire() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("its address").port();
+        let server = std::thread::spawn(move || {
+            let (mut c, _) = listener.accept().expect("a connection");
+            let (mut head, mut chunk) = (Vec::new(), [0u8; 4096]);
+            while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = c.read(&mut chunk).expect("a request");
+                assert!(n > 0, "closed early");
+                head.extend_from_slice(&chunk[..n]);
+            }
+            let _ = c.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nok");
+            String::from_utf8_lossy(&head).to_ascii_lowercase()
+        });
+        let _com = MtaGuard::new();
+        assert_eq!(get(&format!("http://127.0.0.1:{port}/")).as_deref(), Ok("ok"));
+        let head = server.join().expect("the request");
+        let offered = head.lines().find(|l| l.starts_with("accept-encoding:")).expect("an Accept-Encoding");
+        assert_eq!(offered.trim(), "accept-encoding: gzip");
+    }
+
+    /// Against the real service (a public city), by hand.
+    #[test]
+    #[ignore = "goes online"]
+    fn fetches_a_real_forecast() {
+        let _com = MtaGuard::new();
+        let body = get(&openmeteo::forecast_url(51.5, -0.1)).expect("a reply");
+        let f = openmeteo::parse_forecast(&body, 0).expect("a forecast");
+        assert!(!f.days.is_empty() && !f.hours.is_empty());
+    }
 }
