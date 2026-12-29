@@ -5,7 +5,7 @@
 //! dim, the way the Music page shows lyrics. The reader moves a line at a
 //! time at the pace in words a minute (`poni_core::script`). Between lines
 //! nothing redraws: the app's wake timer brings the next line, which glides
-//! up in about a third of a second.
+//! up in about half a second.
 //!
 //! While a reading is under way the island stays open. Click the script to
 //! steer it from the keyboard (Space pauses, ←/→ go back or on a line, ↑/↓
@@ -38,8 +38,11 @@ const ROW_GAP: f32 = 4.0;
 /// The line to say sits one row down, so the line before it shows above.
 const ANCHOR_ROWS: f32 = 1.0;
 const EDGE_FADE: f32 = 18.0;
-/// Glide between lines (critically damped, as the lyrics).
-const OMEGA: f32 = 12.0;
+/// Glide between lines (critically damped, as the lyrics, a little softer).
+const OMEGA: f32 = 9.0;
+/// A longer jump (a click far away, back to the start) opens this many lines
+/// from its end instead of running through all of them.
+const JUMP_LINES: f32 = 2.0;
 /// The controls under the script.
 const BAR_GAP: f32 = 10.0;
 const READ_MIN_W: f32 = 108.0;
@@ -106,10 +109,30 @@ impl Cache {
             self.widths.clear();
         }
         self.key = key;
+        // New line breaks: the old place in lines means nothing here.
+        self.last_t = None;
         let st = read_style();
         let widths = &mut self.widths;
         let c = &mut *ui.c;
         self.lines = model::wrap(text, width, |w| *widths.entry(w.to_string()).or_insert_with(|| c.measure(w, &st, f32::MAX).0));
+    }
+
+    /// Move the shown place toward line `target`; true once it rests there.
+    /// The page sleeps between lines, so a long gap since the last frame is
+    /// the usual case and must not end the glide before it starts: only a new
+    /// script or new line breaks (`last_t` is `None`) land at once.
+    fn glide(&mut self, now: f64, target: f32) -> bool {
+        let Some(last) = self.last_t.replace(now) else {
+            (self.pos, self.vel) = (target, 0.0);
+            return true;
+        };
+        let off = self.pos - target;
+        if off.abs() > JUMP_LINES + 1.0 {
+            (self.pos, self.vel) = (target + JUMP_LINES * off.signum(), 0.0);
+        }
+        let dt = step_dt((now - last).clamp(0.0, 0.25) as f32, self.vel, self.pos, target);
+        follow(&mut self.pos, &mut self.vel, target, OMEGA, dt);
+        settle(&mut self.pos, &mut self.vel, target, 0.004, 0.02)
     }
 }
 
@@ -244,17 +267,7 @@ fn draw_reading(ui: &mut Ui, st: &mut AppState, area: Rect, cache: &mut Cache) {
 
     // Glide to the line to say.
     let cur = st.script.line(&lines);
-    let target = cur as f32;
-    let gap = cache.last_t.map_or(f64::INFINITY, |t| now - t);
-    cache.last_t = Some(now);
-    if !(0.0..=0.5).contains(&gap) || (cache.pos - target).abs() > 3.0 {
-        // Resumed after a while or a long jump: land without a long slide.
-        cache.pos = target;
-        cache.vel = 0.0;
-    }
-    let dt = step_dt(gap.clamp(0.0, 0.25) as f32, cache.vel, cache.pos, target);
-    follow(&mut cache.pos, &mut cache.vel, target, OMEGA, dt);
-    let settled = settle(&mut cache.pos, &mut cache.vel, target, 0.004, 0.02);
+    let settled = cache.glide(now, cur as f32);
     if !settled {
         ui.request_anim();
     }
@@ -440,4 +453,45 @@ fn draw_drop_hint(ui: &mut Ui, area: Rect) {
 fn smoothstep(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Frames at 60 a second until the glide rests: every place shown.
+    fn run(c: &mut Cache, from: f64, target: f32) -> Vec<f32> {
+        let mut shown = Vec::new();
+        for i in 0..240 {
+            let done = c.glide(from + f64::from(i) / 60.0, target);
+            shown.push(c.pos);
+            if done {
+                break;
+            }
+        }
+        shown
+    }
+
+    #[test]
+    fn a_line_glides_in_after_the_page_slept_since_the_last_one() {
+        let mut c = Cache::default();
+        assert!(c.glide(0.0, 4.0), "a new script opens on its line");
+        // Each line stays for seconds with nothing drawn, every time.
+        for (n, at) in [(5.0, 3.0), (6.0, 6.0), (7.0, 60.0)] {
+            let shown = run(&mut c, at, n);
+            assert!(shown[0] < n - 0.95, "the first frame barely moves: {}", shown[0]);
+            assert!((20..60).contains(&shown.len()), "about half a second, not {} frames", shown.len());
+            assert!(shown.windows(2).all(|w| w[1] >= w[0] && w[1] - w[0] < 0.1), "no jumps on the way");
+            assert_eq!(c.pos, n);
+        }
+    }
+
+    #[test]
+    fn a_far_jump_opens_near_its_end_and_still_glides() {
+        let mut c = Cache::default();
+        c.glide(0.0, 40.0);
+        let shown = run(&mut c, 5.0, 0.0);
+        assert!((1.8..=2.0).contains(&shown[0]) && shown.len() > 20);
+        assert_eq!(c.pos, 0.0);
+    }
 }
