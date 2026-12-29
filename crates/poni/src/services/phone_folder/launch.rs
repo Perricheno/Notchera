@@ -395,9 +395,12 @@ mod tests {
         let mut permissions = std::fs::metadata(&file).unwrap().permissions();
         permissions.set_readonly(true);
         std::fs::set_permissions(&file, permissions).unwrap();
-        // A folder of this user's is not one Administrators made.
-        sweep(&root, owned_by_administrators);
-        assert!(old.exists());
+        // A folder of this user's is not one Administrators made. (Run
+        // elevated, as on GitHub's machines, what we make is theirs.)
+        if !owned_by_administrators(&old) {
+            sweep(&root, owned_by_administrators);
+            assert!(old.exists());
+        }
         let running = hold(&held, 0x0001, 3).unwrap();
         sweep(&root, |_| true);
         assert!(!old.exists(), "swept");

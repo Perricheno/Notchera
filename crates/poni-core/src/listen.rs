@@ -55,8 +55,9 @@ impl Listener {
 
 impl Drop for Listener {
     fn drop(&mut self) {
-        if *self.open.get_mut() {
-            // Still open, so this is the one and only close.
+        if *self.open.get_mut() || cfg!(not(windows)) {
+            // Still open (`close` closes it on Windows only), so this is the
+            // one and only close.
             unsafe { ManuallyDrop::drop(&mut self.socket) };
         }
     }
@@ -99,6 +100,9 @@ mod tests {
         listener.close();
         assert!(rx.recv_timeout(Duration::from_secs(5)).expect("accept still waiting"));
         assert!(listener.accept().is_none());
-        TcpListener::bind(addr).expect("the port is free again");
+        // Elsewhere `close` only wakes the wait: the socket goes with the listener.
+        if cfg!(windows) {
+            TcpListener::bind(addr).expect("the port is free again");
+        }
     }
 }
