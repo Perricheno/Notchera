@@ -21,8 +21,10 @@
 //!   can't be told from a command that runs; only its question tool shows.
 //!
 //! Only kinds, ids, flags and times are taken from a row. Text is looked at
-//! for a few fixed words the tools write themselves and never kept.
+//! for a few fixed words the tools write themselves and never kept. (What an
+//! agent is doing is read by [`crate::agent_live`], only while a page shows it.)
 
+use crate::agent_live::Feed;
 use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::Deserialize;
 use std::fmt;
@@ -270,7 +272,7 @@ struct Payload {
     call_id: Peek,
 }
 
-fn id(s: &str) -> u64 {
+pub(crate) fn id(s: &str) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     s.hash(&mut h);
     h.finish()
@@ -346,7 +348,7 @@ fn codex(r: &Row) -> Vec<Event> {
 }
 
 /// "2026-12-29T03:04:05.678Z" as Unix seconds.
-fn unix_time(s: &str) -> Option<f64> {
+pub(crate) fn unix_time(s: &str) -> Option<f64> {
     let b = s.as_bytes();
     if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' || !s.ends_with('Z') {
         return None;
@@ -435,13 +437,15 @@ pub struct Track {
     ended: Option<f64>,
     /// A turn's start or end was seen: the rows between are placed.
     placed: bool,
+    /// When the open turn began; false: before that, its start wasn't read.
+    began: Option<(f64, bool)>,
 }
 
 impl Track {
     pub fn apply(&mut self, kind: Kind, at: f64, ev: Event) {
         self.last = self.last.max(at);
         match ev {
-            Event::Start => *self = Track { open: true, last: self.last, placed: true, ..Track::default() },
+            Event::Start => *self = Track { open: true, last: self.last, placed: true, began: Some((at, true)), ..Track::default() },
             Event::End => *self = Track { ended: Some(at), last: self.last, placed: true, ..Track::default() },
             Event::Stopped => *self = Track { last: self.last, placed: true, ..Track::default() },
             Event::Work | Event::Call { .. } | Event::Return(_) => {
@@ -449,6 +453,9 @@ impl Track {
                 // to that end. Claude's rows after one are a new turn (one
                 // it was woken for has no prompt of its own).
                 if kind != Kind::Codex || !self.placed {
+                    if !self.open {
+                        self.began = Some((at, self.placed));
+                    }
                     self.open = true;
                     self.ended = None;
                 }
@@ -480,6 +487,15 @@ impl Track {
     pub fn last(&self) -> f64 {
         self.last
     }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// When the open turn began, and whether that is its true start.
+    pub fn began(&self) -> Option<(f64, bool)> {
+        self.began.filter(|_| self.open)
+    }
 }
 
 /// How much of a log's end is read first, and at most: tool results can put
@@ -494,11 +510,13 @@ pub struct Follow {
     at: u64,
     begun: bool,
     pub track: Track,
+    /// Its actions, kept only while a page shows them ([`Follow::detail`]).
+    pub feed: Option<Feed>,
 }
 
 impl Follow {
     pub fn new(kind: Kind) -> Self {
-        Self { kind, at: 0, begun: false, track: Track::default() }
+        Self { kind, at: 0, begun: false, track: Track::default(), feed: None }
     }
 
     /// Read what's new in `f`, `len` bytes long. A row still being written
@@ -514,9 +532,28 @@ impl Follow {
         self.begun = true;
         for tail in TAILS {
             self.track = Track::default();
+            self.feed = self.feed.take().map(|_| Feed::default());
             let from = len.saturating_sub(tail);
             self.read(f, from, len, from > 0)?;
             if self.track.placed || from == 0 {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Start keeping what the agent does: reads back what was already read,
+    /// just enough to fill the list.
+    pub fn detail(&mut self, f: &mut (impl Read + Seek)) -> io::Result<()> {
+        let (track, at) = (self.track.clone(), self.at);
+        for tail in [64 << 10].into_iter().chain(TAILS) {
+            self.feed = Some(Feed::default());
+            let from = at.saturating_sub(tail);
+            let read = self.read(f, from, at, from > 0);
+            // Its place and state are known: only the actions are new.
+            (self.track, self.at) = (track.clone(), at);
+            read?;
+            if from == 0 || self.feed.as_ref().is_some_and(Feed::full) {
                 break;
             }
         }
@@ -531,7 +568,11 @@ impl Follow {
         let start = if inside { buf.iter().position(|b| *b == b'\n').map_or(buf.len(), |i| i + 1) } else { 0 };
         let end = buf.iter().rposition(|b| *b == b'\n').map_or(start, |i| i + 1).max(start);
         for line in buf[start..end].split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
-            if let Some((at, events)) = row(self.kind, line) {
+            let said = row(self.kind, line);
+            if let Some(feed) = &mut self.feed {
+                feed.line(self.kind, line, said.as_ref());
+            }
+            if let Some((at, events)) = said {
                 for ev in events {
                     self.track.apply(self.kind, at, ev);
                 }
@@ -557,7 +598,7 @@ pub enum Live {
 }
 
 /// One session as it stands: its state, and when that may change by itself.
-fn sight(main: Option<&Track>, subs: &[&Track], live: Live, now: f64) -> (Option<State>, Option<f64>) {
+pub(crate) fn sight(main: Option<&Track>, subs: &[&Track], live: Live, now: f64) -> (Option<State>, Option<f64>) {
     let status = match live {
         Live::Own(s) => s,
         _ => Status::Unknown,

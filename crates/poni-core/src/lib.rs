@@ -9,6 +9,8 @@
 
 pub mod addons;
 pub mod agent_activity;
+pub mod agent_live;
+pub mod agent_words;
 pub mod agenda;
 pub mod applemusic;
 pub mod artlight;

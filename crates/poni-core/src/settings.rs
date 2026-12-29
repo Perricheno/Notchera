@@ -291,11 +291,13 @@ pub struct UsageSettings {
     pub first: String,
     /// Who is working now on the closed island: Claude Code's and Codex's marks.
     pub working: bool,
+    /// What each agent is doing, on the AI tab while it is open.
+    pub live: bool,
 }
 
 impl Default for UsageSettings {
     fn default() -> Self {
-        Self { hidden: Vec::new(), added: Vec::new(), notices: false, near_pct: 80, first: String::new(), working: true }
+        Self { hidden: Vec::new(), added: Vec::new(), notices: false, near_pct: 80, first: String::new(), working: true, live: true }
     }
 }
 
@@ -886,7 +888,7 @@ mod tests {
     #[test]
     fn the_ai_tab_hides_nothing_and_keeps_notices_off_until_asked() {
         let u = Settings::default().usage;
-        assert_eq!(u, UsageSettings { hidden: vec![], added: vec![], notices: false, near_pct: 80, first: String::new(), working: true });
+        assert_eq!(u, UsageSettings { hidden: vec![], added: vec![], notices: false, near_pct: 80, first: String::new(), working: true, live: true });
         // Files from before the AI tab, and a hand-written half, fill the rest.
         let old: Settings = serde_json::from_str(r#"{"settings_version":4}"#).unwrap();
         assert_eq!(old.usage, u);
