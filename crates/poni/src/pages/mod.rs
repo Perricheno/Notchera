@@ -253,62 +253,65 @@ impl PageKind {
         self != PageKind::Settings
     }
 
-    /// The island's own pages, which Settings can take off the row, and
-    /// Notifications, which goes off with its tab (it's offered only where
-    /// the copy can read notifications). The add-ons' pages come and go with
-    /// their switches.
-    #[cfg(windows)]
-    pub const HIDEABLE: [PageKind; 10] = [
-        PageKind::Media,
-        PageKind::Control,
-        PageKind::Terminal,
-        PageKind::Today,
-        PageKind::Shelf,
-        PageKind::Clipboard,
-        PageKind::Tasks,
-        PageKind::Focus,
-        PageKind::ScreenTime,
-        // Last: [`hideable_tabs`] drops it where it isn't offered.
-        PageKind::Notifications,
-    ];
-    #[cfg(not(windows))]
-    pub const HIDEABLE: [PageKind; 6] = [PageKind::Media, PageKind::Today, PageKind::Shelf, PageKind::Tasks, PageKind::Focus, PageKind::Notifications];
-
+    /// Settings can take its tab off the row: every page that has one. An
+    /// add-on stays on without its tab.
     pub fn hideable(self) -> bool {
-        Self::HIDEABLE.contains(&self)
+        self.tabbed()
+    }
+
+    /// The page an add-on brings.
+    pub fn of_addon(self) -> bool {
+        use PageKind::*;
+        matches!(self, Ai | System | Health | Meeting | Weather | Voice | Script | Record | Caffeine | Downloads)
     }
 }
 
-/// The tabs in the header: every page but Settings, and the add-ons' pages
-/// only while they are on. The island's own pages unless Settings took them
+/// The tabs in the header: every page [`offered`] but those Settings took
 /// off the row; one of those still shows while its page is open (a file
-/// dropped on the island opens the Shelf). Notifications wherever the copy
-/// can read them, unless Settings switched it off. Add-ons is last, in both
-/// apps.
+/// dropped on the island opens the Shelf). Notifications' tab goes with the
+/// whole of it ([`AppState::bell_tab`]).
 pub fn tabs(st: &AppState) -> Vec<PageKind> {
     row(st, Some(st.page))
 }
 
-/// The tabs Settings can switch off in this copy (its tabs row, and Tabs in
-/// the Settings window): the island's own pages, and Notifications, the
-/// last of [`PageKind::HIDEABLE`], only where the copy can read them
-/// (`AppState::notify_can`).
-pub fn hideable_tabs(st: &AppState) -> &'static [PageKind] {
-    let all = &PageKind::HIDEABLE;
-    if st.notify_can {
-        all
-    } else {
-        &all[..all.len() - 1]
+/// This copy has the page now: an add-on's only while the add-on is on,
+/// Notifications only where the copy can read them.
+fn offered(p: PageKind, st: &AppState) -> bool {
+    match p {
+        PageKind::Ai => st.ai_usage_on(),
+        PageKind::System => st.system_on(),
+        PageKind::Health => st.health_on(),
+        PageKind::Meeting => st.meeting_on(),
+        PageKind::Weather => st.weather_on(),
+        PageKind::Voice => st.voice_on(),
+        PageKind::Script => st.script_on(),
+        PageKind::Caffeine => st.caffeine_on(),
+        PageKind::Downloads => st.downloader_on(),
+        PageKind::Record => st.record_on(),
+        PageKind::Notifications => st.notify_can || st.bell_tab(),
+        // Windows only for now.
+        PageKind::Control | PageKind::Terminal | PageKind::ScreenTime | PageKind::Clipboard => cfg!(windows),
+        p => p.tabbed(),
     }
 }
 
-/// Where the island goes when its page leaves the row (an add-on switched
-/// off, a tab hidden): the first tab, Music unless it's hidden.
-pub fn first_tab(st: &AppState) -> PageKind {
-    // Never empty: Add-ons always has a tab.
-    row(st, None)[0]
+/// The tabs Settings can switch off now (its tabs row, and Tabs in the
+/// Settings window), in the row's order.
+pub fn hideable_tabs(st: &AppState) -> Vec<PageKind> {
+    ordered(st).into_iter().filter(|&p| p.hideable() && offered(p, st)).collect()
 }
 
+/// p has a tab in the row, none counted for being open.
+pub fn in_row(st: &AppState, p: PageKind) -> bool {
+    row(st, None).contains(&p)
+}
+
+/// Where the island goes when its page leaves the row (an add-on switched
+/// off, a tab hidden): the first tab, or Settings, where they come back,
+/// with every one hidden.
+pub fn first_tab(st: &AppState) -> PageKind {
+    row(st, None).first().copied().unwrap_or(PageKind::Settings)
+}
 /// Every page in the person's order (`Settings::tab_order`, page keys, see
 /// [`poni_core::settings::ordered`]); Add-ons last whatever it says, and
 /// Settings (behind the gear) after it.
@@ -350,33 +353,19 @@ pub fn swipe_step(dx: f32, dy: f32, vx: f32) -> Option<bool> {
 }
 
 fn row(st: &AppState, open: Option<PageKind>) -> Vec<PageKind> {
-    ordered(st)
+    hideable_tabs(st)
         .into_iter()
-        .filter(|&p| match p {
-            PageKind::Ai => st.ai_usage_on(),
-            PageKind::System => st.system_on(),
-            PageKind::Health => st.health_on(),
-            PageKind::Meeting => st.meeting_on(),
-            PageKind::Weather => st.weather_on(),
-            PageKind::Voice => st.voice_on(),
-            PageKind::Script => st.script_on(),
-            PageKind::Caffeine => st.caffeine_on(),
-            PageKind::Downloads => st.downloader_on(),
-            PageKind::Record => st.record_on(),
-            PageKind::Notifications => st.bell_tab(),
-            // Windows only for now.
-            PageKind::Control | PageKind::Terminal | PageKind::ScreenTime | PageKind::Clipboard if !cfg!(windows) => false,
-            p if p.hideable() => !st.tab_hidden(p) || open == Some(p),
-            p => p.tabbed(),
-        })
+        .filter(|&p| (p != PageKind::Notifications || st.bell_tab()) && (!st.tab_hidden(p) || open == Some(p)))
         .collect()
 }
-
 /// The tab after (or before) `p` among [`tabs`], wrapping around.
 pub fn step_tab(p: PageKind, st: &AppState, forward: bool) -> PageKind {
     let tabs = tabs(st);
     let n = tabs.len();
     let i = tabs.iter().position(|t| *t == p).unwrap_or(0);
+    if n == 0 {
+        return p;
+    }
     tabs[if forward { (i + 1) % n } else { (i + n - 1) % n }]
 }
 
@@ -702,7 +691,7 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
     // The previous / next buttons: where they fit, and on a row that has to
     // scroll (which they also say).
     let chevrons_w = 2.0 * (CHEVRON_W + CHEVRON_GAP);
-    let chevrons = natural + chevrons_w <= room || natural > room;
+    let chevrons = !row.is_empty() && (natural + chevrons_w <= room || natural > room);
     let view_w = if chevrons { (room - chevrons_w).max(TAB_W) } else { room };
     let view_x = snap(r.x + if chevrons { CHEVRON_W + CHEVRON_GAP } else { 0.0 }, scale);
     // Scrolled just enough to show the open page's tab (on Settings, as it was).
@@ -743,11 +732,12 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
     // Selection pill, gliding from the old tab to the new one. To or from
     // Settings it stays on its tab and fades while the gear takes it.
     let (a, b) = (if from.tabbed() { fi } else { pi }, if page.tabbed() { pi } else { fi });
-    let pill = Rect::new(lerp(lay_from[a].0, lay_to[b].0, e), cy - TAB_H / 2.0, lerp(lay_from[a].1, lay_to[b].1, e), TAB_H);
+    // No pill on an empty row (every tab hidden).
+    let pill = lay_from.get(a).zip(lay_to.get(b)).map(|(a, b)| Rect::new(lerp(a.0, b.0, e), cy - TAB_H / 2.0, lerp(a.1, b.1, e), TAB_H));
     if scrolls {
         ui.c.clip(view);
     }
-    if gear_k < 1.0 {
+    if let Some(pill) = pill.filter(|_| gear_k < 1.0) {
         ui.c.with_alpha(1.0 - gear_k, |c| c.fill_rrect(pill, TAB_H / 2.0, Color::white(0.14)));
     }
 
@@ -776,10 +766,10 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
             }
         }
     }
-    if from.tabbed() && (fi != pi || !page.tabbed()) {
+    if from.tabbed() && !row.is_empty() && (fi != pi || !page.tabbed()) {
         draw_tab_label(ui, from, tabs[fi], &label_st, 1.0 - e);
     }
-    if page.tabbed() {
+    if page.tabbed() && !row.is_empty() {
         draw_tab_label(ui, page, tabs[pi], &label_st, e);
     }
     if scrolls {
@@ -826,7 +816,7 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
         }
         if resp.clicked {
             if page == PageKind::Settings {
-                let back = st.ui.before_settings.take().filter(|p| row.contains(p)).unwrap_or(row[0]);
+                let back = st.ui.before_settings.take().filter(|p| row.contains(p)).unwrap_or_else(|| first_tab(st));
                 st.cmd(Command::SetPage(back));
             } else {
                 st.ui.before_settings = Some(page);
@@ -938,9 +928,8 @@ mod tests {
     fn hidden_tabs_leave_the_row_but_not_while_their_page_is_open() {
         use PageKind::*;
         let mut st = state();
-        st.settings.hidden_tabs = vec!["today".into(), "tasks".into(), "addons".into()];
+        st.settings.hidden_tabs = vec!["today".into(), "tasks".into(), "from-a-newer-one".into()];
         st.page = Focus;
-        // The "+" can't be hidden.
         assert_eq!(tabs(&st), [Media, Control, Terminal, Shelf, Clipboard, Focus, ScreenTime, Addons]);
         assert_eq!(first_tab(&st), Media);
         // Opened from elsewhere (a notice opens Today): its tab shows while
@@ -950,12 +939,35 @@ mod tests {
         st.page = step_tab(Today, &st, true);
         assert_eq!(st.page, Shelf);
         assert!(!tabs(&st).contains(&Today));
-        // Every one of them hidden: the island opens on Add-ons.
-        st.settings.hidden_tabs = PageKind::HIDEABLE.iter().map(|p| p.key().to_string()).collect();
-        st.page = Addons;
-        assert_eq!(tabs(&st), [Addons]);
-        assert_eq!(first_tab(&st), Addons);
-        // A start on a hidden page opens on the first tab instead.
+        // Every one hidden, Add-ons too: Settings, with an empty row to
+        // step along, and a hidden page still opens when something needs it.
+        st.settings.hidden_tabs = PageKind::ALL.iter().map(|p| p.key().to_string()).collect();
+        assert_eq!(first_tab(&st), Settings);
+        st.page = Settings;
+        assert!(tabs(&st).is_empty());
+        assert_eq!(step_tab(Settings, &st, true), Settings);
+        assert_eq!(step_tab(Settings, &st, false), Settings);
+        st.page = Shelf;
+        assert_eq!(tabs(&st), [Shelf]);
+        assert_eq!(step_tab(Shelf, &st, true), Shelf);
+        assert!(hideable_tabs(&st).contains(&Addons), "offered back");
+        // An add-on's tab is offered only while the add-on is on, and hiding
+        // it leaves the add-on on.
+        assert!(!hideable_tabs(&st).contains(&Health));
+        st.settings.set_addon(poni_core::addons::HEALTH.id, true);
+        st.addons.insert(poni_core::addons::HEALTH.id, poni_core::addons::Status::Ready);
+        assert!(hideable_tabs(&st).contains(&Health) && !tabs(&st).contains(&Health));
+        assert!(st.tab_hidden(Health) && st.health_on());
+        st.page = Health;
+        assert_eq!(tabs(&st), [Health]);
+        let mut settings = poni_core::settings::Settings::default();
+        settings.set_addon(poni_core::addons::HEALTH.id, true);
+        settings.start_page = "health".into();
+        settings.remember_page = false;
+        settings.hidden_tabs = vec!["health".into()];
+        assert_eq!(AppState::new(settings.clone(), Store::default()).page, Media);
+        settings.hidden_tabs = PageKind::ALL.iter().map(|p| p.key().to_string()).collect();
+        assert_eq!(AppState::new(settings, Store::default()).page, Settings);        // A start on a hidden page opens on the first tab instead.
         let mut settings = poni_core::settings::Settings::default();
         settings.start_page = "today".into();
         settings.remember_page = false;
@@ -1088,11 +1100,11 @@ mod tests {
         // The download can't read other apps' notifications: no tab, nothing listens.
         let mut st = state();
         assert!(!st.notifications_on() && !tabs(&st).contains(&PageKind::Notifications));
-        assert_eq!(hideable_tabs(&st), &PageKind::HIDEABLE[..PageKind::HIDEABLE.len() - 1], "Settings doesn't offer it");
+        assert!(!hideable_tabs(&st).contains(&PageKind::Notifications), "Settings doesn't offer it");
         // The Store copy: on for everyone, without an add-on to switch on.
         st.notify_can = true;
         assert!(st.notifications_on() && tabs(&st).contains(&PageKind::Notifications));
-        assert_eq!(hideable_tabs(&st).last(), Some(&PageKind::Notifications));
+        assert!(hideable_tabs(&st).contains(&PageKind::Notifications));
         // Its chip in Settings' tabs row switches it off, tab and all, even
         // while its page is open.
         st.settings.hidden_tabs = vec!["notifications".into()];

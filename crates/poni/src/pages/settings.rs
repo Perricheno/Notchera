@@ -37,6 +37,26 @@ use poni_core::update::Release;
 const TABS_Y: f32 = SWITCHES_Y + ROWS as f32 * ROW_H;
 const ADVANCED_Y: f32 = TABS_Y + ROW_H;
 const HEIGHT: f32 = ADVANCED_Y + ROW_H;
+/// The line under the tabs' chips while an add-on's is among them.
+const TABS_NOTE_H: f32 = 16.0;
+/// An icon-only chip, and the room a row of them leaves for the label (and
+/// the card's margins) out of the island's width.
+const CHIP_BARE: f32 = 26.0;
+const CHIP_BARE_GAP: f32 = 4.0;
+const CHIPS_BESIDE: f32 = 80.0;
+
+/// How many icon-only chips go in a row of the tabs.
+fn chips_per_row(st: &AppState) -> usize {
+    (((st.settings.expanded_width - CHIPS_BESIDE) / (CHIP_BARE + CHIP_BARE_GAP)) as usize).max(1)
+}
+
+/// What the tabs take beyond their one row.
+fn tabs_extra(st: &AppState) -> f32 {
+    let pages = super::hideable_tabs(st);
+    let rows = pages.len().div_ceil(chips_per_row(st)).max(1);
+    let note = if pages.iter().any(|p| p.of_addon()) { TABS_NOTE_H } else { 0.0 };
+    (rows - 1) as f32 * ROW_H + note
+}
 /// The Update sheet's head, its disc, the text column right of it, and the
 /// line under it.
 const HEAD_H: f32 = 44.0;
@@ -140,7 +160,7 @@ pub const ADVANCED_ID: &str = "settings.advanced";
 pub fn height(st: &AppState) -> f32 {
     match st.update.offer {
         Some(_) if st.update.sheet => SHEET_H,
-        _ => HEIGHT,
+        _ => HEIGHT + tabs_extra(st),
     }
 }
 
@@ -247,8 +267,9 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
             }
         }
     }
+    let extra = tabs_extra(st);
     draw_tabs(ui, st, Rect::new(area.x, area.y + TABS_Y, area.w, ROW_H));
-    draw_advanced(ui, st, Rect::new(area.x, area.y + ADVANCED_Y, area.w, ROW_H), card);
+    draw_advanced(ui, st, Rect::new(area.x, area.y + ADVANCED_Y + extra, area.w, ROW_H), card);
 }
 
 /// The last row, under a line: Advanced settings, the window with every
@@ -271,54 +292,67 @@ fn draw_advanced(ui: &mut Ui, st: &mut AppState, r: Rect, card: Option<(Rect, f3
     }
 }
 
-/// "Tabs", then a chip for each of the island's own pages: on, its icon and
-/// name; off (no tab in the row), the icon struck through and dim, as the
-/// Record page marks an input that's off. A click flips it. Icons only
-/// where the names don't fit. Notifications' chip shows only where the copy
-/// can read them, and switches the whole of it off, not just its tab.
+/// "Tabs", then a chip for each tab that can go: on, its icon and name; off
+/// (no tab in the row), the icon struck through and dim, as the Record page
+/// marks an input that's off. A click flips it. Icons only, in as many rows
+/// as it takes, where the names don't fit one. An add-on's chip takes only
+/// its tab; Notifications' switches the whole of it off. `r` is the first
+/// row's.
 fn draw_tabs(ui: &mut Ui, st: &mut AppState, r: Rect) {
     let body = TextStyle::body();
     let label_w = ui.c.measure("Tabs", &body, 200.0).0.ceil();
     ui.c.text("Tabs", Rect::new(r.x, r.y, label_w + 1.0, r.h), &body);
     let chip_st = TextStyle::footnote().weight(Weight::Semibold);
     let pages = super::hideable_tabs(st);
-    let gaps = CHIP_GAP * (pages.len() - 1) as f32;
     let full: Vec<f32> =
         pages.iter().map(|p| (CHIP_PAD + CHIP_ICON + CHIP_ICON_GAP + ui.c.measure(p.title(), &chip_st, 200.0).0 + CHIP_PAD).ceil()).collect();
-    let names = full.iter().sum::<f32>() + gaps <= r.w - label_w - 12.0;
-    let widths: Vec<f32> = if names { full } else { vec![CHIP_H + 8.0; pages.len()] };
-    let mut x = r.right() - widths.iter().sum::<f32>() - gaps;
-    let y = r.center().y - CHIP_H / 2.0;
+    let names = full.iter().sum::<f32>() + CHIP_GAP * pages.len().saturating_sub(1) as f32 <= r.w - label_w - 12.0;
+    let per_row = if names { pages.len().max(1) } else { chips_per_row(st) };
+    let gap = if names { CHIP_GAP } else { CHIP_BARE_GAP };
+    let widths: Vec<f32> = if names { full } else { vec![CHIP_BARE; pages.len()] };
     let mut flip = None;
-    for (i, (&p, w)) in pages.iter().zip(widths).enumerate() {
-        let c = Rect::new(x, y, w, CHIP_H);
-        x += w + CHIP_GAP;
-        let on = !st.tab_hidden(p);
-        let resp = ui.button(wid_n("settings.tab", i as u64), c);
-        if resp.clicked {
-            flip = Some(p);
-        }
-        let fill = match (on, resp.pressed, resp.hovered) {
-            (_, true, _) => Color::white(0.22),
-            (true, _, true) => Color::white(0.20),
-            (true, _, false) => Color::white(0.16),
-            (false, _, true) => Color::white(0.12),
-            (false, _, false) => palette::SURFACE,
-        };
-        ui.c.fill_rrect(c, CHIP_H / 2.0, fill);
-        let color = if on { palette::TEXT } else { palette::TEXT_DIM };
-        let ix = if names { c.x + CHIP_PAD } else { c.center().x - CHIP_ICON / 2.0 };
-        let ir = Rect::new(ix, c.center().y - CHIP_ICON / 2.0, CHIP_ICON, CHIP_ICON);
-        ui.c.icon(p.icon(), ir, color);
-        if !on {
-            ui.c.line(Point::new(ir.x, ir.bottom()), Point::new(ir.right(), ir.y), color, 1.5);
-        }
-        if names {
-            let tx = ix + CHIP_ICON + CHIP_ICON_GAP;
-            ui.c.text(p.title(), Rect::new(tx, c.y, (c.right() - tx).max(0.0), c.h), &chip_st.color(color));
+    let mut hovered = None;
+    for (n, (row, row_w)) in pages.chunks(per_row).zip(widths.chunks(per_row)).enumerate() {
+        let mut x = r.right() - row_w.iter().sum::<f32>() - gap * (row.len() - 1) as f32;
+        let y = r.center().y + n as f32 * ROW_H - CHIP_H / 2.0;
+        for (i, (&p, &w)) in row.iter().zip(row_w).enumerate() {
+            let c = Rect::new(x, y, w, CHIP_H);
+            x += w + gap;
+            let on = !st.tab_hidden(p);
+            let resp = ui.button(wid_n("settings.tab", (n * per_row + i) as u64), c);
+            if resp.clicked {
+                flip = Some(p);
+            }
+            if resp.hovered {
+                hovered = Some(p);
+            }
+            let fill = match (on, resp.pressed, resp.hovered) {
+                (_, true, _) => Color::white(0.22),
+                (true, _, true) => Color::white(0.20),
+                (true, _, false) => Color::white(0.16),
+                (false, _, true) => Color::white(0.12),
+                (false, _, false) => palette::SURFACE,
+            };
+            ui.c.fill_rrect(c, CHIP_H / 2.0, fill);
+            let color = if on { palette::TEXT } else { palette::TEXT_DIM };
+            let ix = if names { c.x + CHIP_PAD } else { c.center().x - CHIP_ICON / 2.0 };
+            let ir = Rect::new(ix, c.center().y - CHIP_ICON / 2.0, CHIP_ICON, CHIP_ICON);
+            ui.c.icon(p.icon(), ir, color);
+            if !on {
+                ui.c.line(Point::new(ir.x, ir.bottom()), Point::new(ir.right(), ir.y), color, 1.5);
+            }
+            if names {
+                let tx = ix + CHIP_ICON + CHIP_ICON_GAP;
+                ui.c.text(p.title(), Rect::new(tx, c.y, (c.right() - tx).max(0.0), c.h), &chip_st.color(color));
+            }
         }
     }
-    if let Some(p) = flip {
+    // Under the chips: the pointed one's name, or what hiding leaves alone.
+    if pages.iter().any(|p| p.of_addon()) {
+        let y = r.y + pages.len().div_ceil(chips_per_row(st)).max(1) as f32 * ROW_H;
+        let note = hovered.map_or("A hidden tab's add-on keeps working.", |p| p.title());
+        ui.c.text(note, Rect::new(r.x, y, r.w, TABS_NOTE_H), &TextStyle::caption().color(palette::TEXT_FAINT).right());
+    }    if let Some(p) = flip {
         let hidden = &mut st.settings.hidden_tabs;
         match hidden.iter().position(|k| k == p.key()) {
             Some(i) => {

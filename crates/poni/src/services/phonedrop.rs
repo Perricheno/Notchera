@@ -14,12 +14,17 @@ use poni_core::phonedrop::{token, Config, Server};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
+use windows::core::GUID;
+use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, HANDLE, NO_ERROR};
 use windows::Win32::NetworkManagement::IpHelper::{
-    GetAdaptersAddresses, GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, IP_ADAPTER_ADDRESSES_LH,
+    ConvertInterfaceLuidToGuid, GetAdaptersAddresses, GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, IP_ADAPTER_ADDRESSES_LH,
     IP_ADAPTER_UNICAST_ADDRESS_LH,
 };
-use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+use windows::Win32::NetworkManagement::Ndis::{IfOperStatusUp, NET_LUID_LH};
+use windows::Win32::NetworkManagement::WiFi::{
+    wlan_intf_opcode_channel_number, wlan_intf_opcode_current_connection, WlanCloseHandle, WlanFreeMemory, WlanOpenHandle, WlanQueryInterface,
+    WLAN_CONNECTION_ATTRIBUTES,
+};
 use windows::Win32::Networking::WinSock::{IpDadStatePreferred, AF_INET, SOCKADDR_IN};
 use windows::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_ALG_HANDLE, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
 
@@ -43,7 +48,11 @@ impl PhoneDrop {
         std::fs::create_dir_all(&inbox).map_err(|e| Error::other(format!("Couldn't make the folder {} ({e}).", inbox.display())))?;
         let secret = random_token().ok_or_else(|| Error::other("Windows couldn't make a secret link."))?;
         let sink = Mutex::new(sink);
-        let send: Arc<dyn Fn(poni_core::phonedrop::Event) + Send + Sync> = Arc::new(move |e| {
+        let send: Arc<dyn Fn(poni_core::phonedrop::Event) + Send + Sync> = Arc::new(move |mut e| {
+            // Read here, on the server's thread, not the window's.
+            if let poni_core::phonedrop::Event::Done(sum) = &mut e {
+                (sum.band, sum.link_mbit) = link(ip, sum.to_phone);
+            }
             if let Ok(s) = sink.lock() {
                 s.send(AppEvent::Phone(generation, e));
             }
@@ -167,6 +176,9 @@ pub(super) struct AdapterV4 {
     pub ip: Ipv4Addr,
     pub luid: windows::Win32::NetworkManagement::Ndis::NET_LUID_LH,
     pub metric: u32,
+    /// The adapter's link speeds, bits per second.
+    pub rx_bps: u64,
+    pub tx_bps: u64,
     /// Past duplicate address detection (a tentative one can't be bound yet).
     pub preferred: bool,
 }
@@ -199,7 +211,7 @@ pub(super) fn adapter_ipv4s() -> Vec<AdapterV4> {
                     if !sa.is_null() && unsafe { (*sa).sa_family } == AF_INET {
                         let sin = unsafe { &*(sa as *const SOCKADDR_IN) };
                         let raw = unsafe { sin.sin_addr.S_un.S_addr };
-                        out.push(AdapterV4 { if_type: a.IfType, gateway, ip: Ipv4Addr::from(u32::from_be(raw)), luid: a.Luid, metric: a.Ipv4Metric, preferred: ua.DadState == IpDadStatePreferred });
+                        out.push(AdapterV4 { if_type: a.IfType, gateway, ip: Ipv4Addr::from(u32::from_be(raw)), luid: a.Luid, metric: a.Ipv4Metric, rx_bps: a.ReceiveLinkSpeed, tx_bps: a.TransmitLinkSpeed, preferred: ua.DadState == IpDadStatePreferred });
                     }
                     u = ua.Next as *const _;
                 }
@@ -209,6 +221,60 @@ pub(super) fn adapter_ipv4s() -> Vec<AdapterV4> {
         return out;
     }
     Vec::new()
+}
+
+/// The band and the link rate (Mbit/s) of the adapter that holds `ip`, as
+/// far as Windows says: a Wi-Fi connection's own rate and channel, else the
+/// adapter's link speed. A hotspot's adapter has no connection to ask about.
+fn link(ip: Ipv4Addr, to_phone: bool) -> (Option<&'static str>, Option<u32>) {
+    let Some(a) = adapter_ipv4s().into_iter().find(|a| a.ip == ip) else { return (None, None) };
+    let speed = if to_phone { a.tx_bps } else { a.rx_bps };
+    // Unknown is reported as 0 or all ones.
+    let adapter = (speed > 0 && speed < u64::MAX).then(|| (speed / 1_000_000) as u32);
+    let wifi = (a.if_type == IF_TYPE_WIFI).then(|| wifi_link(&a.luid, to_phone)).flatten();
+    match wifi {
+        Some((band, rate)) => (band, rate.or(adapter)),
+        None => (None, adapter),
+    }
+}
+
+/// The connection's channel band and rate on the Wi-Fi interface `luid`.
+fn wifi_link(luid: &NET_LUID_LH, to_phone: bool) -> Option<(Option<&'static str>, Option<u32>)> {
+    let mut id = GUID::zeroed();
+    let mut handle = HANDLE::default();
+    let mut version = 0;
+    // SAFETY: out-pointers to locals; what Wlan allocates is read within its
+    // size and freed; the handle is closed.
+    unsafe {
+        if ConvertInterfaceLuidToGuid(luid, &mut id) != NO_ERROR || WlanOpenHandle(2, None, &mut version, &mut handle) != 0 {
+            return None;
+        }
+        let read = |opcode, need: usize, take: &dyn Fn(*const core::ffi::c_void) -> u32| {
+            let (mut size, mut data) = (0, std::ptr::null_mut());
+            if WlanQueryInterface(handle, &id, opcode, None, &mut size, &mut data, None) != 0 || data.is_null() {
+                return None;
+            }
+            let value = (size as usize >= need).then(|| take(data));
+            WlanFreeMemory(data);
+            value
+        };
+        let channel = read(wlan_intf_opcode_channel_number, 4, &|p| p.cast::<u32>().read_unaligned());
+        let kbps = read(wlan_intf_opcode_current_connection, std::mem::size_of::<WLAN_CONNECTION_ATTRIBUTES>(), &|p| {
+            let link = p.cast::<WLAN_CONNECTION_ATTRIBUTES>().read_unaligned().wlanAssociationAttributes;
+            if to_phone {
+                link.ulTxRate
+            } else {
+                link.ulRxRate
+            }
+        });
+        let _ = WlanCloseHandle(handle, None);
+        let band = match channel {
+            Some(1..=14) => Some("2.4 GHz"),
+            Some(32..=177) => Some("5 GHz"),
+            _ => None,
+        };
+        Some((band, kbps.filter(|k| *k >= 1000).map(|k| k / 1000)))
+    }
 }
 
 /// The local address of a route to the internet (no packet is sent).

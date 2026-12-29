@@ -717,15 +717,15 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
         Section::Tabs => {
             let pages = start_pages(st);
             let start = PageKind::from_key(&s.start_page);
-            let start_name = if pages.contains(&start) { start.title() } else { pages.first().map_or("Music", |p| p.title()) };
+            let start_name = if pages.contains(&start) { start.title() } else { pages.first().map_or("Settings", |p| p.title()) };
             let mut open = vec![switch(Key::RememberPage, "Open where you left off", Some("The page you last had open"), s.remember_page)];
             if !s.remember_page {
                 open.push(item(Key::StartPage, "Opens on", None, Ctl::Stepper(start_name.to_string())));
             }
             // Notifications only in a copy that can read them; off, nothing listens.
             let tabs = crate::pages::hideable_tabs(st)
-                .iter()
-                .map(|&p| {
+                .into_iter()
+                .map(|p| {
                     let sub = (p == PageKind::Notifications).then_some("Messages from WhatsApp, Telegram and your phone");
                     item(Key::Tab(p), p.title(), sub, Ctl::Switch(Some(!st.tab_hidden(p))))
                 })
@@ -734,7 +734,7 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             vec![
                 Block::Group(Some("When the island opens"), open),
                 Block::Group(Some("Tabs in the island"), tabs),
-                Block::Note("The add-ons' pages always have a tab."),
+                Block::Note("Hiding a tab leaves its add-on on: shortcuts, reminders and receivers keep working. With every tab hidden, the island opens on Settings."),
                 Block::Group(Some("Tab order"), order),
             ]
         }
@@ -2224,6 +2224,19 @@ mod tests {
         apply(&mut st, Key::StartPage, Act::Step(-1));
         assert_eq!(st.settings.start_page, pages[pages.len() - 1].key());
         assert!(!pages.contains(&PageKind::Addons) && !pages.contains(&PageKind::Settings));
+    }
+
+    #[test]
+    fn every_tab_can_be_hidden_from_the_window() {
+        let mut st = state();
+        for p in crate::pages::hideable_tabs(&st) {
+            apply(&mut st, Key::Tab(p), Act::Toggle);
+        }
+        assert!(st.tab_hidden(PageKind::Addons) && start_pages(&st).iter().all(|p| *p == st.page));
+        st.page = PageKind::Settings;
+        apply(&mut st, Key::RememberPage, Act::Toggle);
+        apply(&mut st, Key::StartPage, Act::Step(1));
+        assert!(movable_tabs(&st).is_empty() && row(Section::Tabs, &st, Key::Tab(PageKind::Addons)).is_some());
     }
 
     #[test]

@@ -278,6 +278,8 @@ pub struct PhoneDrop {
     pub wifi: Option<String>,
     pub band: Option<&'static str>,
     pub upload_bps: u64,
+    /// The last finished transfer: what it did, and the PC's network.
+    pub last: Option<(String, Option<String>)>,
     pub download: Option<poni_core::phonedrop::server::Speed>,
     /// Why it couldn't start, as a sentence for the island.
     pub error: Option<String>,
@@ -772,19 +774,7 @@ impl AppState {
         }
         // Last open on the Script or System page or another add-on's, since
         // switched off, or on a tab since hidden: open on the first tab.
-        let off = match st.page {
-            PageKind::Script => !st.script_on(),
-            PageKind::System => !st.system_on(),
-            PageKind::Health => !st.health_on(),
-            PageKind::Meeting => !st.meeting_on(),
-            PageKind::Voice => !st.voice_on(),
-            PageKind::Ai => !st.settings.ai_usage_on(),
-            PageKind::Caffeine => !st.caffeine_on(),
-            PageKind::Downloads => !st.downloader_on(),
-            PageKind::Record => !st.record_on(),
-            PageKind::Notifications => !st.bell_tab(),
-            p => st.tab_hidden(p),
-        };
+        let off = st.page.tabbed() && !crate::pages::in_row(&st, st.page);
         if off {
             st.page = crate::pages::first_tab(&st);
         }
@@ -879,8 +869,8 @@ impl AppState {
         self.notify_can && !self.tab_hidden(PageKind::Notifications)
     }
 
-    /// Settings took this page's tab off the header's row (Music, Today,
-    /// Shelf, Tasks, Focus or Notifications).
+    /// Settings took this page's tab off the header's row. Only the tab:
+    /// an add-on works without it (Notifications goes off with its own).
     pub fn tab_hidden(&self, p: PageKind) -> bool {
         p.hideable() && self.settings.hidden_tabs.iter().any(|k| k == p.key())
     }

@@ -872,7 +872,9 @@ fn draw_phone(ui: &mut Ui, st: &AppState, l: &mut Local, pd: &PhoneDrop, r: Rect
             Some(v) => {
                 ui.c.text(&format!("{v} is connected"), title_r, &TextStyle::headline());
                 ui.c.text("Pick photos or files on the phone and tap Send.", line(0.0), &dim);
-                ui.c.text("Files on the Shelf can be saved from the phone.", line(1.0), &dim);
+                if pd.last.is_none() {
+                    ui.c.text("Files on the Shelf can be saved from the phone.", line(1.0), &dim);
+                }
             }
             None => {
                 ui.c.text("Scan with your phone's camera", title_r, &TextStyle::headline());
@@ -881,10 +883,21 @@ fn draw_phone(ui: &mut Ui, st: &AppState, l: &mut Local, pd: &PhoneDrop, r: Rect
             }
         },
     }
+    // What the last transfer really did stays until the next one.
+    let mut link_shown = false;
+    if let Some((speeds, link)) = &pd.last {
+        ui.c.text(speeds, line(1.0), &dim);
+        if let Some(link) = link {
+            ui.c.text(link, line(2.0), &small);
+            link_shown = true;
+        }
+    }
     let done = ("Done", None, PillStyle::Utility, "shelf.phone.done");
     #[cfg(windows)]
     if !pd.fast {
-        ui.c.text("Fast mode shares PC internet. VPN filters may apply.", line(2.0), &small);
+        if !link_shown {
+            ui.c.text("Fast mode shares PC internet. VPN filters may apply.", line(2.0), &small);
+        }
         match pills(ui, &[done, ("Fast mode", None, PillStyle::Primary(st.accent), "shelf.phone.fast")]) {
             Some(0) => actions.push(Action::PhoneClose),
             Some(1) => actions.push(Action::PhoneFast),
