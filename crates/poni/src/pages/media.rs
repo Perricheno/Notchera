@@ -1146,9 +1146,9 @@ fn draw_plain(
         a.scroll_vel = 0.0;
     }
     if max_off > 0.0 {
-        let notches = ui.wheel_in(vp);
-        if notches != 0.0 {
-            a.scroll_target -= notches * SCROLL_STEP;
+        a.scroll_target = ui.scroll(vp, a.scroll_target, max_off, SCROLL_STEP);
+        if ui.dragging_in(vp) {
+            (pui.lyric_pos, a.scroll_vel) = (a.scroll_target, 0.0);
         }
     }
     a.scroll_target = a.scroll_target.clamp(0.0, max_off);

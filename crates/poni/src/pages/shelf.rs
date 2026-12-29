@@ -334,14 +334,11 @@ fn draw_items(
     let content_w = n as f32 * TILE_W + n.saturating_sub(1) as f32 * TILE_GAP;
     let max_scroll = (content_w - row.w).max(0.0);
     if max_scroll > 0.0 {
-        let w = ui.wheel_in(row);
-        if w != 0.0 {
-            st.ui.shelf_scroll -= w * (TILE_W + TILE_GAP);
-        }
+        st.ui.shelf_scroll = ui.scroll(row, st.ui.shelf_scroll, max_scroll, TILE_W + TILE_GAP);
     }
     st.ui.shelf_scroll = st.ui.shelf_scroll.clamp(0.0, max_scroll);
     let target = st.ui.shelf_scroll;
-    if shown || (l.scroll_vis - target).abs() < 0.3 {
+    if shown || ui.dragging_in(row) || (l.scroll_vis - target).abs() < 0.3 {
         l.scroll_vis = target;
     } else {
         l.scroll_vis += (target - l.scroll_vis) * (1.0 - (-dt * 16.0).exp());

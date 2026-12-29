@@ -2990,6 +2990,10 @@ impl SelfTest {
                 // The writers' time counts from the last capture where that
                 // came after the scene deadline (the Diorama theme's pictures).
                 if all_done || (elapsed > deadline && now - since > WRITE_DEADLINE - SCENE_DEADLINE) {
+                    for (name, ok, detail) in app.selftest_touch() {
+                        crate::pinfo!("selftest: {name}: {ok}: {detail}");
+                        self.checks.push(check(name, ok, detail));
+                    }
                     let code = self.finish(all_done, now - since);
                     self.phase = Phase::Done(code);
                     return Some(code);

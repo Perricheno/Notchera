@@ -303,6 +303,28 @@ impl PhoneDrop {
     }
 }
 
+/// A page switch by finger: the page on screen is `dx` DIPs off its place,
+/// with `other` beside it (on the right while `dx` is negative).
+#[derive(Clone, Copy, Debug)]
+pub struct Swipe {
+    pub page: PageKind,
+    pub other: PageKind,
+    pub dx: f32,
+    /// DIPs a second, while it lands.
+    pub vel: f32,
+    /// The island's height on `page` and on `other`.
+    pub h: f32,
+    pub other_h: f32,
+}
+
+impl Swipe {
+    /// The island's height with the pages `stride` apart: between the two
+    /// pages' own, by how far the finger has come.
+    pub fn height(&self, stride: f32) -> f32 {
+        self.h + (self.other_h - self.h) * (self.dx.abs() / stride.max(1.0)).min(1.0)
+    }
+}
+
 /// Transient per-page UI state (scroll offsets, text being typed, …).
 #[derive(Clone, Debug, Default)]
 pub struct PageUiState {
@@ -312,8 +334,8 @@ pub struct PageUiState {
     /// The Terminal tab was clicked or tapped: its view takes the keyboard as
     /// it draws. Arrows and swipes don't set this, so paging goes on past it.
     pub focus_terminal: bool,
-    /// How far the open page follows a swiping finger (DIPs); springs back.
-    pub swipe_dx: f32,
+    /// The pages under a swiping finger, until they land.
+    pub swipe: Option<Swipe>,
     pub task_input: String,
     pub task_scroll: f32,
     /// The Today page's list: how far it's scrolled (DIPs), the date clicked

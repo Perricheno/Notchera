@@ -48,7 +48,7 @@ pub mod voice;
 use crate::commands::Command;
 use crate::gfx::{TextStyle, Weight};
 use crate::icons::Icon;
-use crate::state::AppState;
+use crate::state::{AppState, Swipe};
 use crate::ui::{wid, wid_n, Input, Ui};
 use poni_core::datetime::{fmt_clock, fmt_date_short};
 use poni_core::geom::{lerp, palette, Color, Point, Rect};
@@ -502,10 +502,12 @@ pub(crate) fn draw_pages(ui: &mut Ui, st: &mut AppState, body: Rect, header: Rec
     // not their line box, sits on the content top) but never into the tabs.
     let clip_top = header.bottom() + 2.0;
     ui.c.clip(Rect::new(body.x, clip_top, body.w, (body.bottom() - clip_top).max(0.0)));
-    // The page follows a swiping finger a little.
-    let unswiped = ui.c.save_transform();
-    if st.ui.swipe_dx != 0.0 {
-        ui.c.translate(st.ui.swipe_dx, 0.0);
+    // A swiping finger carries the page, the next one beside it; the slide
+    // of a switch then stays out of it.
+    if let Some(s) = st.ui.swipe.filter(|s| s.page == page) {
+        draw_swiped(ui, st, body, s);
+        ui.c.unclip();
+        return;
     }
     match tr {
         Some(tr) => {
@@ -539,8 +541,28 @@ pub(crate) fn draw_pages(ui: &mut Ui, st: &mut AppState, body: Rect, header: Rec
         }
         None => draw_page(ui, st, area, page),
     }
-    ui.c.restore_transform(unswiped);
     ui.c.unclip();
+}
+
+/// Both pages of a swipe, each laid out at its own height.
+fn draw_swiped(ui: &mut Ui, st: &mut AppState, body: Rect, s: Swipe) {
+    let area = |h: f32| content_area(Rect::new(body.x, body.y, body.w, h));
+    let m0 = ui.c.save_transform();
+    // Beside it, a ghost: no input, nothing started, nothing asked for.
+    let side = if s.dx < 0.0 { body.w } else { -body.w };
+    if s.other != s.page {
+        let (mut input, mut hits) = (Input::default(), Vec::new());
+        let (asked, now) = (st.cmds.len(), ui.now);
+        let mut ghost = Ui::new(&mut *ui.c, &mut input, &mut hits, now);
+        ghost.preview = true;
+        ghost.c.translate(s.dx + side, 0.0);
+        draw_page(&mut ghost, st, area(s.other_h), s.other);
+        ghost.c.restore_transform(m0);
+        st.cmds.truncate(asked);
+    }
+    ui.c.translate(s.dx, 0.0);
+    draw_page(ui, st, area(s.h), s.page);
+    ui.c.restore_transform(m0);
 }
 
 pub(crate) fn draw_page(ui: &mut Ui, st: &mut AppState, area: Rect, page: PageKind) {

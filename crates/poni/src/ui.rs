@@ -86,6 +86,17 @@ pub struct Input {
     pub released: Option<(WidgetId, Point)>,
     /// Mouse-wheel notches this frame (+ = away from user).
     pub wheel: f32,
+    /// A finger (or its glide) scrolling: DIPs still to apply (+ = the
+    /// content comes down), for whatever is under pan_at. Kept while it
+    /// lasts, so content follows it without a lag.
+    pub pan: f32,
+    pub pan_at: Option<Point>,
+    /// The finger is off: the pan is a glide, which eases into an end.
+    pub gliding: bool,
+    /// The glide reached an end: it is over.
+    pub pan_done: bool,
+    /// Finger travel not yet a whole notch ([`Ui::wheel_in`]).
+    pub pan_left: f32,
     /// Keys typed while a text field has focus.
     pub keys: Vec<KeyInput>,
     /// Widget that owns keyboard focus.
@@ -101,6 +112,7 @@ impl Input {
         self.released = None;
         self.just_pressed = false;
         self.wheel = 0.0;
+        self.pan = 0.0;
         self.keys.clear();
     }
 }
@@ -170,12 +182,15 @@ pub struct Ui<'a, 'g> {
     repaint: bool,
     animating: bool,
     live: bool,
+    /// A page drawn beside the one on screen, mid-swipe: it must start
+    /// nothing.
+    pub preview: bool,
     wants_focus: Option<bool>,
 }
 
 impl<'a, 'g> Ui<'a, 'g> {
     pub fn new(c: &'a mut Canvas<'g>, input: &'a mut Input, hits: &'a mut Vec<Hit>, now: f64) -> Self {
-        Self { c, input, hits, now, repaint: false, animating: false, live: false, wants_focus: None }
+        Self { c, input, hits, now, repaint: false, animating: false, live: false, preview: false, wants_focus: None }
     }
 
     /// Ask for one more frame (e.g. after a state change).
@@ -363,8 +378,47 @@ impl<'a, 'g> Ui<'a, 'g> {
         keys
     }
 
-    /// Mouse-wheel notches over `r` (consumed so only one widget scrolls).
+    /// The offset of a list seen through `r`, `max` long, after this frame's
+    /// wheel (`step` DIPs a notch) and finger (one for one).
+    pub fn scroll(&mut self, r: Rect, offset: f32, max: f32, step: f32) -> f32 {
+        let wheel = if self.hovered(r) { std::mem::take(&mut self.input.wheel) } else { 0.0 };
+        let mut pan = self.panned(r).unwrap_or(0.0);
+        let at = offset - wheel * step;
+        if self.input.gliding && self.input.pan_at.is_some_and(|p| r.contains(p)) {
+            // Ease into the end: a part of what's left, a frame.
+            let room = if pan < 0.0 { (max - at).max(0.0) } else { at.max(0.0) };
+            let most = 0.18 * room + 0.4;
+            if room < 0.5 {
+                self.input.pan_done = true;
+            }
+            pan = pan.clamp(-most, most);
+        }
+        (at - pan).clamp(0.0, max.max(0.0))
+    }
+
+    /// The finger's scroll is for `r`: its DIPs this frame, taken.
+    fn panned(&mut self, r: Rect) -> Option<f32> {
+        let here = self.input.pan_at.is_some_and(|p| r.contains(p));
+        here.then(|| std::mem::take(&mut self.input.pan))
+    }
+
+    /// A finger or its glide is scrolling what's in `r`: show it where it is,
+    /// without easing after it.
+    pub fn dragging_in(&self, r: Rect) -> bool {
+        self.input.pan_at.is_some_and(|p| r.contains(p))
+    }
+
+    /// Mouse-wheel notches over `r` (consumed so only one widget scrolls), for
+    /// what moves in steps: a finger's 40 DIPs are a notch.
     pub fn wheel_in(&mut self, r: Rect) -> f32 {
+        if let Some(pan) = self.panned(r) {
+            self.input.pan_left += pan / 40.0;
+            let whole = self.input.pan_left.trunc();
+            self.input.pan_left -= whole;
+            if whole != 0.0 {
+                return whole;
+            }
+        }
         if self.hovered(r) && self.input.wheel != 0.0 {
             let w = self.input.wheel;
             self.input.wheel = 0.0;

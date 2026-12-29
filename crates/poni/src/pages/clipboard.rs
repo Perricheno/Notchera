@@ -272,11 +272,10 @@ fn draw_list(ui: &mut Ui, st: &mut AppState, page: &mut Page, view: &View, shown
     let content = rows as f32 * step - if grid { CARD_GAP } else { 0.0 };
     let max = (content - list.h).max(0.0);
 
-    let notches = ui.wheel_in(list);
-    page.scroll = (page.scroll - notches * ROW_H * 1.5).clamp(0.0, max);
+    page.scroll = ui.scroll(list, page.scroll, max, ROW_H * 1.5);
     scroll_bar(ui, page, list, content, max);
     let (at, moving) = glide(page.shown, page.scroll, dt);
-    page.shown = at.clamp(0.0, max);
+    page.shown = if ui.dragging_in(list) { page.scroll } else { at.clamp(0.0, max) };
     if moving {
         ui.request_anim();
     }

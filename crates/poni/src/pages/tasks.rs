@@ -164,11 +164,10 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     } else {
         let max_scroll = (items.len() as f32 * ROW_H - LIST_H).max(0.0);
         if max_scroll > 0.0 {
-            let notches = ui.wheel_in(view);
-            st.ui.task_scroll -= notches * WHEEL_STEP;
+            st.ui.task_scroll = ui.scroll(view, st.ui.task_scroll, max_scroll, WHEEL_STEP);
         }
         st.ui.task_scroll = st.ui.task_scroll.clamp(0.0, max_scroll);
-        let (scroll, m) = if stale { (st.ui.task_scroll, false) } else { glide(anim.scroll, st.ui.task_scroll, dt) };
+        let (scroll, m) = if stale || ui.dragging_in(view) { (st.ui.task_scroll, false) } else { glide(anim.scroll, st.ui.task_scroll, dt) };
         anim.scroll = scroll.clamp(0.0, max_scroll);
         moving |= m;
         let scrolling = m;

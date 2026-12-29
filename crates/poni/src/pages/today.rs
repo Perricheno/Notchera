@@ -273,8 +273,7 @@ fn draw_days(ui: &mut Ui, st: &mut AppState, left: Rect, list: Rect, compact: bo
     if std::mem::take(&mut st.ui.today_jump) {
         st.ui.today_scroll = st.ui.today_pick.and_then(|p| heading_y(&lines, p)).unwrap_or(0.0);
     }
-    let notches = ui.wheel_in(list);
-    st.ui.today_scroll = (st.ui.today_scroll - notches * WHEEL_STEP).clamp(0.0, max);
+    st.ui.today_scroll = ui.scroll(list, st.ui.today_scroll, max, WHEEL_STEP);
 
     if !compact {
         let ring = top_day(&lines, st.ui.today_scroll).filter(|d| *d != w.today);
