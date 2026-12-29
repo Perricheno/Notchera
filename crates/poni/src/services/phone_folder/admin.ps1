@@ -172,6 +172,8 @@ using System;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
+// The native launcher's DLL search policy is process-local.
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 public static class PhonePolicy {
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode)]
     static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr sa, uint open, uint flags, IntPtr template);

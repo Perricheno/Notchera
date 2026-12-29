@@ -11,7 +11,7 @@ use std::os::windows::{
 };
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use windows::core::{w, HSTRING};
+use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{LocalFree, HANDLE, HLOCAL};
 use windows::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
 use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
@@ -70,9 +70,53 @@ pub(super) fn system_dir() -> Option<PathBuf> {
     Some(PathBuf::from(String::from_utf16(&buf[..len]).ok()?))
 }
 
-// The installer is per-user. Hold the running image and every ancestor
-// against rename through UAC, refuse links, and verify the kernel name of
-// the opened file against the image mapped into this process.
+// Check in the unelevated parent. Windows before 10 1607 ignores the PE
+// flag. Machine-wide developer overrides can re-enable .local redirection
+// or prefer an external manifest even with an embedded RT_MANIFEST.
+pub(super) fn loader_policy() -> Result<(), &'static str> {
+    use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_SUBKEY_WOW6464KEY};
+
+    fn override_off(key: PCWSTR, name: PCWSTR) -> bool {
+        let mut value = 0u32;
+        let mut size = std::mem::size_of_val(&value) as u32;
+        let result = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                key,
+                name,
+                RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY,
+                None,
+                Some((&mut value as *mut u32).cast()),
+                Some(&mut size),
+            )
+        };
+        result == ERROR_FILE_NOT_FOUND || (result == ERROR_SUCCESS && value == 0)
+    }
+
+    check_loader(cfg!(target_env = "msvc"), crate::window::windows_build(), override_off)
+}
+
+fn check_loader(msvc: bool, build: Option<u32>, override_off: impl Fn(PCWSTR, PCWSTR) -> bool) -> Result<(), &'static str> {
+    if !msvc || !matches!(build, Some(14393..)) {
+        return Err("Requires an MSVC build and Windows 10 version 1607 or later.");
+    }
+    if !override_off(
+        w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options"),
+        w!("DevOverrideEnable"),
+    ) || !override_off(
+        w!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\SideBySide"),
+        w!("PreferExternalManifest"),
+    ) {
+        return Err("Cannot verify that Windows DLL and manifest overrides are off.");
+    }
+    Ok(())
+}
+
+// The installer is per-user. This cannot protect against another program
+// replacing notchera.exe before the owner starts it.
+// Hold the running image and every ancestor against rename through UAC,
+// refuse links, and verify the kernel name against the mapped image.
 pub(super) fn pin_image() -> Option<(PathBuf, Vec<File>)> {
     let image = std::env::current_exe().ok()?;
     let bytes = image.to_str()?.as_bytes();
@@ -182,9 +226,13 @@ fn powershell(system: &Path, scratch: &Path, receipt: &Path, body: &str) -> Opti
 }
 
 pub fn helper(args: &[String]) -> i32 {
+    // First action after argv dispatch, before any shell, crypto or process
+    // calls. build.rs covers static imports. There are no delay imports.
+    if unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) }.is_err() {
+        return 1;
+    }
     fn run(args: &[String]) -> Option<i32> {
         let body = script(args)?;
-        unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) }.ok()?;
         let system = system_dir()?;
         let scratch = Scratch::create(&system)?;
         let mut child = powershell(&system, &scratch.0, &admin::path()?, &body)?.spawn().ok()?;
@@ -198,6 +246,19 @@ pub fn helper(args: &[String]) -> i32 {
 mod tests {
     use super::*;
     const ID: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+    #[test]
+    fn refuse_unsupported_loader_or_either_redirection_override_before_uac() {
+        let off = |_: PCWSTR, _: PCWSTR| true;
+        assert!(check_loader(true, Some(14393), off).is_ok());
+        assert!(check_loader(false, Some(22621), off).is_err());
+        assert!(check_loader(true, None, off).is_err());
+        assert!(check_loader(true, Some(14392), off).is_err());
+        for enabled in ["DevOverrideEnable", "PreferExternalManifest"] {
+            assert!(check_loader(true, Some(22621), |_, name| unsafe { name.to_string().unwrap() != enabled }).is_err());
+        }
+    }
+
     #[test]
     fn pins_test_image_and_its_build_directory() {
         // Keep the unit test inside the build output. Production also

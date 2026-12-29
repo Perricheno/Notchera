@@ -105,7 +105,11 @@ pub enum Deferred {
 }
 
 pub fn main_entry() -> i32 {
-    let args: Vec<String> = std::env::args().collect();
+    // args() can panic on invalid UTF-16 and load the backtrace DLL before
+    // the UAC child has restricted dynamic DLL searches.
+    let Some(args) = std::env::args_os().map(|s| s.into_string().ok()).collect::<Option<Vec<_>>>() else {
+        return 1;
+    };
     // Dedicated UAC child. Never start a UI, logger or service in this mode.
     if args.get(1).is_some_and(|arg| arg == services::phone_folder::HELPER) {
         return services::phone_folder::helper(&args[2..]);

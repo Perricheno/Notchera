@@ -125,6 +125,9 @@ impl Admin for Windows {
         let Some(args) = launch::arguments(op, id, self.1) else {
             return Outcome::Incomplete;
         };
+        if let Err(reason) = launch::loader_policy() {
+            return Outcome::Refused(reason);
+        }
         let Some(sys) = launch::system_dir() else {
             return Outcome::Refused("Windows PowerShell is unavailable.");
         };
