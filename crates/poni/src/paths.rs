@@ -132,7 +132,7 @@ fn downloads_dir() -> Option<PathBuf> {
     known_folder(&windows::Win32::UI::Shell::FOLDERID_Downloads)
 }
 
-fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
+pub(crate) fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::UI::Shell::{SHGetKnownFolderPath, KF_FLAG_DEFAULT};

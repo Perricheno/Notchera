@@ -973,6 +973,7 @@ enum Scene {
     TodayPicked,
     /// The shelf while files are dragged over the island.
     ShelfDrop,
+    ShelfPhoneFolder,
     /// An empty shelf: the drop zone and the Phone drop tile.
     ShelfEmpty,
     /// Phone drop open: the QR code waits for a phone.
@@ -1311,7 +1312,7 @@ const SAMPLE_SCRIPT: &str = "Hi everyone, this one takes two minutes. Today I'll
 Drop any file on the island and it waits on the Shelf. Press the phone button, scan the code, and the file is on your phone. \
 No cable, no account, nothing to install on the phone.\n\nThat's it. Thanks for watching.";
 
-const SCENES: [Scene; 129] = [
+const SCENES: [Scene; 130] = [
     Scene::IdleClock,
     Scene::IdleEyes,
     Scene::Media,
@@ -1332,6 +1333,7 @@ const SCENES: [Scene; 129] = [
     Scene::Page(PageKind::Focus),
     Scene::Page(PageKind::Shelf),
     Scene::ShelfDrop,
+    Scene::ShelfPhoneFolder,
     Scene::ShelfPhone,
     Scene::ShelfPhoneAsk,
     Scene::ShelfPhoneReceive,
@@ -1504,6 +1506,7 @@ impl Scene {
             Scene::TodayDay => "page-today-day".into(),
             Scene::TodayPicked => "page-today-picked".into(),
             Scene::ShelfDrop => "page-shelf-drop".into(),
+            Scene::ShelfPhoneFolder => "page-shelf-phone-folder".into(),
             Scene::ShelfEmpty => "page-shelf-empty".into(),
             Scene::ShelfPhone => "page-shelf-phone".into(),
             Scene::ShelfPhoneAsk => "page-shelf-phone-ask".into(),
@@ -1601,7 +1604,7 @@ impl Scene {
             Scene::HealthEmpty | Scene::HealthStale => Some(PageKind::Health),
             Scene::MeetingRecording | Scene::MeetingSaved => Some(PageKind::Meeting),
             Scene::TodayDay | Scene::TodayPicked => Some(PageKind::Today),
-            Scene::ShelfDrop | Scene::ShelfEmpty | Scene::ShelfPhone | Scene::ShelfPhoneAsk | Scene::ShelfPhoneReceive => Some(PageKind::Shelf),
+            Scene::ShelfDrop | Scene::ShelfPhoneFolder | Scene::ShelfEmpty | Scene::ShelfPhone | Scene::ShelfPhoneAsk | Scene::ShelfPhoneReceive => Some(PageKind::Shelf),
             Scene::TabClick => Some(PageKind::ALL[0]),
             Scene::GearClick
             | Scene::SettingsStayOnTop
@@ -2642,6 +2645,7 @@ impl SelfTest {
                 // Calendar with nothing added yet, light.
                 list.push((crate::settings_window::Section::Calendar, true));
                 list.push((crate::settings_window::Section::Iphone, true));
+                list.push((crate::settings_window::Section::PhoneFolder, true));
                 // AI usage has a section only while its add-on is on: as it is then.
                 let ai = crate::settings_window::Section::Ai;
                 if !list.contains(&(ai, false)) {
@@ -2660,7 +2664,8 @@ impl SelfTest {
                         let weather_was = app.st.addons.get(WEATHER.id).cloned();
                         if section == weather {
                             app.st.addons.insert(WEATHER.id, AddonStatus::Ready);
-                        }                        // Mail: the sign-in form with made-up input (dark), and
+                        }
+                        // Mail: the sign-in form with made-up input (dark), and
                         // an account connected (light).
                         if section == crate::settings_window::Section::Mail {
                             app.st.codes = Default::default();
@@ -2681,7 +2686,11 @@ impl SelfTest {
                             let wrote = fs::write(self.dir.join("iphone-setup.html"), page);
                             self.checks.push(check("iphone-setup-page", wrote.is_ok(), "written to iphone-setup.html".to_string()));
                         }
+                        if section == crate::settings_window::Section::PhoneFolder {
+                            app.st.phone_folder = crate::services::phone_folder::Model::scene(light);
+                        }
                         let (w, h, px) = app.selftest_settings_shot(section, light);
+                        app.st.phone_folder = Default::default();
                         if let Some(was) = phone_was {
                             app.st.iphone = was;
                         }
@@ -3122,6 +3131,7 @@ impl SelfTest {
         // A new song's title shows for its few seconds (held here).
         st.ui.peek_until = if scene == Scene::AsidePeek { now + 30.0 } else { 0.0 };
         st.phone = fake_phone(scene);
+        st.phone_folder = if scene == Scene::ShelfPhoneFolder { crate::services::phone_folder::Model::scene(false) } else { Default::default() };
         let empty_shelf = matches!(scene, Scene::ShelfEmpty);
         st.store.shelf.items = if empty_shelf { Vec::new() } else { self.shelf_items.clone() };
         if !empty_shelf {

@@ -25,6 +25,7 @@ pub mod glass;
 pub mod hdr;
 pub mod health;
 pub mod ics;
+pub mod phone_folder;
 pub mod look;
 pub mod listen;
 pub mod lrc;

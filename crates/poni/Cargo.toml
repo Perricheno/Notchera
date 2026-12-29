@@ -54,6 +54,8 @@ features = [
     "Storage_Streams",
     # The mail connection's TLS (services/mail_tls.rs).
     "Networking",
+    "Networking_Connectivity", # iPhone folder: profile changes, without polling
+    "Win32_Networking_NetworkListManager",
     "Networking_Sockets",
     "Web_Http",
     "Web_Http_Filters",

@@ -130,6 +130,8 @@ pub enum VoiceCmd {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     Voice(VoiceCmd),
+    #[cfg(windows)]
+    PhoneFolder(crate::services::phone_folder::Action),
     Meeting(MeetingCmd),
     Media(MediaCmd),
     /// Open a file/folder with its default handler.

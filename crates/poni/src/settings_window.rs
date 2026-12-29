@@ -50,7 +50,7 @@ const TITLE_H: f32 = 30.0;
 const CONTENT_Y: f32 = 70.0;
 /// Sidebar rows.
 const NAV_Y: f32 = 64.0;
-const NAV_H: f32 = 29.0;
+const NAV_H: f32 = 28.0;
 const NAV_GAP: f32 = 1.0;
 const NAV_TILE: f32 = 22.0;
 /// Rows: one line, or a label over a dim line.
@@ -164,6 +164,7 @@ pub enum Section {
     Tabs,
     Calendar,
     Iphone,
+    PhoneFolder,
     Addons,
     /// Clipboard history's limits and what it keeps (Windows).
     Clipboard,
@@ -175,7 +176,7 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 16] = [
+    pub const ALL: [Section; 17] = [
         Section::General,
         Section::Appearance,
         Section::Island,
@@ -185,6 +186,7 @@ impl Section {
         Section::Tabs,
         Section::Calendar,
         Section::Iphone,
+        Section::PhoneFolder,
         Section::Addons,
         Section::Clipboard,
         Section::Focus,
@@ -202,6 +204,7 @@ impl Section {
             Section::Music => "Music and lyrics",
             Section::Popups => "Pop-ups",
             Section::Mail => "Mail",
+            Section::PhoneFolder => "iPhone folder",
             Section::Tabs => "Tabs",
             Section::Calendar => "Calendar",
             Section::Iphone => "iPhone",
@@ -224,6 +227,7 @@ impl Section {
             Section::Music => "music",
             Section::Popups => "popups",
             Section::Mail => "mail",
+            Section::PhoneFolder => "phone-folder",
             Section::Tabs => "tabs",
             Section::Calendar => "calendar",
             Section::Iphone => "iphone",
@@ -245,6 +249,7 @@ impl Section {
             Section::Music => Icon::Music,
             Section::Popups => Icon::Volume,
             Section::Mail => Icon::Message,
+            Section::PhoneFolder => Icon::Phone,
             Section::Tabs => Icon::App,
             Section::Calendar => Icon::Calendar,
             Section::Iphone => Icon::Phone,
@@ -267,6 +272,7 @@ impl Section {
             Section::Music => palette::PINK,
             Section::Popups => palette::CYAN,
             Section::Mail => Color::hex(0xEA4335),
+            Section::PhoneFolder => palette::BLUE,
             Section::Tabs => palette::GREEN,
             Section::Calendar => palette::RED,
             Section::Iphone => Color::hex(0x5856D6),
@@ -289,7 +295,7 @@ impl Section {
             Section::Caffeine => st.caffeine_on(),
             Section::Ai => st.ai_usage_on(),
             // The mail connection is Windows' only for now.
-            Section::Mail => cfg!(windows),
+            Section::Mail | Section::PhoneFolder => cfg!(windows),
             // Read and kept by the Windows app.
             Section::Calendar | Section::Iphone => cfg!(windows),
             _ => true,
@@ -432,10 +438,15 @@ fn switch(key: Key, label: &str, sub: Option<&str>, on: bool) -> Item {
 #[path = "settings_mail.rs"]
 mod mail;
 pub use mail::PASSWORD_ID;
+#[cfg(windows)]
+#[path = "settings_phone_folder.rs"]
+mod phone_folder;
 
 /// A section's content, top to bottom.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Block {
+    #[cfg(windows)]
+    PhoneFolder,
     /// Rows on one card, with a caption above it.
     Group(Option<&'static str>, Vec<Item>),
     /// This copy's version, Check now, and a new version when there is one.
@@ -621,6 +632,10 @@ fn offset_text(ms: i32) -> String {
 pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
     let s = &st.settings;
     match section {
+        #[cfg(windows)]
+        Section::PhoneFolder => vec![Block::PhoneFolder],
+        #[cfg(not(windows))]
+        Section::PhoneFolder => vec![],
         Section::General => {
             let mut rows = vec![
                 item(Key::Autostart, AUTOSTART.0, Some(AUTOSTART.1), Ctl::Switch(st.ui.autostart)),
@@ -1217,6 +1232,8 @@ impl View {
             let mut ui = Ui::new(c, &mut self.input, &mut hits, now);
             match draw(&mut ui, st, self.section, frame, light, &mut self.scroll, &mut self.motion) {
                 Some(Nav::Section(s)) => {
+                    #[cfg(windows)]
+                    st.phone_folder.leave();
                     self.section = s;
                     self.scroll = Scroll::default();
                     self.motion.leave_section();
@@ -1560,6 +1577,8 @@ fn block_h(st: &AppState, b: &Block) -> f32 {
         Block::Mail => mail::height(st),
         Block::Calendars => crate::pages::calendars::calendar_height(st),
         Block::Iphone => crate::pages::iphone::phone_height(st),
+        #[cfg(windows)]
+        Block::PhoneFolder => phone_folder::HEIGHT,
         Block::Note(_) => 18.0,
     }
 }
@@ -1608,6 +1627,8 @@ fn draw_block(ui: &mut Ui, st: &mut AppState, b: &Block, bi: usize, at: Rect, vi
         Block::Mail => mail::draw(ui, st, r, sf),
         Block::Calendars => crate::pages::calendars::draw_calendar(ui, st, r, view, sf.group),
         Block::Iphone => crate::pages::iphone::draw_phone(ui, st, r, view, sf.group),
+        #[cfg(windows)]
+        Block::PhoneFolder => phone_folder::draw(ui, st, r, view, sf),
         Block::Note(t) => ui.c.text(t, Rect::new(r.x + 2.0, r.y, r.w, r.h), &TextStyle::footnote().color(palette::TEXT_FAINT)),
     }
     next
