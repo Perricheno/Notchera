@@ -9,3 +9,8 @@ mcheck = "check -p poni --target aarch64-apple-darwin"
 
 [target.x86_64-pc-windows-gnu]
 linker = "x86_64-w64-mingw32-gcc"
+
+# Windows builds carry the C runtime with them: a clean PC may not have
+# VCRUNTIME140.dll (the app and the dictation helper in voice/ alike).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
