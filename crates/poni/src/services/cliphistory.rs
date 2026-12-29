@@ -47,7 +47,7 @@ const DECODE_MAX: u32 = 4096;
 /// The most paths kept from one copied file list.
 const MAX_FILES: u32 = 10_000;
 /// Set on what the history itself puts back, so it isn't taken as a new copy.
-const OWN_MARK: PCWSTR = w!("Notchera.ClipboardHistory");
+pub(crate) const OWN_MARK: PCWSTR = w!("Notchera.ClipboardHistory");
 
 #[derive(Default)]
 struct Shared {

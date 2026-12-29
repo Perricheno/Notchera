@@ -43,6 +43,11 @@ jobs:
       - name: Tests
         run: cargo test --workspace --release --locked
 
+      # Its own workspace: a separate GPL-3.0 program.
+      - name: Dictation helper
+        run: cargo test --release --locked
+        working-directory: voice
+
       - name: Self-test (scripted screenshots)
         shell: pwsh
         run: |

@@ -6,11 +6,12 @@
 
 use poni_core::voice::TYPE_MOST;
 use std::time::{Duration, Instant};
+use windows::core::w;
 use windows::Win32::Foundation::{CloseHandle, GlobalFree, HANDLE, HGLOBAL, HWND};
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
+    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};
@@ -250,8 +251,21 @@ fn not_memory(format: u32) -> bool {
     matches!(format, 2 | 3 | 9 | 14 | 0x80 | 0x82 | 0x83 | 0x8E) || (0x200..=0x3FF).contains(&format)
 }
 
+/// The formats that keep a copy private: the monitors' mark, the history's
+/// and the cloud's.
+fn privacy_marks() -> [u32; 3] {
+    // SAFETY: registering format names.
+    unsafe {
+        [
+            RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing")),
+            RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory")),
+            RegisterClipboardFormatW(w!("CanUploadToCloudClipboard")),
+        ]
+    }
+}
+
 /// Everything on the clipboard, to put back. None: too much, or unreadable.
-fn save(owner: HWND) -> Option<Vec<(u32, Vec<u8>)>> {
+pub(crate) fn save(owner: HWND) -> Option<Vec<(u32, Vec<u8>)>> {
     let _open = Open::new(owner)?;
     let mut all = Vec::new();
     let (mut format, mut total) = (0, 0usize);
@@ -263,7 +277,14 @@ fn save(owner: HWND) -> Option<Vec<(u32, Vec<u8>)>> {
         if not_memory(format) {
             continue;
         }
-        let Ok(handle) = (unsafe { GetClipboardData(format) }) else { continue };
+        let Ok(handle) = (unsafe { GetClipboardData(format) }) else {
+            // A mark left without data still has to come back: zeros keep
+            // the copy out of histories and monitors.
+            if privacy_marks().contains(&format) {
+                all.push((format, vec![0; 4]));
+            }
+            continue;
+        };
         let mem = HGLOBAL(handle.0);
         unsafe {
             let size = GlobalSize(mem);
@@ -273,6 +294,9 @@ fn save(owner: HWND) -> Option<Vec<(u32, Vec<u8>)>> {
             }
             let ptr = GlobalLock(mem) as *const u8;
             if ptr.is_null() {
+                if privacy_marks().contains(&format) {
+                    all.push((format, vec![0; 4]));
+                }
                 continue;
             }
             all.push((format, std::slice::from_raw_parts(ptr, size).to_vec()));
@@ -281,13 +305,29 @@ fn save(owner: HWND) -> Option<Vec<(u32, Vec<u8>)>> {
     }
 }
 
-fn restore(owner: HWND, all: &[(u32, Vec<u8>)]) {
-    let Some(_open) = Open::new(owner) else { return };
+pub(crate) fn restore(owner: HWND, all: &[(u32, Vec<u8>)]) {
+    // The dictated text mustn't stay, so a busy clipboard is waited for.
+    let Some(_open) = (0..10).find_map(|_| Open::new(owner)) else {
+        crate::pwarn!("dictation: the clipboard stayed busy; it couldn't be put back");
+        return;
+    };
+    // Putting it back is no new copy: the histories already had their say.
+    let mut all = all.to_vec();
+    if !all.is_empty() {
+        let [_, can, cloud] = privacy_marks();
+        // SAFETY: registering a format name.
+        let own = unsafe { RegisterClipboardFormatW(crate::services::cliphistory::OWN_MARK) };
+        for (format, value) in [(own, 1u32), (can, 0), (cloud, 0)] {
+            if !all.iter().any(|(f, _)| *f == format) {
+                all.push((format, value.to_le_bytes().to_vec()));
+            }
+        }
+    }
     unsafe {
         if EmptyClipboard().is_err() {
             return;
         }
-        for (format, bytes) in all {
+        for (format, bytes) in &all {
             let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, bytes.len()) else { continue };
             let dst = GlobalLock(mem) as *mut u8;
             if dst.is_null() {
@@ -348,7 +388,6 @@ mod tests {
     #[test]
     #[ignore = "takes the foreground: run it when nobody is typing"]
     fn into_a_window_of_our_own() {
-        use windows::core::w;
         use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
         use windows::Win32::UI::WindowsAndMessaging::{
             CreateWindowExW, DestroyWindow, DispatchMessageW, GetWindowTextW, PeekMessageW, SetForegroundWindow, ShowWindow, ES_PASSWORD, MSG, PM_REMOVE, SW_SHOW,

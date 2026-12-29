@@ -1,0 +1,8 @@
+notchera-voice.exe is a separate program that Notchera starts for dictation.
+It is free software under the GNU GPL, version 3 or later (see its licence).
+
+Its source is the folder "voice" of Notchera's repository, at the tag of the
+version you have:
+
+    https://github.com/Perricheno/Notchera/tree/main/voice
+    https://github.com/Perricheno/Notchera/tags

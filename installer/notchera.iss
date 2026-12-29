@@ -2,6 +2,8 @@
 ;
 ; Build after `cargo build -p poni --release`:
 ;   iscc /DAppVersion=0.1.0 installer\notchera.iss   -> dist\Notchera-Setup-0.1.0.exe
+; The dictation helper is built first, in voice\ (cargo build --release): a
+; separate GPL-3.0 program that goes beside the app with its licence.
 ;
 ; Per-user install: no admin rights and no UAC prompt. The app goes to
 ; %LOCALAPPDATA%\Programs\Notchera; settings and data in %APPDATA%\Notchera
@@ -12,6 +14,9 @@
 #endif
 #ifndef ExeSource
   #define ExeSource "..\target\release\notchera.exe"
+#endif
+#ifndef VoiceSource
+  #define VoiceSource "..\voice\target\release\notchera-voice.exe"
 #endif
 #define AppName "Notchera"
 #define AppPublisher "Perricheno"
@@ -68,6 +73,10 @@ Name: "autostart"; Description: "{cm:Autostart}"; GroupDescription: "{cm:Startup
 Source: "{#ExeSource}"; DestDir: "{app}"; DestName: "{#AppExe}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
+; Dictation's helper, its licence and where its source is (GPL-3.0).
+Source: "{#VoiceSource}"; DestDir: "{app}"; DestName: "notchera-voice.exe"; Flags: ignoreversion
+Source: "..\voice\LICENSE"; DestDir: "{app}"; DestName: "notchera-voice-LICENSE.txt"; Flags: ignoreversion
+Source: "..\voice\SOURCE.txt"; DestDir: "{app}"; DestName: "notchera-voice-SOURCE.txt"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"

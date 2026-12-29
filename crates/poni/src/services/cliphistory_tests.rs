@@ -180,6 +180,33 @@ fn child() {
     assert_eq!(view().items[0].files, [path]);
     assert!(view().items[0].bytes < 1000);
 
+    // Dictation borrows the clipboard for one paste and puts it back: that
+    // is not a new copy, and what was marked private stays marked.
+    other.text("borrowed", &[]);
+    until("borrowed", || previews()[0] == "borrowed");
+    let saved = crate::services::voice_insert::save(other.0).expect("saved");
+    other.text("copied later", &[]);
+    until("copied later", || previews()[0] == "copied later");
+    assert!(crate::services::clipboard::set_secret_text(other.0, "dictated words"));
+    crate::services::voice_insert::restore(other.0, &saved);
+    settle();
+    assert_eq!(previews()[..2], ["copied later", "borrowed"]);
+    let can = format_id(w!("CanIncludeInClipboardHistory"));
+    assert_eq!(other.read(can), Some(vec![0; 4]), "Windows' history isn't told twice");
+    // A mark with no data of its own, as some password managers leave it.
+    let exclude = format_id(w!("ExcludeClipboardContentFromMonitorProcessing"));
+    {
+        let _open = OpenGuard::open(other.0).expect("open");
+        unsafe {
+            EmptyClipboard().expect("emptied");
+            // (A null handle reads as an error though Windows takes it.)
+            let _ = SetClipboardData(exclude, HANDLE::default());
+        }
+    }
+    let saved = crate::services::voice_insert::save(other.0).expect("saved");
+    crate::services::voice_insert::restore(other.0, &saved);
+    assert!(other.read(exclude).is_some(), "the mark is kept");
+
     // Pause stops listening; what is copied meanwhile is not kept.
     let n = view().items.len();
     set_paused(true);
