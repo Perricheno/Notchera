@@ -5,7 +5,7 @@
 use super::mail::{Conn, Signal, Trouble, Waiter};
 use std::time::{Duration, Instant};
 use windows::core::{Error, HSTRING};
-use windows::Foundation::{AsyncActionCompletedHandler, AsyncOperationProgressHandler, AsyncOperationWithProgressCompletedHandler, AsyncStatus};
+use windows::Foundation::{AsyncActionCompletedHandler, AsyncOperationWithProgressCompletedHandler, AsyncStatus};
 use windows::Networking::HostName;
 use windows::Networking::Sockets::{SocketError, SocketErrorStatus, SocketProtectionLevel, StreamSocket};
 use windows::Storage::Streams::{Buffer, DataReader, DataWriter, IBuffer, IInputStream, IOutputStream, InputStreamOptions};
@@ -70,11 +70,15 @@ fn until(done: impl Fn() -> bool, timeout: Duration, waiter: &mut Waiter) -> Res
 }
 
 pub fn connect(host: &str, port: u16, waiter: &mut Waiter) -> Result<Box<dyn Conn>, Trouble> {
+    open(host, port, SocketProtectionLevel::Tls12, waiter)
+}
+
+fn open(host: &str, port: u16, level: SocketProtectionLevel, waiter: &mut Waiter) -> Result<Box<dyn Conn>, Trouble> {
     let lost = |e: Error| trouble(&e);
     let socket = StreamSocket::new().map_err(lost)?;
     let name = HostName::CreateHostName(&HSTRING::from(host)).map_err(lost)?;
     let op = socket
-        .ConnectWithProtectionLevelAsync(&name, &HSTRING::from(port.to_string()), SocketProtectionLevel::Tls12)
+        .ConnectWithProtectionLevelAsync(&name, &HSTRING::from(port.to_string()), level)
         .map_err(lost)?;
     let wake = waiter.tx.clone();
     op.SetCompleted(&AsyncActionCompletedHandler::new(move |_, _| {
@@ -102,7 +106,8 @@ impl Conn for Tls {
         let buffer = writer.DetachBuffer().map_err(lost)?;
         let op = self.output.WriteAsync(&buffer).map_err(lost)?;
         let wake = waiter.tx.clone();
-        op.SetProgress(&AsyncOperationProgressHandler::new(|_, _| Ok(()))).map_err(lost)?;
+        // No progress handler: setting one while the write ends corrupts memory
+        // inside Windows.Networking.dll (it took the whole app down).
         op.SetCompleted(&AsyncOperationWithProgressCompletedHandler::new(move |_, _| {
             let _ = wake.send(Signal::Wake);
             Ok(())
@@ -166,5 +171,61 @@ mod tests {
         for bad in ["expired.badssl.com", "wrong.host.badssl.com", "self-signed.badssl.com"] {
             assert_eq!(greet(bad, 443), Err(Trouble::Insecure), "{bad}");
         }
+    }
+
+    /// Windows once crashed in the middle of a write: many short exchanges
+    /// with a server here, woken all the time for no reason. By hand:
+    /// `cargo test -- --ignored many_exchanges`.
+    #[test]
+    #[ignore = "takes 20 seconds"]
+    fn many_exchanges_with_needless_wakes() {
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for s in server.incoming() {
+                let Ok(mut s) = s else { continue };
+                std::thread::spawn(move || {
+                    let _ = s.set_nodelay(true);
+                    let mut b = [0; 256];
+                    while let Ok(n @ 1..) = s.read(&mut b) {
+                        if s.write_all(&b[..n]).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        let end = Instant::now() + Duration::from_secs(20);
+        let clients: Vec<_> = (0..4)
+            .map(|_| {
+                std::thread::spawn(move || {
+                    let mut rounds = 0u32;
+                    while Instant::now() < end {
+                        let mut waiter = Waiter::new();
+                        let wake = waiter.tx.clone();
+                        std::thread::spawn(move || {
+                            while wake.send(Signal::Wake).is_ok() {
+                                for _ in 0..200 {
+                                    std::hint::spin_loop();
+                                }
+                            }
+                        });
+                        let mut c = open("127.0.0.1", port, SocketProtectionLevel::PlainSocket, &mut waiter).expect("connects");
+                        for _ in 0..200 {
+                            c.send(b"0123456789", &mut waiter).expect("sends");
+                            let mut got = 0;
+                            while got < 10 {
+                                got += c.recv(Duration::from_secs(5), &mut waiter).expect("reads").expect("in time").len();
+                            }
+                            rounds += 1;
+                        }
+                    }
+                    rounds
+                })
+            })
+            .collect();
+        let rounds: u32 = clients.into_iter().map(|c| c.join().unwrap()).sum();
+        println!("{rounds} exchanges");
     }
 }
