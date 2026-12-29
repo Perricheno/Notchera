@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Music of its own** (Windows): the Music page starts sound without a browser. **Discover**: full songs from the open catalogue [Audius](https://audius.co), trending by genre or searched, with likes kept on your PC. **Radio**: stations by mood, a search of the Radio Browser directory, favourites. **Sounds**: rain, thunder, sea, wind, forest, night, fireplace, fan, brown and white noise, made on the PC and mixed, with a sleep timer. **My music**: the files in a folder you pick or drop on the page. What plays shows in the closed island and answers the media keys, except the ambient sounds, which leave the keys to your music.
 - **Script lines glide in every time.** A line no longer jumps into place after the page rested between lines.
 - **Removed:** Japanese readings (the add-on, and romaji under Japanese lyrics). Japanese lines show as they are written, and the files the add-on had downloaded are deleted. Pronunciation under Korean and Chinese lines stays.
 - **A real calendar on the Today tab** (Windows): a month grid with previous, next and Today, every day can be pressed, and the day shows on the right with its events. Open an event for its time, place, notes and calendar, with Join, Open link and Copy. Add your own events with no account: type "Dentist tomorrow 15:30" (or "завтра", "в пятницу") or use the editor; change them, delete with Undo, and be reminded. The CPU, memory and disk tiles left this tab (the System page has them).

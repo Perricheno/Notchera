@@ -21,6 +21,7 @@ Notchera is a small black island at the top of your screen. While it rests it sh
 - **Terminal.** PowerShell inside the island, with a button that starts [Claude Code](https://docs.claude.com/en/docs/claude-code) if it is installed. Start any other command-line shell or program from the prompt.
 - **Screen time.** How long the PC and each app were used, today and over the last seven days.
 - **File shelf.** Drop files on the island and drag them out later. A phone on the same network can send files to it by scanning a QR code, and one folder can be shared with the iPhone's Files app.
+- **Radio, sounds and your music.** Songs from [Audius](https://audius.co), internet radio, ambient sounds with a sleep timer, and your own music files, played by the island itself.
 - **Profile card.** Your contacts and links with a QR code to show others.
 - **Tasks.** A quick to-do list.
 - **Focus timer.** Pomodoro with work and break phases.
@@ -112,6 +113,8 @@ Notchera has no account, ads, analytics or tracking.
 - **Apple Music lyrics:** only if you add your Apple Music token; it is sent to Apple.
 - **One-time codes:** only if you add a Gmail account, Notchera keeps a connection to Gmail's mail server (IMAP) while the PC is awake and unlocked. It reads new mail without marking, moving or deleting it. The app password is stored sealed for your Windows account.
 - **Phone drop:** a web page on your local network, only while its panel is open.
+- **Discover:** asks [Audius](https://audius.co) for a list only when you press it or search; playing a song streams it from Audius. No account and no key.
+- **Radio:** playing a station connects to that station; a station search sends the words you type to [Radio Browser](https://www.radio-browser.info).
 - **iPhone folder:** only while you share a folder; it is reachable through the PC's own Wi-Fi and wired connections.
 - **Calendar link:** only if you add one; Notchera asks that address for your events.
 - **Dictation:** speech is recognised on your PC. Its model is downloaded from [Hugging Face](https://huggingface.co/TelegramMessenger/TinyASR) when you switch it on.

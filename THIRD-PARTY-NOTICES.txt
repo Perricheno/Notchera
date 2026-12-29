@@ -4,6 +4,26 @@ Notchera's own code is under the MIT license (LICENSE). The parts below come
 from others and keep their own terms.
 
 ------------------------------------------------------------------------------
+Music in Discover: Audius (https://audius.co)
+
+Used for: the songs, artwork and track details shown on the Music page's
+Discover view. Nothing of it is part of Notchera or kept on the PC: songs are
+only streamed.
+
+The tracks are licensed by their uploaders. Audius's Open Music License lets
+music players stream and publicly perform them, except where an uploader set
+other terms:
+https://openaudiofoundation.org/open-music-license.pdf
+
+------------------------------------------------------------------------------
+Internet radio
+
+The built-in stations are the broadcasters' own public stream addresses
+(crates/poni-core/src/radio.rs names each and the page that publishes it);
+their programmes stay theirs. The station search asks the community Radio
+Browser directory (https://www.radio-browser.info).
+
+------------------------------------------------------------------------------
 Phosphor Icons 2.1.1 (@phosphor-icons/core)
 
 Used for: the interface's icons, crates/poni/src/icon_paths.rs (the bold and

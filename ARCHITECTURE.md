@@ -26,6 +26,7 @@ the `PONI_` prefix. The binary is `notchera.exe`.
  audio (volume)     ─┼──► mpsc + PostMessage ───► │      ├─ activities  collapsed pill content
  bluetooth          ─┤     (WM_APP_EVENT)         │      └─ island       spring-animated outline
  imaging (thumbs)   ─┤                            │
+ player, ambient    ─┤  (only while playing)      │
  phone drop (LAN)   ─┘ on demand, while the Shelf's phone panel is open
  frame clock thread ── WM_APP_FRAME (display vblank, only while animating)
 ```
@@ -78,12 +79,13 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect);  // draw and handle inp
 
 | File | What |
 |---|---|
-| `app.rs`, `app_keys.rs`, `app_touch.rs`, `app_downloads.rs` | message loop, island state machine, input, timers, commands |
+| `app.rs`, `app_keys.rs`, `app_touch.rs`, `app_downloads.rs`, `app_player.rs` | message loop, island state machine, input, timers, commands |
 | `activities.rs` | collapsed modes, their geometry and drawing |
 | `pill/*.rs` | the floating Pill and Diorama themes |
 | `gfx.rs`, `icons.rs`, `ui.rs`, `island.rs`, `window.rs` | rendering and UI foundation |
 | `state.rs`, `events.rs`, `commands.rs` | shared contracts |
 | `pages/*.rs` | the open island's pages |
+| `pages/player.rs`, `services/player*.rs`, `services/ambient.rs` | the Music page's own player: radio and songs through `MediaPlayer`, ambient sounds through WASAPI; its decisions are `poni_core::player` |
 | `services/*.rs` | everything that talks to Windows, files or the network |
 | `settings_window.rs`, `settings_host.rs` | the Advanced settings window |
 | `dragdrop.rs`, `shell.rs`, `tray.rs`, `autostart.rs` | OS integration |
