@@ -368,7 +368,8 @@ pub fn parse(data: &[u8]) -> Option<Calendar> {
                 }
                 stack.pop();
                 match what.as_str() {
-                    "VEVENT" if event.start.is_some() && cal.events.len() < MAX_EVENTS => cal.events.push(std::mem::take(&mut event)),
+                    // A cancelled instance of a series need not say when it would have started.
+                    "VEVENT" if (event.start.is_some() || (event.cancelled && event.recurrence_id.is_some())) && cal.events.len() < MAX_EVENTS => cal.events.push(std::mem::take(&mut event)),
                     "VTIMEZONE" if !tzid.is_empty() && cal.zones.len() < MAX_ZONES => {
                         cal.zones.insert(std::mem::take(&mut tzid), std::mem::take(&mut zone));
                     }

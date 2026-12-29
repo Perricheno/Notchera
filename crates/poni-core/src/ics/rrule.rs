@@ -133,11 +133,14 @@ impl Rule {
         let len = i32::from(days_in_month(year, month));
         let first = days_from_civil(year, month, 1);
         if !self.bymonthday.is_empty() {
+            // BYDAY beside it narrows the days, ordinals and all.
+            let mut named = Vec::new();
+            self.days_by_weekday(first, first + i64::from(len - 1), &mut named);
             for &n in &self.bymonthday {
                 let d = if n > 0 { n } else { len + 1 + n };
                 if (1..=len).contains(&d) {
                     let day = first + i64::from(d - 1);
-                    if self.weekday_listed(day) {
+                    if self.byday.is_empty() || named.contains(&day) {
                         out.push(day);
                     }
                 }

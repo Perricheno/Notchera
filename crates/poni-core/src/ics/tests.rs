@@ -162,6 +162,14 @@ fn monthly() {
 }
 
 #[test]
+fn an_ordinal_weekday_holds_beside_a_day_of_the_month() {
+    // The 1st of the month, when it is the month's first Monday: not the 15th,
+    // the third.
+    let got = dates("20270201", "RRULE:FREQ=MONTHLY;BYDAY=1MO;BYMONTHDAY=1,15;COUNT=3", "2027-02-01", "2027-12-31");
+    assert_eq!(got, ["2027-02-01", "2027-03-01", "2027-11-01"]);
+}
+
+#[test]
 fn yearly() {
     let long = |first: &str, rule: &str| dates(first, rule, "2024-01-01", "2033-01-01");
     assert_eq!(long("20240229", "RRULE:FREQ=YEARLY"), ["2024-02-29", "2028-02-29", "2032-02-29"]);
@@ -184,7 +192,7 @@ fn rules_not_expanded_show_once_and_never_hang() {
 fn exdates_rdates_changes_and_cancellations() {
     let series = "BEGIN:VEVENT\nUID:s\nSUMMARY:Standup\nDTSTART:20261229T090000Z\nDTEND:20261229T091500Z\nRRULE:FREQ=DAILY;COUNT=5\nEXDATE:20261230T090000Z\nRDATE:20270110T090000Z\nEND:VEVENT";
     let moved = "BEGIN:VEVENT\nUID:s\nSUMMARY:Standup (late)\nRECURRENCE-ID:20261231T090000Z\nDTSTART:20261231T110000Z\nDTEND:20261231T111500Z\nEND:VEVENT";
-    let gone = "BEGIN:VEVENT\nUID:s\nRECURRENCE-ID:20270101T090000Z\nSTATUS:CANCELLED\nDTSTART:20270101T090000Z\nEND:VEVENT";
+    let gone = "BEGIN:VEVENT\nUID:s\nRECURRENCE-ID:20270101T090000Z\nSTATUS:CANCELLED\nEND:VEVENT";
     let other = "BEGIN:VEVENT\nUID:x\nSTATUS:CANCELLED\nDTSTART:20261229T120000Z\nEND:VEVENT";
     let e = run(&[series, moved, gone, other].join("\n"), "2026-12-29", "2027-02-01", &UTC);
     let got: Vec<_> = e.iter().map(|e| (e.start.as_str(), e.title.as_str())).collect();

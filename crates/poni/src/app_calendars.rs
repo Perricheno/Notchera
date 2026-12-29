@@ -25,6 +25,8 @@ pub(super) struct State {
     events: HashMap<u32, Vec<Event>>,
     /// The day the events were worked out from.
     day: i64,
+    /// The day of each calendar's last answer from its server.
+    heard: HashMap<u32, i64>,
 }
 
 const NAME: &str = "Calendar";
@@ -208,8 +210,13 @@ impl App {
         self.calendars_read(vec![link], true);
     }
 
-    pub(super) fn calendar_done(&mut self, done: calendars::Done) {
+    pub(super) fn calendar_done(&mut self, mut done: calendars::Done) {
         let id = done.id;
+        if overtaken(done.day, done.asked, self.calendars.heard.get(&id).copied(), self.calendars.day) {
+            (done.events, done.updated) = (None, None);
+        } else if done.asked {
+            self.calendars.heard.insert(id, done.day);
+        }
         if done.asked {
             self.calendars.busy.remove(&id);
         }
@@ -244,5 +251,27 @@ impl App {
         self.calendars_merge();
         self.settings_dirty();
         self.request_frame();
+    }
+}
+
+/// Whether an answer brings events older than what is shown: of a day gone
+/// by, or the copy on disk (read on a thread of its own) arriving after the
+/// server's answer.
+fn overtaken(day: i64, asked: bool, heard: Option<i64>, today: i64) -> bool {
+    day < today || (!asked && heard == Some(day))
+}
+
+#[cfg(test)]
+mod overtaken_tests {
+    use super::overtaken;
+
+    #[test]
+    fn the_copy_on_disk_never_replaces_the_servers_answer() {
+        assert!(!overtaken(10, false, None, 10), "the copy first");
+        assert!(!overtaken(10, true, None, 10), "then the server");
+        assert!(overtaken(10, false, Some(10), 10), "the copy came last");
+        assert!(!overtaken(11, false, Some(10), 11), "a new day is worked out from the copy");
+        assert!(overtaken(10, true, Some(10), 11), "yesterday's answer");
+        assert!(!overtaken(11, true, Some(10), 11));
     }
 }

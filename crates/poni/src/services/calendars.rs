@@ -76,6 +76,8 @@ pub struct Done {
     pub error: Option<String>,
     /// The server was asked (not only the copy on disk read).
     pub asked: bool,
+    /// The first of the days the events were worked out for.
+    pub day: i64,
 }
 
 /// Reads these calendars on a thread of their own and sends a [`Done`] for
@@ -131,6 +133,7 @@ fn one(link: &Link, network: bool, from_day: i64, zones: &WinZones) -> Done {
         crate::pwarn!("calendar {}: {why}", link.id);
     }
     Done {
+        day: from_day,
         id: link.id,
         events: parsed.as_ref().map(|c| c.events(from_day, from_day + i64::from(ASK_DAYS), zones)),
         name: parsed.and_then(|c| c.name),
