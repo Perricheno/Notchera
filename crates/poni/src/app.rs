@@ -2908,6 +2908,9 @@ impl App {
                 self.blur_text();
             }
             self.st.ui.cal.reset();
+            self.st.player.page_closed();
+            // Discover's pictures go with its list.
+            self.st.shelf_thumbs.retain(|p, _| !p.starts_with("https://"));
             self.set_sysmon(false);
             // Settings closes with the island: it opens again on the page it was opened from.
             if self.st.page == PageKind::Settings {
@@ -4749,6 +4752,9 @@ impl App {
                 crate::autostart::report(self.sink.clone(), None);
             }
             self.st.ui.cal.reset();
+            self.st.player.page_closed();
+            // Discover's pictures go with its list.
+            self.st.shelf_thumbs.retain(|p, _| !p.starts_with("https://"));
             self.set_sysmon(p == PageKind::System && self.expanded);
             if self.text_focus {
                 self.blur_text();
@@ -4788,7 +4794,11 @@ impl App {
                 Command::LoadThumb(p) => {
                     if !self.st.shelf_thumbs.contains_key(&p) {
                         self.st.shelf_thumbs.insert(p.clone(), None);
-                        services::imaging::load_thumb_async(p, self.sink.clone());
+                        if p.starts_with("https://") {
+                            services::player_files::artwork(p, self.sink.clone());
+                        } else {
+                            services::imaging::load_thumb_async(p, self.sink.clone());
+                        }
                     }
                 }
                 Command::Player(c) => self.player_cmd(c),

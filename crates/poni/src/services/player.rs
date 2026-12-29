@@ -184,6 +184,9 @@ impl Player {
         } else {
             MediaSource::CreateFromUri(&Uri::CreateUri(&HSTRING::from(item.url.as_str()))?)?
         };
+        if !item.art.is_empty() {
+            thumb = Uri::CreateUri(&HSTRING::from(item.art.as_str())).and_then(|u| RandomAccessStreamReference::CreateFromUri(&u)).ok();
+        }
         let playback = MediaPlaybackItem::Create(&source)?;
         // What Windows (and so the island) shows for it.
         let shown = playback.GetDisplayProperties()?;
@@ -248,6 +251,7 @@ struct State {
     player: Option<Player>,
     id: u64,
     file: bool,
+    live: bool,
     volume: f32,
     /// Give up on the stream at this moment unless it plays by then.
     give_up: Option<Instant>,
@@ -292,7 +296,7 @@ impl State {
             }
             Phase::Paused => {
                 self.give_up = None;
-                let kept = if self.file { FILE_PAUSE_KEPT } else { RADIO_PAUSE_KEPT };
+                let kept = if self.live { RADIO_PAUSE_KEPT } else { FILE_PAUSE_KEPT };
                 self.release.get_or_insert_with(|| Instant::now() + kept);
             }
             _ => {
@@ -307,7 +311,7 @@ impl State {
     fn command(&mut self, cmd: Cmd, tx: &Sender<Msg>) {
         match cmd {
             Cmd::Open(item, volume) => {
-                (self.id, self.file, self.volume, self.failed) = (item.id, item.file, volume, false);
+                (self.id, self.file, self.live, self.volume, self.failed) = (item.id, item.file, item.live, volume, false);
                 self.release = None;
                 self.give_up = (!item.file).then(|| Instant::now() + CONNECT_TIMEOUT);
                 if !item.file && !online() {
@@ -404,7 +408,7 @@ impl State {
 
 fn run(sink: EventSink, tx: Sender<Msg>, rx: Receiver<Msg>, slot: Slot) {
     keep_mta();
-    let mut s = State { sink, player: None, id: 0, file: false, volume: 0.7, give_up: None, release: None, sleep: None, failed: false };
+    let mut s = State { sink, player: None, id: 0, file: false, live: false, volume: 0.7, give_up: None, release: None, sleep: None, failed: false };
     let mut quit = None;
     'run: loop {
         let msg = match s.deadline() {
@@ -506,7 +510,7 @@ pub(super) mod live {
     }
 
     fn item(id: u64, url: &str, file: bool) -> Item {
-        Item { id, url: url.into(), file, title: "Test".into(), artist: "Test".into() }
+        Item { id, url: url.into(), file, live: !file, art: String::new(), title: "Test".into(), artist: "Test".into() }
     }
 
     fn gone(s: &PlayerService) -> bool {
@@ -539,6 +543,51 @@ pub(super) mod live {
         assert!(bad.is_empty(), "{bad:?}");
     }
 
+
+    /// The real catalogue: a list, a search, a song played and its picture
+    /// (four requests and a stream).
+    #[test]
+    #[ignore = "network"]
+    fn discover_lists_searches_and_plays() {
+        use crate::services::player_files;
+        use poni_core::discover::{Catalogue, Feed, Song};
+        let (s, rx) = service();
+        let (tx, lists) = mpsc::channel();
+        let sink = EventSink::new(tx, SendHwnd(0));
+        let ask = |feed: Feed| -> Vec<Song> {
+            player_files::fetch(Catalogue::Audius, feed.clone(), sink.clone());
+            match next(&lists, 20) {
+                Some(PlayerEvent::Feed { got: Ok(l), .. }) => {
+                    println!("{feed:?}: {} songs, first {:?}", l.len(), l.first().map(|s| (&s.title, &s.artist, &s.licence, s.secs)));
+                    l
+                }
+                other => panic!("{feed:?}: {other:?}"),
+            }
+        };
+        let trending = ask(Feed::Trending(0));
+        assert!(!trending.is_empty());
+        assert!(!ask(Feed::Trending(2)).is_empty());
+        assert!(!ask(Feed::Search("rain".into())).is_empty());
+        let song = &trending[0];
+        let url = song.catalogue.stream_url(&song.id).unwrap();
+        s.send(Cmd::Open(Item { id: 9, url, file: false, live: false, art: song.artwork.clone(), title: "Test".into(), artist: "Test".into() }, 0.0));
+        let got = until(&rx, Phase::Playing, 30).expect("plays");
+        println!("stream: {got:?}");
+        assert_eq!(got.0, Phase::Playing);
+        assert!(got.2 > 1.0, "a song has a length");
+        s.send(Cmd::Seek(30.0));
+        std::thread::sleep(Duration::from_secs(5));
+        s.send(Cmd::Pause);
+        let (_, at, _) = until(&rx, Phase::Paused, 10).expect("pauses");
+        println!("paused at {at:.1}");
+        assert!(at > 30.0);
+        s.send(Cmd::Close);
+        player_files::artwork(song.artwork.clone(), sink.clone());
+        match lists.recv_timeout(Duration::from_secs(20)) {
+            Ok(AppEvent::ShelfThumb { image, .. }) => println!("artwork decoded: {}", image.is_some()),
+            _ => panic!("no artwork answer"),
+        }
+    }
     #[test]
     #[ignore = "network"]
     fn a_dead_address_says_so() {
@@ -612,7 +661,7 @@ mod cost {
         report("at rest", 5);
         let s = PlayerService::new(EventSink::new(tx, SendHwnd(0)));
         let url = poni_core::radio::STATIONS[0].url;
-        s.send(Cmd::Open(Item { id: 1, url: url.into(), file: false, title: "Test".into(), artist: "Test".into() }, 0.0));
+        s.send(Cmd::Open(Item { id: 1, url: url.into(), file: false, live: true, art: String::new(), title: "Test".into(), artist: "Test".into() }, 0.0));
         std::thread::sleep(Duration::from_secs(8));
         report("radio playing (MP3 stream)", 20);
         s.send(Cmd::Close);

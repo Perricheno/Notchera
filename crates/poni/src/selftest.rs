@@ -1736,7 +1736,7 @@ const SAMPLE_SCRIPT: &str = "Hi everyone, this one takes two minutes. Today I'll
 Drop any file on the island and it waits on the Shelf. Press the phone button, scan the code, and the file is on your phone. \
 No cable, no account, nothing to install on the phone.\n\nThat's it. Thanks for watching.";
 
-const SCENES: [Scene; 223] = [
+const SCENES: [Scene; 228] = [
     Scene::IdleClock,
     Scene::IdleEyes,
     Scene::Media,
@@ -1755,6 +1755,11 @@ const SCENES: [Scene; 223] = [
     Scene::MeetingPill,
     Scene::Page(PageKind::Media),
     Scene::Player(PlayerPicture::Nothing),
+    Scene::Player(PlayerPicture::Discover),
+    Scene::Player(PlayerPicture::DiscoverNarrow),
+    Scene::Player(PlayerPicture::RadioNarrow),
+    Scene::Player(PlayerPicture::SoundsNarrow),
+    Scene::Player(PlayerPicture::MineNarrow),
     Scene::Player(PlayerPicture::RadioList),
     Scene::Player(PlayerPicture::RadioPlaying),
     Scene::Player(PlayerPicture::Search),
@@ -3842,7 +3847,7 @@ impl SelfTest {
             st.app_icons.entry(path.to_string()).or_insert_with(|| Some(sample_icon(rgb)));
         }
         seed_ai(st, scene, now);
-        st.settings.expanded_width = if matches!(scene, Scene::Ai(AiPicture::Narrow | AiPicture::LiveNarrow) | Scene::TodayNarrow | Scene::TodayNarrowAdd) { 480.0 } else { poni_core::settings::Settings::default().expanded_width };
+        st.settings.expanded_width = if matches!(scene, Scene::Ai(AiPicture::Narrow | AiPicture::LiveNarrow) | Scene::TodayNarrow | Scene::TodayNarrowAdd | Scene::Player(PlayerPicture::DiscoverNarrow | PlayerPicture::RadioNarrow | PlayerPicture::SoundsNarrow | PlayerPicture::MineNarrow)) { 480.0 } else { poni_core::settings::Settings::default().expanded_width };
         match scene {
             Scene::Agents(p) => crate::agent_mark::settle(st, p.marks(), p == AgentPicture::Still),
             Scene::Code(CodePicture::BigDay) => crate::agent_mark::settle(st, AgentPicture::Several.marks(), false),

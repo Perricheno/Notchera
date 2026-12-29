@@ -3,10 +3,13 @@
 
 use crate::events::{AppEvent, EventSink};
 use crate::services::http::Client;
+use poni_core::discover::{Catalogue, Feed, Song};
 use poni_core::music::{is_audio, Track, MOST_TRACKS};
 use poni_core::player::PlayerEvent;
 use poni_core::radio;
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 use windows::core::{HSTRING, PWSTR};
 use windows::Win32::Storage::EnhancedStorage::{PKEY_Media_Duration, PKEY_Music_Artist, PKEY_Title};
@@ -150,4 +153,74 @@ fn read(path: &str) -> Track {
     // 100 ns units.
     t.secs = unsafe { store.GetValue(&PKEY_Media_Duration).and_then(|v| PropVariantToUInt64(&v)) }.map_or(0, |d| (d / 10_000_000) as u32);
     t
+}
+
+/// Ask a catalogue for a list of songs (Discover).
+pub fn fetch(catalogue: Catalogue, feed: Feed, sink: EventSink) {
+    let (f, back) = (feed.clone(), sink.clone());
+    let started = spawn("poni-discover", move || {
+        let got = ask(catalogue, &f);
+        back.send(AppEvent::Player(PlayerEvent::Feed { feed: f, got }));
+    });
+    if !started {
+        sink.send(AppEvent::Player(PlayerEvent::Feed { feed, got: Err(format!("{} isn\u{2019}t answering", catalogue.name())) }));
+    }
+}
+
+fn ask(catalogue: Catalogue, feed: &Feed) -> Result<Vec<Song>, String> {
+    super::player::keep_mta();
+    let down = || format!("{} isn\u{2019}t answering", catalogue.name());
+    let client = Client::new(AGENT).map_err(|_| down())?;
+    let answer = client.get(&catalogue.url(feed), TIMEOUT).map_err(|e| match e {
+        crate::services::http::FetchError::Network(_) => "No internet connection".to_string(),
+        _ => down(),
+    })?;
+    match answer.status {
+        200 => catalogue.songs(&answer.body).map_err(|e| {
+            pwarn!("discover: {e}");
+            down()
+        }),
+        429 => Err(format!("{} asks to slow down. Try again in a minute.", catalogue.name())),
+        other => {
+            pwarn!("discover: answered {other}");
+            Err(down())
+        }
+    }
+}
+
+/// Pictures waiting to be fetched, and whether a thread is at it.
+static ART: Mutex<(VecDeque<String>, bool)> = Mutex::new((VecDeque::new(), false));
+const ART_BYTES: u64 = 512 * 1024;
+const ART_PX: u32 = 96;
+
+/// A song's small picture, answered as the Shelf's thumbnails are
+/// (`AppEvent::ShelfThumb`, the address for its path). Kept in memory only.
+pub fn artwork(url: String, sink: EventSink) {
+    let mut q = ART.lock().unwrap_or_else(PoisonError::into_inner);
+    q.0.push_back(url);
+    if !q.1 {
+        q.1 = spawn("poni-art", move || pictures(sink));
+    }
+}
+
+fn pictures(sink: EventSink) {
+    super::player::keep_mta();
+    let client = Client::new(AGENT).ok();
+    loop {
+        let url = {
+            let mut q = ART.lock().unwrap_or_else(PoisonError::into_inner);
+            // The newest first: the rows in sight now.
+            let Some(url) = q.0.pop_back() else {
+                q.1 = false;
+                return;
+            };
+            url
+        };
+        let image = client
+            .as_ref()
+            .and_then(|c| c.get_bytes(&url, TIMEOUT, ART_BYTES, |_| ()).ok())
+            .filter(|(status, _)| *status == 200)
+            .and_then(|(_, bytes)| crate::services::imaging::decode_bytes(&bytes, ART_PX).ok());
+        sink.send(AppEvent::ShelfThumb { path: url, image });
+    }
 }

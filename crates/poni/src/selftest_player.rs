@@ -5,8 +5,9 @@
 use crate::gfx::Image;
 use crate::state::AppState;
 use poni_core::ambient::Sound;
+use poni_core::discover::{Feed, Song};
 use poni_core::music::Track;
-use poni_core::player::{Phase, Playing, PlayerState, PlayerStore, Search, Source, View};
+use poni_core::player::{Discover, Phase, Playing, PlayerState, PlayerStore, Search, Source, View};
 use poni_core::radio::{self, Mood, Station};
 
 /// Where the library's songs are said to be.
@@ -15,6 +16,11 @@ const FOLDER: &str = "C:\\Users\\Sample\\Music";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlayerPicture {
     Nothing,
+    Discover,
+    DiscoverNarrow,
+    RadioNarrow,
+    SoundsNarrow,
+    MineNarrow,
     RadioList,
     RadioPlaying,
     Search,
@@ -26,6 +32,11 @@ impl PlayerPicture {
     pub fn name(self) -> &'static str {
         match self {
             PlayerPicture::Nothing => "page-music-nothing",
+            PlayerPicture::Discover => "page-music-discover",
+            PlayerPicture::DiscoverNarrow => "page-music-discover-narrow",
+            PlayerPicture::RadioNarrow => "page-music-radio-narrow",
+            PlayerPicture::SoundsNarrow => "page-music-sounds-narrow",
+            PlayerPicture::MineNarrow => "page-music-mine-narrow",
             PlayerPicture::RadioList => "page-music-radio",
             PlayerPicture::RadioPlaying => "page-music-radio-playing",
             PlayerPicture::Search => "page-music-radio-search",
@@ -37,6 +48,19 @@ impl PlayerPicture {
 
 fn track(n: usize, title: &str, artist: &str, secs: u32) -> Track {
     Track { path: format!("{FOLDER}\\{n:02}.mp3"), title: title.into(), artist: artist.into(), secs }
+}
+
+fn song(n: u32, title: &str, artist: &str, secs: u32, licence: &str) -> Song {
+    Song {
+        id: format!("audius:{n}"),
+        title: title.into(),
+        artist: artist.into(),
+        secs,
+        artwork: format!("https://example.invalid/{n}.jpg"),
+        page: "https://audius.co".into(),
+        licence: licence.into(),
+        ..Default::default()
+    }
 }
 
 fn found(id: &str, name: &str, about: &str) -> Station {
@@ -57,7 +81,25 @@ pub fn seed(st: &mut AppState, picture: Option<PlayerPicture>, cover: &Image, no
     let fireplace = Sound::Fire;
     match picture {
         PlayerPicture::Nothing => {}
-        PlayerPicture::RadioList => {
+        PlayerPicture::Discover | PlayerPicture::DiscoverNarrow => {
+            st.ui.player.view = View::Discover;
+            let songs = vec![
+                song(1, "Paper Boats", "The Lanterns", 214, ""),
+                song(2, "Northern Window", "Mira Holt", 187, "Attribution CC BY"),
+                song(3, "A Very Long Song Title That Has To Be Cut Short Somewhere Along The Way", "Ines Marlow & the Quiet Orchestra", 401, ""),
+                song(4, "Slow Ferry", "The Lanterns", 252, ""),
+                song(5, "Kettle", "Orchard Room", 143, ""),
+                song(6, "Second Snow", "Mira Holt", 229, ""),
+            ];
+            st.store.player.liked = vec![songs[1].clone()];
+            st.shelf_thumbs.insert(songs[0].artwork.clone(), Some(cover.clone()));
+            for s in &songs[1..] {
+                st.shelf_thumbs.insert(s.artwork.clone(), None);
+            }
+            st.player.now = Some(playing(Source::Song(songs[0].clone()), 83.0, 214.0, now));
+            st.player.discover = Discover::Shown(Feed::Trending(0), songs);
+        }
+        PlayerPicture::RadioList | PlayerPicture::RadioNarrow => {
             st.ui.player.view = View::Radio;
             let chill = radio::of_mood(Mood::Chill);
             st.store.player.favourites = vec![chill[1].clone()];
@@ -88,7 +130,7 @@ pub fn seed(st: &mut AppState, picture: Option<PlayerPicture>, cover: &Image, no
                 ],
             );
         }
-        PlayerPicture::Sounds => {
+        PlayerPicture::Sounds | PlayerPicture::SoundsNarrow => {
             st.ui.player.view = View::Sounds;
             for s in [Sound::Rain, Sound::Wind, fireplace] {
                 st.player.sounds_on[s.index()] = true;
@@ -98,7 +140,7 @@ pub fn seed(st: &mut AppState, picture: Option<PlayerPicture>, cover: &Image, no
             st.store.player.levels[Sound::Wind.index()] = 0.35;
             st.player.sleep_until = Some(now + 24.0 * 60.0 + 30.0);
         }
-        PlayerPicture::Mine => {
+        PlayerPicture::Mine | PlayerPicture::MineNarrow => {
             st.ui.player.view = View::Mine;
             st.store.player.music_folder = FOLDER.into();
             st.store.player.shuffle = true;

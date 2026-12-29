@@ -3,6 +3,7 @@
 //! with Windows' player and audio.
 
 use crate::ambient::{self, Sound};
+use crate::discover::{Catalogue, Feed, Song};
 use crate::music::{Queue, Repeat, Track, MOST_TRACKS};
 use crate::radio::{self, Mood, Station};
 use serde::{Deserialize, Serialize};
@@ -13,17 +14,20 @@ pub enum View {
     /// What Windows says is playing (the page as it always was).
     #[default]
     Now,
+    /// Songs from open catalogues (Audius).
+    Discover,
     Radio,
     Sounds,
     Mine,
 }
 
 impl View {
-    pub const ALL: [View; 4] = [View::Now, View::Radio, View::Sounds, View::Mine];
+    pub const ALL: [View; 5] = [View::Now, View::Discover, View::Radio, View::Sounds, View::Mine];
 
     pub fn label(self) -> &'static str {
         match self {
             View::Now => "Now playing",
+            View::Discover => "Discover",
             View::Radio => "Radio",
             View::Sounds => "Sounds",
             View::Mine => "My music",
@@ -49,6 +53,10 @@ pub struct PlayerStore {
     pub dropped: Vec<String>,
     pub shuffle: bool,
     pub repeat: Repeat,
+    /// Songs liked in Discover, the newest first.
+    pub liked: Vec<Song>,
+    /// The trending genre last looked at (a place in `discover::GENRES`).
+    pub genre: usize,
 }
 
 impl Default for PlayerStore {
@@ -63,6 +71,8 @@ impl Default for PlayerStore {
             dropped: Vec::new(),
             shuffle: false,
             repeat: Repeat::Off,
+            liked: Vec::new(),
+            genre: 0,
         }
     }
 }
@@ -70,6 +80,7 @@ impl Default for PlayerStore {
 /// A sound's level before the person moved its slider.
 pub const DEFAULT_LEVEL: f32 = 0.6;
 const MOST_FAVOURITES: usize = 100;
+const MOST_LIKED: usize = 500;
 
 impl PlayerStore {
     pub fn level(&self, s: Sound) -> f32 {
@@ -79,6 +90,10 @@ impl PlayerStore {
     fn set_level(&mut self, s: Sound, v: f32) {
         self.levels.resize(self.levels.len().max(ambient::COUNT), DEFAULT_LEVEL);
         self.levels[s.index()] = v;
+    }
+
+    pub fn is_liked(&self, id: &str) -> bool {
+        self.liked.iter().any(|s| s.id == id)
     }
 
     pub fn is_favourite(&self, id: &str) -> bool {
@@ -111,6 +126,7 @@ impl Phase {
 pub enum Source {
     Radio(Station),
     File(Track),
+    Song(Song),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -133,14 +149,21 @@ impl Playing {
     pub fn station(&self) -> Option<&Station> {
         match &self.source {
             Source::Radio(s) => Some(s),
-            Source::File(_) => None,
+            Source::File(_) | Source::Song(_) => None,
         }
     }
 
     pub fn track(&self) -> Option<&Track> {
         match &self.source {
             Source::File(t) => Some(t),
-            Source::Radio(_) => None,
+            Source::Radio(_) | Source::Song(_) => None,
+        }
+    }
+
+    pub fn song(&self) -> Option<&Song> {
+        match &self.source {
+            Source::Song(s) => Some(s),
+            _ => None,
         }
     }
 
@@ -163,6 +186,25 @@ pub enum Search {
     Failed(String, String),
 }
 
+/// Discover's list: what was asked for and what came.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Discover {
+    #[default]
+    Idle,
+    Loading(Feed),
+    Shown(Feed, Vec<Song>),
+    Failed(Feed, String),
+}
+
+impl Discover {
+    pub fn feed(&self) -> Option<&Feed> {
+        match self {
+            Discover::Idle => None,
+            Discover::Loading(f) | Discover::Shown(f, _) | Discover::Failed(f, _) => Some(f),
+        }
+    }
+}
+
 /// The player while the app runs.
 #[derive(Clone, Debug, Default)]
 pub struct PlayerState {
@@ -178,6 +220,10 @@ pub struct PlayerState {
     /// The folder `library` was read from, once read.
     pub scanned: Option<String>,
     pub queue: Queue,
+    /// Discover's one answer, kept while the page is open.
+    pub discover: Discover,
+    /// The catalogue songs the queue's keys stand for.
+    pub queued: Vec<Song>,
     /// Files in a row Windows couldn't play (stops a folder of them).
     bad_files: u32,
     ids: u64,
@@ -211,6 +257,13 @@ pub enum PlayerCmd {
     Seek(f64),
     Volume(f32),
     Favourite(Station),
+    /// Ask a catalogue (once: the same question again is answered from
+    /// what is shown).
+    Discover(Feed),
+    /// Play a song; the queue is the list it was picked from.
+    Song(Song, Vec<Song>),
+    SongNext(Song),
+    Like(Song),
     Search(String),
     ClearSearch,
     Sound(Sound),
@@ -249,6 +302,8 @@ pub enum PlayerEvent {
     /// The sleep timer ran out.
     Slept,
     Found { query: String, got: Result<Vec<Station>, String> },
+    /// A catalogue answered.
+    Feed { feed: Feed, got: Result<Vec<Song>, String> },
     /// The folder picker or the Music folder (`None`: cancelled).
     Folder(Option<String>),
     /// The folder's files, read on a worker.
@@ -261,6 +316,10 @@ pub struct Item {
     /// A web address, or a file's path.
     pub url: String,
     pub file: bool,
+    /// A live stream: it has no length, and a long pause leaves it stale.
+    pub live: bool,
+    /// A picture's web address, for Windows' media controls ("" = none).
+    pub art: String,
     pub title: String,
     pub artist: String,
 }
@@ -280,6 +339,7 @@ pub enum Act {
     /// Seconds to the sleep timer's end, for the player and the sounds.
     Sleep(Option<f64>),
     Search(String),
+    Fetch(Catalogue, Feed),
     PickFolder,
     MusicFolder,
     Scan(String),
@@ -289,12 +349,24 @@ pub enum Act {
 impl PlayerState {
     fn open(&mut self, source: Source, store: &PlayerStore, now: f64, acts: &mut Vec<Act>) {
         self.ids += 1;
+        let id = self.ids;
         let item = match &source {
-            Source::Radio(s) => Item { id: self.ids, url: s.url.clone(), file: false, title: s.name.clone(), artist: s.about.clone() },
-            Source::File(t) => Item { id: self.ids, url: t.path.clone(), file: true, title: t.title.clone(), artist: t.artist.clone() },
+            Source::Radio(s) => Item { id, url: s.url.clone(), file: false, live: true, art: String::new(), title: s.name.clone(), artist: s.about.clone() },
+            Source::File(t) => Item { id, url: t.path.clone(), file: true, live: false, art: String::new(), title: t.title.clone(), artist: t.artist.clone() },
+            Source::Song(s) => Item {
+                id,
+                url: s.catalogue.stream_url(&s.id).unwrap_or_default(),
+                file: false,
+                live: false,
+                art: s.artwork.clone(),
+                title: s.title.clone(),
+                // Windows' own controls, and the island, credit the catalogue.
+                artist: format!("{} \u{b7} {}", s.artist, s.catalogue.name()),
+            },
         };
         let duration = match &source {
             Source::File(t) => f64::from(t.secs),
+            Source::Song(s) => f64::from(s.secs),
             Source::Radio(_) => 0.0,
         };
         self.now = Some(Playing { id: self.ids, source, phase: Phase::Connecting, position: 0.0, duration, at: now, live_title: String::new(), released: false });
@@ -310,9 +382,15 @@ impl PlayerState {
         acts.push(Act::Save);
     }
 
-    fn file(&mut self, path: &str, store: &PlayerStore, now: f64, acts: &mut Vec<Act>) {
-        let t = self.track(path);
-        self.open(Source::File(t), store, now, acts);
+    fn file(&mut self, key: &str, store: &PlayerStore, now: f64, acts: &mut Vec<Act>) {
+        if Catalogue::of_key(key).is_some() {
+            if let Some(s) = self.queued.iter().find(|s| s.id == key).cloned() {
+                self.open(Source::Song(s), store, now, acts);
+            }
+        } else {
+            let t = self.track(key);
+            self.open(Source::File(t), store, now, acts);
+        }
     }
 
     /// The next or previous station or file.
@@ -324,7 +402,7 @@ impl PlayerState {
                     self.station(to, store, now, acts);
                 }
             }
-            Source::File(_) => {
+            Source::File(_) | Source::Song(_) => {
                 let to = if forward { self.queue.advance(store.repeat, ended) } else { self.queue.back() };
                 match to.map(str::to_string) {
                     Some(path) => self.file(&path, store, now, acts),
@@ -394,7 +472,7 @@ impl PlayerState {
             PlayerCmd::Next => self.step(true, false, store, now, &mut acts),
             PlayerCmd::Prev => {
                 // Well into a file, Previous starts it again, as players do.
-                let restart = self.now.as_ref().is_some_and(|p| p.track().is_some() && !p.released && p.position_at(now) > 3.0);
+                let restart = self.now.as_ref().is_some_and(|p| p.station().is_none() && !p.released && p.position_at(now) > 3.0);
                 if restart {
                     acts.extend(self.command(PlayerCmd::Seek(0.0), store, now));
                 } else {
@@ -408,7 +486,7 @@ impl PlayerState {
             }
             PlayerCmd::Seek(t) => {
                 if let Some(p) = &mut self.now {
-                    if p.track().is_some() && !p.released && t.is_finite() {
+                    if p.station().is_none() && !p.released && t.is_finite() {
                         p.position = t.clamp(0.0, p.duration.max(0.0));
                         p.at = now;
                         acts.push(Act::Seek(p.position));
@@ -425,6 +503,44 @@ impl PlayerState {
                     store.favourites.retain(|f| f.id != s.id);
                 } else if store.favourites.len() < MOST_FAVOURITES {
                     store.favourites.push(s);
+                }
+                acts.push(Act::Save);
+            }
+            PlayerCmd::Discover(feed) => {
+                if let Feed::Trending(g) = feed {
+                    if store.genre != g {
+                        store.genre = g;
+                        acts.push(Act::Save);
+                    }
+                }
+                let have = matches!(&self.discover, Discover::Loading(f) | Discover::Shown(f, _) if *f == feed);
+                if !have && !matches!(&feed, Feed::Search(q) if q.trim().is_empty()) {
+                    self.discover = Discover::Loading(feed.clone());
+                    acts.push(Act::Fetch(Catalogue::Audius, feed));
+                }
+            }
+            PlayerCmd::Song(song, list) => {
+                self.bad_files = 0;
+                let keys = list.iter().map(|s| s.id.clone()).collect();
+                self.queued = list;
+                if !self.queued.iter().any(|s| s.id == song.id) {
+                    self.queued.push(song.clone());
+                }
+                self.queue.start(keys, &song.id, store.shuffle, now.to_bits());
+                self.file(&song.id, store, now, &mut acts);
+            }
+            PlayerCmd::SongNext(song) => {
+                let key = song.id.clone();
+                self.queued.retain(|s| s.id != key);
+                self.queued.push(song);
+                acts.extend(self.command(PlayerCmd::PlayNext(key), store, now));
+            }
+            PlayerCmd::Like(song) => {
+                if store.is_liked(&song.id) {
+                    store.liked.retain(|s| s.id != song.id);
+                } else {
+                    store.liked.insert(0, song);
+                    store.liked.truncate(MOST_LIKED);
                 }
                 acts.push(Act::Save);
             }
@@ -488,7 +604,7 @@ impl PlayerState {
                 self.file(&path, store, now, &mut acts);
             }
             PlayerCmd::PlayNext(path) => {
-                if self.now.as_ref().is_some_and(|p| p.track().is_some()) {
+                if self.now.as_ref().is_some_and(|p| p.station().is_none()) {
                     self.queue.play_next(path);
                 } else {
                     self.queue.start(vec![path.clone()], &path, false, 1);
@@ -529,13 +645,14 @@ impl PlayerState {
                     p.phase = phase;
                     p.position = position.max(0.0);
                     p.at = now;
-                    if duration > 0.0 && p.track().is_some() {
+                    if duration > 0.0 && p.station().is_none() {
                         p.duration = duration;
                     }
                     if phase == Phase::Playing {
                         self.bad_files = 0;
                     }
-                    if phase == Phase::Unplayable {
+                    // A catalogue song its server won't give is skipped too.
+                    if phase == Phase::Unplayable || (phase == Phase::NotAnswering && p.song().is_some()) {
                         self.bad_files += 1;
                         // Skip it, unless several in a row can't be played.
                         if self.bad_files < 4 && !self.queue.up_next().is_empty() {
@@ -588,6 +705,15 @@ impl PlayerState {
                     };
                 }
             }
+            PlayerEvent::Feed { feed, got } => {
+                // An answer to a question since replaced is dropped.
+                if self.discover == Discover::Loading(feed.clone()) {
+                    self.discover = match got {
+                        Ok(songs) => Discover::Shown(feed, songs),
+                        Err(e) => Discover::Failed(feed, e),
+                    };
+                }
+            }
             PlayerEvent::Folder(Some(folder)) => {
                 store.music_folder = folder.clone();
                 self.library.clear();
@@ -607,6 +733,11 @@ impl PlayerState {
             }
         }
         acts
+    }
+
+    /// The island closed: the catalogue's list is let go. What plays goes on.
+    pub fn page_closed(&mut self) {
+        self.discover = Discover::Idle;
     }
 
     /// Files dropped on the My music page. Returns how many were taken.
@@ -648,6 +779,55 @@ mod tests {
 
     fn opened(acts: &[Act]) -> &Item {
         acts.iter().find_map(|a| if let Act::Open(i, _) = a { Some(i) } else { None }).expect("opens")
+    }
+
+    fn song(n: u32) -> Song {
+        Song { id: format!("audius:{n}"), title: format!("Song {n}"), artist: "Mira Holt".into(), secs: 200, ..Default::default() }
+    }
+
+    #[test]
+    fn discover_asks_once_and_plays_its_songs_as_a_queue() {
+        let (mut p, mut s) = (PlayerState::default(), PlayerStore::default());
+        let feed = Feed::Trending(1);
+        assert_eq!(p.command(PlayerCmd::Discover(feed.clone()), &mut s, 0.0), [Act::Save, Act::Fetch(Catalogue::Audius, feed.clone())]);
+        // Again while it loads, and after it came: no second request.
+        assert_eq!(p.command(PlayerCmd::Discover(feed.clone()), &mut s, 0.0), []);
+        let list = vec![song(1), song(2), song(3)];
+        p.event(PlayerEvent::Feed { feed: feed.clone(), got: Ok(list.clone()) }, &mut s, 1.0);
+        assert_eq!(p.command(PlayerCmd::Discover(feed.clone()), &mut s, 2.0), []);
+
+        let acts = p.command(PlayerCmd::Song(list[0].clone(), list.clone()), &mut s, 3.0);
+        let item = opened(&acts);
+        assert_eq!(item.url, "https://api.audius.co/v1/tracks/1/stream?app_name=Notchera");
+        assert_eq!((item.file, item.live, item.artist.as_str()), (false, false, "Mira Holt \u{b7} Audius"));
+        // The list goes: the queue still knows its songs.
+        p.page_closed();
+        assert_eq!(p.discover, Discover::Idle);
+        let id = p.now.as_ref().unwrap().id;
+        assert!(opened(&p.event(PlayerEvent::Ended { id }, &mut s, 4.0)).url.contains("/2/"));
+        // One its server won't give is skipped.
+        let id = p.now.as_ref().unwrap().id;
+        let acts = p.event(PlayerEvent::State { id, phase: Phase::NotAnswering, position: 0.0, duration: 0.0 }, &mut s, 5.0);
+        assert!(opened(&acts).url.contains("/3/"));
+        // Offline skips nothing.
+        let id = p.now.as_ref().unwrap().id;
+        assert_eq!(p.event(PlayerEvent::State { id, phase: Phase::Offline, position: 0.0, duration: 0.0 }, &mut s, 6.0), []);
+    }
+
+    #[test]
+    fn a_failed_question_can_be_asked_again_and_likes_are_kept() {
+        let (mut p, mut s) = (PlayerState::default(), PlayerStore::default());
+        let feed = Feed::Search("ferry".into());
+        p.command(PlayerCmd::Discover(feed.clone()), &mut s, 0.0);
+        p.event(PlayerEvent::Feed { feed: feed.clone(), got: Err("no".into()) }, &mut s, 1.0);
+        assert_eq!(p.command(PlayerCmd::Discover(feed.clone()), &mut s, 2.0), [Act::Fetch(Catalogue::Audius, feed)]);
+        p.command(PlayerCmd::Like(song(1)), &mut s, 3.0);
+        p.command(PlayerCmd::Like(song(2)), &mut s, 3.0);
+        assert_eq!(s.liked, [song(2), song(1)]);
+        p.command(PlayerCmd::Like(song(2)), &mut s, 3.0);
+        assert_eq!(s.liked, [song(1)]);
+        let back: PlayerStore = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
     }
 
     #[test]

@@ -10,15 +10,16 @@ use crate::state::AppState;
 use crate::ui::{wid, wid_n, PillStyle, Ui, WidgetId, PILL_GAP, PILL_SMALL};
 use poni_core::ambient::{Sound, COUNT, SCENES};
 use poni_core::datetime::fmt_duration;
+use poni_core::discover::{Feed, Song, GENRES};
 use poni_core::geom::{palette, Color, Point, Rect};
 use poni_core::music::{Repeat, Track};
-use poni_core::player::{Phase, PlayerCmd, Search, Source, View};
+use poni_core::player::{Discover, Phase, PlayerCmd, Playing, Search, Source, View};
 use poni_core::radio::{self, Mood, Station};
 
 /// The switch and the air under it.
 const SWITCH_H: f32 = 28.0;
 const TOP: f32 = SWITCH_H + 16.0;
-const SWITCH_W: f32 = 368.0;
+const SWITCH_W: f32 = 460.0;
 
 const H_EMPTY: f32 = 150.0;
 const HERO: f32 = 68.0;
@@ -30,6 +31,7 @@ const SEARCH_H: f32 = 32.0;
 const CHIPS_Y: f32 = HERO + 12.0 + SEARCH_H + 10.0;
 const RADIO_LIST_Y: f32 = CHIPS_Y + PILL_SMALL + 8.0;
 const RADIO_H: f32 = RADIO_LIST_Y + LIST_H;
+const DISCOVER_H: f32 = RADIO_LIST_Y + LIST_H + 8.0 + PILL_SMALL;
 /// My music: hero, search, list, foot.
 const MINE_LIST_Y: f32 = HERO + 14.0 + SEARCH_H + 8.0;
 const MINE_H: f32 = MINE_LIST_Y + LIST_H + 8.0 + PILL_SMALL;
@@ -62,6 +64,10 @@ pub struct PlayerUi {
     pub query: String,
     pub radio_scroll: f32,
     pub find: String,
+    pub discover_query: String,
+    pub discover_scroll: f32,
+    /// Discover shows the liked songs.
+    pub liked: bool,
     pub mine_scroll: f32,
 }
 
@@ -69,6 +75,7 @@ pub fn height(st: &AppState) -> f32 {
     TOP + match st.ui.player.view {
         View::Now if st.media.is_some() => super::media::height(st),
         View::Now => H_EMPTY,
+        View::Discover => DISCOVER_H,
         View::Radio => RADIO_H,
         View::Sounds => SOUNDS_H,
         View::Mine if empty_library(st) => MINE_EMPTY_H,
@@ -82,6 +89,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     match st.ui.player.view {
         View::Now if st.media.is_some() => super::media::draw(ui, st, body),
         View::Now => nothing(ui, st, body),
+        View::Discover => discover_view(ui, st, body),
         View::Radio => radio_view(ui, st, body),
         View::Sounds => sounds_view(ui, st, body),
         View::Mine => mine_view(ui, st, body),
@@ -117,6 +125,10 @@ fn send(st: &mut AppState, c: PlayerCmd) {
 
 fn show(st: &mut AppState, v: View) {
     st.ui.player.view = v;
+    // Choosing Discover asks for what's trending, once.
+    if v == View::Discover && !st.ui.player.liked && st.player.discover == Discover::Idle {
+        send(st, PlayerCmd::Discover(Feed::Trending(st.store.player.genre)));
+    }
     if v == View::Mine {
         send(st, PlayerCmd::Load);
     }
@@ -145,6 +157,7 @@ fn switch(ui: &mut Ui, st: &mut AppState, area: Rect) {
         let sounding = match v {
             View::Radio => st.player.playing() && st.player.now.as_ref().is_some_and(|p| p.station().is_some()),
             View::Mine => st.player.playing() && st.player.now.as_ref().is_some_and(|p| p.track().is_some()),
+            View::Discover => st.player.playing() && st.player.now.as_ref().is_some_and(|p| p.song().is_some()),
             View::Sounds => st.player.sounds_playing() > 0,
             View::Now => false,
         };
@@ -166,9 +179,9 @@ fn switch(ui: &mut Ui, st: &mut AppState, area: Rect) {
 fn nothing(ui: &mut Ui, st: &mut AppState, area: Rect) {
     let top = Rect::new(area.x, area.y, area.w, 84.0);
     super::empty_state(ui, top, Icon::Music, "Nothing playing", "Play in any app, or start something here");
-    let items = [(View::Radio, Icon::Radio), (View::Sounds, Icon::Rain), (View::Mine, Icon::Music)];
+    let items = [(View::Discover, Icon::Globe), (View::Radio, Icon::Radio), (View::Sounds, Icon::Rain), (View::Mine, Icon::Music)];
     let widths: Vec<f32> = items.iter().map(|(v, _)| ui.pill_width(v.label(), true, false)).collect();
-    let total = widths.iter().sum::<f32>() + PILL_GAP * 2.0;
+    let total = widths.iter().sum::<f32>() + PILL_GAP * (items.len() - 1) as f32;
     let mut x = area.center().x - total / 2.0;
     for ((v, icon), w) in items.into_iter().zip(widths) {
         let r = Rect::new(x, area.y + 100.0, w, crate::ui::PILL_REGULAR);
@@ -238,6 +251,243 @@ fn station_color(s: &Station, chip: Chip) -> Color {
     mood_color(of)
 }
 
+/// The room the five transport buttons take at the hero's right.
+const TRANSPORT_W: f32 = 196.0;
+
+/// The seek bar with its times under it.
+fn seek_bar(ui: &mut Ui, st: &mut AppState, p: &Playing, bar: Rect) {
+    let pos = p.position_at(st.now);
+    let style = TextStyle::caption().tabular().color(palette::TEXT_DIM);
+    let progress = if p.duration > 0.0 { (pos / p.duration) as f32 } else { 0.0 };
+    let accent = st.accent;
+    let scrub = ui.progress_bar(wid("player.seek"), bar, progress, accent, p.duration > 0.0 && !p.released);
+    if let Some(f) = scrub.released {
+        send(st, PlayerCmd::Seek(f64::from(f) * p.duration));
+    }
+    let pos = scrub.held.map_or(pos, |f| f64::from(f) * p.duration);
+    ui.c.text(&fmt_duration(pos), Rect::new(bar.x, bar.y + 8.0, bar.w / 2.0, 14.0), &style);
+    if p.duration > 0.0 {
+        ui.c.text(&fmt_duration(p.duration), Rect::new(bar.x + bar.w / 2.0, bar.y + 8.0, bar.w / 2.0, 14.0), &style.right());
+    }
+    if p.phase == Phase::Playing {
+        ui.request_live();
+    }
+}
+
+/// Shuffle, previous, play, next, repeat.
+fn transport(ui: &mut Ui, st: &mut AppState, area: Rect) {
+    let accent = st.accent;
+    let cy = area.y + HERO / 2.0;
+    let cx = area.right() - TRANSPORT_W / 2.0;
+    let shuffle = st.store.player.shuffle;
+    let repeat = st.store.player.repeat;
+    if round(ui, wid("player.shuffle"), Point::new(cx - 82.0, cy), 30.0, Icon::Shuffle, 16.0, if shuffle { accent } else { palette::TEXT_FAINT }) {
+        send(st, PlayerCmd::Shuffle);
+    }
+    if round(ui, wid("player.prev"), Point::new(cx - 45.0, cy), 34.0, Icon::Prev, 18.0, palette::TEXT) {
+        send(st, PlayerCmd::Prev);
+    }
+    if disc(ui, wid("player.play"), Point::new(cx, cy), st.player.playing()) {
+        send(st, PlayerCmd::Toggle);
+    }
+    if round(ui, wid("player.next"), Point::new(cx + 45.0, cy), 34.0, Icon::Next, 18.0, palette::TEXT) {
+        send(st, PlayerCmd::Next);
+    }
+    let rc = Point::new(cx + 82.0, cy);
+    if round(ui, wid("player.repeat"), rc, 30.0, Icon::Repeat, 16.0, if repeat == Repeat::Off { palette::TEXT_FAINT } else { accent }) {
+        send(st, PlayerCmd::Repeat);
+    }
+    if repeat == Repeat::One {
+        ui.c.text("1", Rect::new(rc.x + 6.0, rc.y - 17.0, 12.0, 14.0), &TextStyle::caption().weight(Weight::Bold).color(accent).center());
+    }
+}
+
+// ---------------------------------------------------------------- discover
+
+fn discover_hero(ui: &mut Ui, st: &mut AppState, area: Rect) {
+    let now = st.player.now.as_ref().filter(|p| p.song().is_some()).cloned();
+    let tile = Rect::new(area.x, area.y, HERO, HERO);
+    let x = tile.right() + 16.0;
+    let accent = st.accent;
+    let Some((p, song)) = now.as_ref().and_then(|p| p.song().map(|s| (p, s.clone()))) else {
+        art(ui, tile, accent, Icon::Globe);
+        ui.c.text("Discover", Rect::new(x, area.y + 10.0, area.right() - x, 24.0), &TextStyle::new(ts::VALUE).weight(Weight::Semibold));
+        ui.c.text("Full songs from Audius, an open catalogue", Rect::new(x, area.y + 36.0, area.right() - x, 18.0), &TextStyle::body().color(palette::TEXT_DIM));
+        return;
+    };
+    cover(ui, st, &song.artwork, tile);
+    let text_w = (area.right() - TRANSPORT_W - 14.0 - x).max(0.0);
+    ui.c.text(&song.title, Rect::new(x, area.y - 2.0, text_w, 24.0), &TextStyle::new(ts::VALUE).weight(Weight::Semibold));
+    let (line, warns) = match p.phase {
+        Phase::Offline => ("No internet connection".to_string(), true),
+        Phase::NotAnswering | Phase::Unplayable => ("Audius isn\u{2019}t giving this song".to_string(), true),
+        Phase::Connecting => (format!("{} \u{b7} Connecting\u{2026}", song.artist), false),
+        _ if song.licence.is_empty() => (format!("{} \u{b7} {}", song.artist, song.catalogue.name()), false),
+        _ => (format!("{} \u{b7} {} \u{b7} {}", song.artist, song.catalogue.name(), song.licence), false),
+    };
+    ui.c.text(&line, Rect::new(x, area.y + 22.0, text_w, 18.0), &TextStyle::body().color(if warns { palette::ORANGE } else { palette::TEXT_DIM }));
+    seek_bar(ui, st, p, Rect::new(x, area.y + 48.0, text_w, 4.0));
+    transport(ui, st, area);
+}
+
+fn discover_view(ui: &mut Ui, st: &mut AppState, area: Rect) {
+    discover_hero(ui, st, area);
+
+    let row = Rect::new(area.x, area.y + HERO + 12.0, area.w, SEARCH_H);
+    let asked = match st.player.discover.feed() {
+        Some(Feed::Search(q)) => Some(q.clone()),
+        _ => None,
+    };
+    let clear_w = if asked.is_some() || !st.ui.player.discover_query.is_empty() { SEARCH_H + 4.0 } else { 0.0 };
+    let field = Rect::new(row.x, row.y, row.w - clear_w, row.h);
+    let accent = st.accent;
+    let resp = ui.text_input_row(wid("player.discover.search"), field, &mut st.ui.player.discover_query, "Search Audius, then press Enter", 60, accent, Some(Icon::Search));
+    if resp.submitted {
+        let q = st.ui.player.discover_query.trim().to_string();
+        if !q.is_empty() {
+            st.ui.player.liked = false;
+            st.ui.player.discover_scroll = 0.0;
+            send(st, PlayerCmd::Discover(Feed::Search(q)));
+        }
+    }
+    let clear = clear_w > 0.0 && round(ui, wid("player.discover.clear"), Point::new(row.right() - SEARCH_H / 2.0, row.center().y), SEARCH_H - 4.0, Icon::Close, 12.0, palette::TEXT_DIM);
+    if clear || resp.cancelled {
+        st.ui.player.discover_query.clear();
+        st.ui.player.discover_scroll = 0.0;
+        if asked.is_some() {
+            send(st, PlayerCmd::Discover(Feed::Trending(st.store.player.genre)));
+        }
+    }
+
+    let chips_y = area.y + CHIPS_Y;
+    let liked = st.ui.player.liked;
+    if let (Some(q), false) = (&asked, liked) {
+        let title = match &st.player.discover {
+            Discover::Loading(_) => format!("Searching for \u{201c}{q}\u{201d}\u{2026}"),
+            Discover::Shown(_, l) => format!("{} for \u{201c}{q}\u{201d}", count(l.len(), "song")),
+            _ => format!("\u{201c}{q}\u{201d}"),
+        };
+        ui.c.text(&title, Rect::new(area.x + 2.0, chips_y, area.w - 4.0, PILL_SMALL), &TextStyle::footnote().weight(Weight::Semibold).color(palette::TEXT_DIM));
+    } else {
+        let labels: Vec<&str> = std::iter::once("Liked").chain(GENRES.iter().map(|g| g.0)).collect();
+        let on = if liked { 0 } else { st.store.player.genre + 1 };
+        if let Some(i) = chips(ui, st.accent, "player.genre", Rect::new(area.x, chips_y, area.w, PILL_SMALL), &labels, on) {
+            st.ui.player.liked = i == 0;
+            st.ui.player.discover_scroll = 0.0;
+            if i > 0 {
+                send(st, PlayerCmd::Discover(Feed::Trending(i - 1)));
+            }
+        }
+    }
+
+    let list = Rect::new(area.x, area.y + RADIO_LIST_Y, area.w, LIST_H);
+    let middle = Rect::new(list.x, list.y + list.h / 2.0 - 10.0, list.w, 20.0);
+    let dim = TextStyle::footnote().color(palette::TEXT_DIM).center();
+    // Nothing is asked by itself: a button, when there is no list.
+    let mut again = None;
+    let songs: Vec<Song> = if st.ui.player.liked {
+        if st.store.player.liked.is_empty() {
+            ui.c.text("No liked songs yet. Press a song\u{2019}s heart.", middle, &dim);
+        }
+        st.store.player.liked.clone()
+    } else {
+        match &st.player.discover {
+            Discover::Idle => {
+                again = Some((Feed::Trending(st.store.player.genre), "Show what\u{2019}s trending", None));
+                Vec::new()
+            }
+            Discover::Loading(_) => {
+                ui.c.text("Asking Audius\u{2026}", middle, &dim);
+                Vec::new()
+            }
+            Discover::Failed(f, why) => {
+                again = Some((f.clone(), "Try again", Some(why.clone())));
+                Vec::new()
+            }
+            Discover::Shown(_, l) => {
+                if l.is_empty() {
+                    ui.c.text("Nothing by that name. Try another word.", middle, &dim);
+                }
+                l.clone()
+            }
+        }
+    };
+    if let Some((feed, label, why)) = again {
+        if let Some(why) = why {
+            ui.c.text(&why, Rect::new(list.x, list.y + 56.0, list.w, 20.0), &dim);
+        }
+        let w = ui.pill_width(label, false, false);
+        let r = Rect::new(list.center().x - w / 2.0, list.y + 88.0, w, crate::ui::PILL_REGULAR);
+        if ui.pill(wid("player.discover.show"), r, label, None, PillStyle::Neutral).clicked {
+            send(st, PlayerCmd::Discover(feed));
+        }
+    }
+    song_list(ui, st, list, &songs);
+    discover_foot(ui, st, area, list.bottom() + 8.0);
+}
+
+fn song_list(ui: &mut Ui, st: &mut AppState, list: Rect, songs: &[Song]) {
+    let mut scroll = st.ui.player.discover_scroll;
+    let rows = visible_rows(ui, list, &mut scroll, songs.len());
+    st.ui.player.discover_scroll = scroll;
+    let current = st.player.now.as_ref().and_then(|p| p.song()).map(|s| s.id.clone());
+    ui.c.clip(list);
+    for (i, r) in rows {
+        let s = &songs[i];
+        let live = reachable(list, r);
+        let resp = if live { ui.button(wid_n("player.song", i as u64), shown_part(list, r)) } else { Default::default() };
+        let cy = r.center().y;
+        let (next_c, like_c, open_c) = (Point::new(r.right() - 24.0, cy), Point::new(r.right() - 56.0, cy), Point::new(r.right() - 88.0, cy));
+        let over = ui.hovered(Rect::new(open_c.x - 15.0, cy - 15.0, 94.0, 30.0));
+        if resp.hovered {
+            ui.c.fill_rrect(r.inset(0.0, 1.0), 10.0, palette::SURFACE);
+        }
+        let this = current.as_deref() == Some(s.id.as_str());
+        cover(ui, st, &s.artwork, Rect::new(r.x + 6.0, r.y + 5.0, 30.0, 30.0));
+        let x = r.x + 46.0;
+        let w = (open_c.x - 70.0 - x).max(0.0);
+        ui.c.text(&s.title, Rect::new(x, r.y + 3.0, w, 18.0), &TextStyle::body().weight(Weight::Semibold).color(if this { st.accent } else { palette::TEXT }));
+        let by = if s.licence.is_empty() { s.artist.clone() } else { format!("{} \u{b7} {}", s.artist, s.licence) };
+        ui.c.text(&by, Rect::new(x, r.y + 20.0, w, 16.0), &TextStyle::caption().color(palette::TEXT_DIM));
+        if s.secs > 0 {
+            ui.c.text(&fmt_duration(f64::from(s.secs)), Rect::new(open_c.x - 64.0, r.y + 11.0, 44.0, 18.0), &TextStyle::footnote().tabular().color(palette::TEXT_DIM).right());
+        }
+        let liked = st.store.player.is_liked(&s.id);
+        let heart = if liked { Icon::HeartFill } else { Icon::Heart };
+        if live && round(ui, wid_n("player.song.open", i as u64), open_c, 30.0, Icon::Globe, 13.0, palette::TEXT_FAINT) {
+            st.cmd(Command::OpenUrl(s.page.clone()));
+        } else if live && round(ui, wid_n("player.song.like", i as u64), like_c, 30.0, heart, 14.0, if liked { palette::PINK } else { palette::TEXT_FAINT }) {
+            send(st, PlayerCmd::Like(s.clone()));
+        } else if live && round(ui, wid_n("player.song.next", i as u64), next_c, 30.0, Icon::Plus, 12.0, palette::TEXT_FAINT) {
+            send(st, PlayerCmd::SongNext(s.clone()));
+        } else if resp.clicked && !over {
+            send(st, PlayerCmd::Song(s.clone(), songs.to_vec()));
+        }
+    }
+    ui.c.unclip();
+    scroll_bar(ui, list, st.ui.player.discover_scroll, songs.len());
+}
+
+/// The credit, the volume and the playing song's own page.
+fn discover_foot(ui: &mut Ui, st: &mut AppState, area: Rect, y: f32) {
+    let song = st.player.now.as_ref().and_then(|p| p.song()).map(|s| s.page.clone());
+    let label = "Open on Audius";
+    let pw = ui.pill_width(label, true, true);
+    let page = song.clone().unwrap_or_else(|| "https://audius.co".into());
+    if ui.pill(wid("player.discover.open"), Rect::new(area.right() - pw, y, pw, PILL_SMALL), label, Some(Icon::Globe), PillStyle::Utility).clicked {
+        st.cmd(Command::OpenUrl(page));
+    }
+    let mut right = area.right() - pw - 12.0;
+    if song.is_some() {
+        right -= 150.0;
+        let accent = st.accent;
+        if let Some(v) = volume(ui, wid("player.discover.volume"), right, y + PILL_SMALL / 2.0, 140.0, st.store.player.volume, accent) {
+            send(st, PlayerCmd::Volume(v));
+        }
+    }
+    ui.c.text("Music from Audius", Rect::new(area.x + 2.0, y, (right - 8.0 - area.x).max(0.0), PILL_SMALL), &TextStyle::footnote().color(palette::TEXT_DIM));
+}
+
 // ---------------------------------------------------------------- radio
 
 /// The second line under the playing station, and whether it warns.
@@ -281,7 +531,7 @@ fn radio_view(ui: &mut Ui, st: &mut AppState, area: Rect) {
     let chip = st.ui.player.chip;
     let (stations, note) = match &st.player.search {
         Search::Idle => {
-            chips(ui, st, area.x, chips_y, area.w);
+            radio_chips(ui, st, Rect::new(area.x, chips_y, area.w, PILL_SMALL));
             let mood = match chip {
                 Chip::Mood(m) => Some(m),
                 Chip::Favourites => None,
@@ -307,30 +557,40 @@ fn count(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
-fn chips(ui: &mut Ui, st: &mut AppState, x: f32, y: f32, w: f32) {
-    let all: Vec<(Chip, &str)> = std::iter::once((Chip::Favourites, "Favourites")).chain(Mood::ALL.into_iter().map(|m| (Chip::Mood(m), m.label()))).collect();
+/// A row of chips spread over `row`, one of them lit. The one pressed.
+fn chips(ui: &mut Ui, accent: Color, id: &str, row: Rect, labels: &[&str], lit: usize) -> Option<usize> {
     let style = TextStyle::footnote().weight(Weight::Semibold);
-    let widths: Vec<f32> = all.iter().map(|(_, l)| ui.c.measure(l, &style, 200.0).0).collect();
-    // Spread over the row: what's left is shared as the chips' padding.
+    let widths: Vec<f32> = labels.iter().map(|l| ui.c.measure(l, &style, 200.0).0).collect();
+    // What the names leave over is shared as the chips' padding.
     let gap = 4.0;
-    let pad = ((w - widths.iter().sum::<f32>() - gap * (all.len() - 1) as f32) / all.len() as f32).clamp(8.0, 26.0);
-    let mut at = x;
-    for (i, ((chip, label), tw)) in all.into_iter().zip(widths).enumerate() {
-        let r = Rect::new(at, y, (tw + pad).floor(), PILL_SMALL);
+    let pad = ((row.w - widths.iter().sum::<f32>() - gap * (labels.len() - 1) as f32) / labels.len() as f32).clamp(6.0, 26.0);
+    let mut at = row.x;
+    let mut pressed = None;
+    for (i, (label, tw)) in labels.iter().zip(widths).enumerate() {
+        let r = Rect::new(at, row.y, (tw + pad).floor(), row.h);
         at += r.w + gap;
-        let resp = ui.button(wid_n("player.chip", i as u64), r);
-        let on = st.ui.player.chip == chip;
-        if on {
-            ui.c.fill_rrect(r, r.h / 2.0, st.accent.with_alpha(0.22));
+        let resp = ui.button(wid_n(id, i as u64), r);
+        if i == lit {
+            ui.c.fill_rrect(r, r.h / 2.0, accent.with_alpha(0.22));
         } else if resp.hovered {
             ui.c.fill_rrect(r, r.h / 2.0, palette::SURFACE);
         }
-        let color = if on { st.accent } else if resp.hovered { palette::TEXT } else { palette::TEXT_DIM };
+        let color = if i == lit { accent } else if resp.hovered { palette::TEXT } else { palette::TEXT_DIM };
         ui.c.text(label, r, &style.color(color).center());
         if resp.clicked {
-            st.ui.player.chip = chip;
-            st.ui.player.radio_scroll = 0.0;
+            pressed = Some(i);
         }
+    }
+    pressed
+}
+
+fn radio_chips(ui: &mut Ui, st: &mut AppState, row: Rect) {
+    let all: Vec<Chip> = std::iter::once(Chip::Favourites).chain(Mood::ALL.into_iter().map(Chip::Mood)).collect();
+    let labels: Vec<&str> = std::iter::once("Favourites").chain(Mood::ALL.into_iter().map(Mood::label)).collect();
+    let lit = all.iter().position(|c| *c == st.ui.player.chip).unwrap_or(0);
+    if let Some(i) = chips(ui, st.accent, "player.chip", row, &labels, lit) {
+        st.ui.player.chip = all[i];
+        st.ui.player.radio_scroll = 0.0;
     }
 }
 
@@ -515,34 +775,29 @@ fn sounds_view(ui: &mut Ui, st: &mut AppState, area: Rect) {
     }
 
     // Scenes: one press.
-    let style_w: Vec<f32> = SCENES.iter().map(|s| ui.pill_width(s.name, false, true)).collect();
-    let total: f32 = style_w.iter().sum();
-    let gap = ((area.w - total) / (SCENES.len() - 1) as f32).clamp(4.0, PILL_GAP);
-    let mut x = area.x;
-    for (i, (scene, w)) in SCENES.iter().zip(style_w).enumerate() {
-        let r = Rect::new(x, area.y + SCENES_Y, w, PILL_SMALL);
-        x += w + gap;
-        let is = Sound::ALL.iter().all(|s| on[s.index()] == scene.parts.iter().any(|(p, _)| p == s));
-        let style = if is { PillStyle::Primary(accent) } else { PillStyle::Utility };
-        if ui.pill(wid_n("player.scene", i as u64), r, scene.name, None, style).clicked {
-            send(st, PlayerCmd::Scene(i));
-        }
+    let names: Vec<&str> = SCENES.iter().map(|s| s.name).collect();
+    let lit = SCENES.iter().position(|scene| Sound::ALL.iter().all(|s| on[s.index()] == scene.parts.iter().any(|(p, _)| p == s)));
+    if let Some(i) = chips(ui, accent, "player.scene", Rect::new(area.x, area.y + SCENES_Y, area.w, PILL_SMALL), &names, lit.unwrap_or(usize::MAX)) {
+        send(st, PlayerCmd::Scene(i));
     }
 
     // Master volume and the sleep timer.
     let cy = area.y + FOOT_Y + PILL_SMALL / 2.0;
-    if let Some(v) = volume(ui, wid("player.master"), area.x, cy, 190.0, st.store.player.master, accent) {
-        send(st, PlayerCmd::Master(v));
-    }
-    let left = st.player.sleep_until.map(|u| ((u - st.now).max(0.0) / 60.0).ceil() as u32);
     let choices = [15u32, 30, 60];
     let widths: Vec<f32> = choices.iter().map(|m| ui.pill_width(&format!("{m} min"), false, true)).collect();
     let mut x = area.right() - widths.iter().sum::<f32>() - 4.0 * 2.0;
+    // The volume takes what the timer leaves, up to its usual width.
+    const LABEL_W: f32 = 104.0;
+    let volume_w = (x - area.x - LABEL_W - 16.0).clamp(80.0, 190.0);
+    if let Some(v) = volume(ui, wid("player.master"), area.x, cy, volume_w, st.store.player.master, accent) {
+        send(st, PlayerCmd::Master(v));
+    }
+    let left = st.player.sleep_until.map(|u| ((u - st.now).max(0.0) / 60.0).ceil() as u32);
     let label = match left {
         Some(m) => format!("Stops in {m} min"),
         None => "Sleep timer".into(),
     };
-    ui.c.text(&label, Rect::new(x - 148.0, cy - 9.0, 138.0, 18.0), &TextStyle::footnote().color(if left.is_some() { accent } else { palette::TEXT_DIM }).right());
+    ui.c.text(&label, Rect::new(x - LABEL_W - 10.0, cy - 9.0, LABEL_W, 18.0), &TextStyle::footnote().color(if left.is_some() { accent } else { palette::TEXT_DIM }).right());
     // The one pressed last is lit while it runs; pressed again it goes off.
     let lit = left.map(|m| choices.into_iter().find(|c| *c >= m).unwrap_or(60));
     for (m, w) in choices.into_iter().zip(widths) {
@@ -600,7 +855,7 @@ fn cover(ui: &mut Ui, st: &mut AppState, path: &str, r: Rect) {
     match st.shelf_thumbs.get(path) {
         Some(Some(img)) => ui.c.image(img, r, r.w * 0.18),
         known => {
-            if known.is_none() && !ui.preview {
+            if known.is_none() && !path.is_empty() && !ui.preview {
                 st.cmd(Command::LoadThumb(path.to_string()));
             }
             art(ui, r, st.accent, Icon::Music);
@@ -621,8 +876,7 @@ fn mine_hero(ui: &mut Ui, st: &mut AppState, area: Rect) {
     };
     let Some(t) = p.track().cloned() else { return };
     cover(ui, st, &t.path, tile);
-    let controls_w = 196.0;
-    let text_w = (area.right() - controls_w - 14.0 - x).max(0.0);
+    let text_w = (area.right() - TRANSPORT_W - 14.0 - x).max(0.0);
     ui.c.text(&t.title, Rect::new(x, area.y - 2.0, text_w, 24.0), &TextStyle::new(ts::VALUE).weight(Weight::Semibold));
     let (line, warns) = match p.phase {
         Phase::Unplayable => ("Windows can\u{2019}t play this file".to_string(), true),
@@ -630,47 +884,8 @@ fn mine_hero(ui: &mut Ui, st: &mut AppState, area: Rect) {
     };
     ui.c.text(&line, Rect::new(x, area.y + 22.0, text_w, 18.0), &TextStyle::body().color(if warns { palette::ORANGE } else { palette::TEXT_DIM }));
 
-    // The seek bar with its times.
-    let pos = p.position_at(st.now);
-    let style = TextStyle::caption().tabular().color(palette::TEXT_DIM);
-    let bar = Rect::new(x, area.y + 48.0, text_w, 4.0);
-    let progress = if p.duration > 0.0 { (pos / p.duration) as f32 } else { 0.0 };
-    let scrub = ui.progress_bar(wid("player.mine.seek"), bar, progress, accent, p.duration > 0.0 && !p.released);
-    if let Some(f) = scrub.released {
-        send(st, PlayerCmd::Seek(f64::from(f) * p.duration));
-    }
-    let pos = scrub.held.map_or(pos, |f| f64::from(f) * p.duration);
-    ui.c.text(&fmt_duration(pos), Rect::new(x, area.y + 56.0, text_w / 2.0, 14.0), &style);
-    if p.duration > 0.0 {
-        ui.c.text(&fmt_duration(p.duration), Rect::new(x + text_w / 2.0, area.y + 56.0, text_w / 2.0, 14.0), &style.right());
-    }
-    if p.phase == Phase::Playing {
-        ui.request_live();
-    }
-
-    let cy = area.y + HERO / 2.0;
-    let cx = area.right() - controls_w / 2.0;
-    let shuffle = st.store.player.shuffle;
-    let repeat = st.store.player.repeat;
-    if round(ui, wid("player.mine.shuffle"), Point::new(cx - 82.0, cy), 30.0, Icon::Shuffle, 16.0, if shuffle { accent } else { palette::TEXT_FAINT }) {
-        send(st, PlayerCmd::Shuffle);
-    }
-    if round(ui, wid("player.mine.prev"), Point::new(cx - 45.0, cy), 34.0, Icon::Prev, 18.0, palette::TEXT) {
-        send(st, PlayerCmd::Prev);
-    }
-    if disc(ui, wid("player.mine.play"), Point::new(cx, cy), st.player.playing()) {
-        send(st, PlayerCmd::Toggle);
-    }
-    if round(ui, wid("player.mine.next"), Point::new(cx + 45.0, cy), 34.0, Icon::Next, 18.0, palette::TEXT) {
-        send(st, PlayerCmd::Next);
-    }
-    let rc = Point::new(cx + 82.0, cy);
-    if round(ui, wid("player.mine.repeat"), rc, 30.0, Icon::Repeat, 16.0, if repeat == Repeat::Off { palette::TEXT_FAINT } else { accent }) {
-        send(st, PlayerCmd::Repeat);
-    }
-    if repeat == Repeat::One {
-        ui.c.text("1", Rect::new(rc.x + 6.0, rc.y - 17.0, 12.0, 14.0), &TextStyle::caption().weight(Weight::Bold).color(accent).center());
-    }
+    seek_bar(ui, st, &p, Rect::new(x, area.y + 48.0, text_w, 4.0));
+    transport(ui, st, area);
 }
 
 fn mine_list(ui: &mut Ui, st: &mut AppState, area: Rect) {

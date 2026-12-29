@@ -22,6 +22,7 @@ pub mod code_today;
 pub mod codes;
 pub mod callink;
 pub mod datetime;
+pub mod discover;
 pub mod downloads;
 pub mod frames;
 pub mod fling;

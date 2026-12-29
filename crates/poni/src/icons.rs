@@ -166,6 +166,9 @@ pub enum Icon {
     Commit,
     ArrowUp,
     ArrowDown,
+    /// A liked song.
+    Heart,
+    HeartFill,
     /// The player: a radio, shuffle, repeat, and the ambient sounds, as line
     /// drawings.
     Radio,
@@ -241,6 +244,8 @@ pub fn parts(icon: Icon) -> &'static [Part] {
         Commit => p![line("M17.25 12a5.25 5.25 0 1 1-10.5 0a5.25 5.25 0 1 1 10.5 0Z"), line("M1.5 12h5.25"), line("M17.25 12h5.25")],
         ArrowUp => p![line("M12 20.5V4"), line("M5 11l7-7l7 7")],
         ArrowDown => p![line("M12 3.5V20"), line("M5 13l7 7l7-7")],
+        Heart => p![line("M12 20C5 15 3 11.6 3 8.8C3 6.3 5 4.5 7.4 4.5c2 0 3.6 1.2 4.6 2.9c1-1.7 2.6-2.9 4.6-2.9C19 4.5 21 6.3 21 8.8c0 2.8-2 6.2-9 11.2Z")],
+        HeartFill => p![f("M12 20C5 15 3 11.6 3 8.8C3 6.3 5 4.5 7.4 4.5c2 0 3.6 1.2 4.6 2.9c1-1.7 2.6-2.9 4.6-2.9C19 4.5 21 6.3 21 8.8c0 2.8-2 6.2-9 11.2Z")],
         Radio => p![line("M3 9h18v11H3Z"), line("M6 9l11-5.5"), line("M11 14.5a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0Z"), line("M14 13h4"), line("M14 16.5h4")],
         Shuffle => p![line("M3 17h3.5c4.5 0 6.5-10 11-10H21"), line("M3 7h3.5c1.8 0 3.2 1.4 4.3 3.2"), line("M13.6 14.2c1 1.6 2.3 2.8 3.9 2.8H21"), line("M18.5 4.5L21 7l-2.5 2.5"), line("M18.5 14.5L21 17l-2.5 2.5")],
         Repeat => p![line("M4 12V10a3.5 3.5 0 0 1 3.5-3.5H20"), line("M17 3.5l3 3l-3 3"), line("M20 12v2a3.5 3.5 0 0 1-3.5 3.5H4"), line("M7 14.5l-3 3l3 3")],
@@ -448,7 +453,7 @@ mod tests {
         Icon::Lock, Icon::Link, Icon::Usb, Icon::CapsLock,
         Icon::Terminal, Icon::Wifi, Icon::Airplane, Icon::Sun, Icon::Speaker, Icon::SpeakerMute, Icon::MicOff,
         Icon::Power, Icon::Hourglass, Icon::ChevronLeft, Icon::ChevronRight, Icon::ChevronUp, Icon::ChevronDown,
-        Icon::Person, Icon::Send, Icon::Globe, Icon::Envelope, Icon::Brackets, Icon::Video, Icon::PhotoCamera, Icon::People, Icon::Pencil, Icon::Picture, Icon::Commit, Icon::ArrowUp, Icon::ArrowDown, Icon::Radio, Icon::Shuffle, Icon::Repeat, Icon::Rain, Icon::Storm, Icon::Sea, Icon::Wind, Icon::Tree, Icon::Crickets, Icon::Flame, Icon::Fan, Icon::BrownNoise, Icon::WhiteNoise,
+        Icon::Person, Icon::Send, Icon::Globe, Icon::Envelope, Icon::Brackets, Icon::Video, Icon::PhotoCamera, Icon::People, Icon::Pencil, Icon::Picture, Icon::Commit, Icon::ArrowUp, Icon::ArrowDown, Icon::Radio, Icon::Shuffle, Icon::Repeat, Icon::Rain, Icon::Storm, Icon::Sea, Icon::Wind, Icon::Tree, Icon::Crickets, Icon::Flame, Icon::Fan, Icon::BrownNoise, Icon::WhiteNoise, Icon::Heart, Icon::HeartFill,
     ];
 
     #[test]

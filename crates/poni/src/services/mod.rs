@@ -179,6 +179,7 @@ impl Services {
                 self.ambient.sleep(left);
             }
             Act::Search(q) => player_files::search(q, self.sink.clone()),
+            Act::Fetch(c, f) => player_files::fetch(c, f, self.sink.clone()),
             Act::PickFolder => player_files::pick_folder(self.sink.clone()),
             Act::MusicFolder => player_files::music_folder(self.sink.clone()),
             Act::Scan(f) => player_files::scan(f, self.sink.clone()),
