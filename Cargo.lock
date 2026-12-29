@@ -387,7 +387,7 @@ dependencies = [
 
 [[package]]
 name = "poni"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "block2",
  "dispatch2",
@@ -412,7 +412,7 @@ dependencies = [
 
 [[package]]
 name = "poni-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "qrcodegen",
  "serde",
@@ -529,11 +529,11 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "studio-diorama"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "studio-usage"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "aes",
  "hmac",

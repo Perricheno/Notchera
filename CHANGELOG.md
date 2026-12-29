@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - **Music of its own** (Windows): the Music page starts sound without a browser. **Discover**: full songs from the open catalogue [Audius](https://audius.co), trending by genre or searched, with likes kept on your PC. **Radio**: stations by mood, a search of the Radio Browser directory, favourites. **Sounds**: rain, thunder, sea, wind, forest, night, fireplace, fan, brown and white noise, made on the PC and mixed, with a sleep timer. **My music**: the files in a folder you pick or drop on the page. What plays shows in the closed island and answers the media keys, except the ambient sounds, which leave the keys to your music.
 - **Script lines glide in every time.** A line no longer jumps into place after the page rested between lines.
