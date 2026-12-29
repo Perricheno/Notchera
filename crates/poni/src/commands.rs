@@ -103,6 +103,8 @@ pub enum MeetingCmd {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
+    #[cfg(windows)]
+    Iphone(crate::services::iphone::Action),
     Meeting(MeetingCmd),
     Media(MediaCmd),
     /// Open a file/folder with its default handler.

@@ -17,6 +17,7 @@ pub mod downloader;
 mod downloader_live;
 pub mod http;
 pub mod imaging;
+pub mod iphone;
 pub mod location;
 pub mod lyrics;
 pub mod mail;

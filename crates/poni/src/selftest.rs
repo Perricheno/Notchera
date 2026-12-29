@@ -798,6 +798,7 @@ enum Scene {
     TodayPicked,
     /// The shelf while files are dragged over the island.
     ShelfDrop,
+    ShelfIphone,
     /// An empty shelf: the drop zone and the Phone drop tile.
     ShelfEmpty,
     /// Phone drop open: the QR code waits for a phone.
@@ -1081,7 +1082,7 @@ const SAMPLE_SCRIPT: &str = "Hi everyone, this one takes two minutes. Today I'll
 Drop any file on the island and it waits on the Shelf. Press the phone button, scan the code, and the file is on your phone. \
 No cable, no account, nothing to install on the phone.\n\nThat's it. Thanks for watching.";
 
-const SCENES: [Scene; 114] = [
+const SCENES: [Scene; 115] = [
     Scene::IdleClock,
     Scene::IdleEyes,
     Scene::Media,
@@ -1102,6 +1103,7 @@ const SCENES: [Scene; 114] = [
     Scene::Page(PageKind::Focus),
     Scene::Page(PageKind::Shelf),
     Scene::ShelfDrop,
+    Scene::ShelfIphone,
     Scene::ShelfPhone,
     Scene::ShelfPhoneAsk,
     Scene::ShelfPhoneReceive,
@@ -1261,6 +1263,7 @@ impl Scene {
             Scene::TodayDay => "page-today-day".into(),
             Scene::TodayPicked => "page-today-picked".into(),
             Scene::ShelfDrop => "page-shelf-drop".into(),
+            Scene::ShelfIphone => "page-shelf-iphone".into(),
             Scene::ShelfEmpty => "page-shelf-empty".into(),
             Scene::ShelfPhone => "page-shelf-phone".into(),
             Scene::ShelfPhoneAsk => "page-shelf-phone-ask".into(),
@@ -1347,7 +1350,7 @@ impl Scene {
             Scene::HealthEmpty | Scene::HealthStale => Some(PageKind::Health),
             Scene::MeetingRecording | Scene::MeetingSaved => Some(PageKind::Meeting),
             Scene::TodayDay | Scene::TodayPicked => Some(PageKind::Today),
-            Scene::ShelfDrop | Scene::ShelfEmpty | Scene::ShelfPhone | Scene::ShelfPhoneAsk | Scene::ShelfPhoneReceive => Some(PageKind::Shelf),
+            Scene::ShelfDrop | Scene::ShelfIphone | Scene::ShelfEmpty | Scene::ShelfPhone | Scene::ShelfPhoneAsk | Scene::ShelfPhoneReceive => Some(PageKind::Shelf),
             Scene::TabClick => Some(PageKind::ALL[0]),
             Scene::GearClick
             | Scene::SettingsStayOnTop
@@ -2374,6 +2377,7 @@ impl SelfTest {
                 let mut list: Vec<_> = crate::settings_window::sections(&app.st).into_iter().map(|s| (s, false)).collect();
                 list.extend([(crate::settings_window::Section::General, true), (crate::settings_window::Section::Appearance, true)]);
                 list.push((crate::settings_window::Section::Mail, true));
+                list.push((crate::settings_window::Section::Iphone, true));
                 // AI usage has a section only while its add-on is on: as it is then.
                 let ai = crate::settings_window::Section::Ai;
                 if !list.contains(&(ai, false)) {
@@ -2407,7 +2411,11 @@ impl SelfTest {
                                 app.st.codes.password = "abcd efgh ijkl mnop".into();
                             }
                         }
+                        if section == crate::settings_window::Section::Iphone {
+                            app.st.iphone = crate::services::iphone::Model::scene(light);
+                        }
                         let (w, h, px) = app.selftest_settings_shot(section, light);
+                        app.st.iphone = Default::default();
                         if section == ai {
                             app.st.settings = ai_was;
                         }
@@ -2859,6 +2867,7 @@ impl SelfTest {
         // A new song's title shows for its few seconds (held here).
         st.ui.peek_until = if scene == Scene::AsidePeek { now + 30.0 } else { 0.0 };
         st.phone = fake_phone(scene);
+        st.iphone = if scene == Scene::ShelfIphone { crate::services::iphone::Model::scene(false) } else { Default::default() };
         let empty_shelf = matches!(scene, Scene::ShelfEmpty);
         st.store.shelf.items = if empty_shelf { Vec::new() } else { self.shelf_items.clone() };
         if !empty_shelf {

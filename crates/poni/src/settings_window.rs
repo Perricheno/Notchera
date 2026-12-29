@@ -153,6 +153,7 @@ const WALLPAPER: Color = Color::hex(0x3B4A7A);
 /// The window's sections, in the sidebar's order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
+    Iphone,
     General,
     Appearance,
     Island,
@@ -170,13 +171,14 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 13] = [
+    pub const ALL: [Section; 14] = [
         Section::General,
         Section::Appearance,
         Section::Island,
         Section::Music,
         Section::Popups,
         Section::Mail,
+        Section::Iphone,
         Section::Tabs,
         Section::Addons,
         Section::Focus,
@@ -194,6 +196,7 @@ impl Section {
             Section::Music => "Music and lyrics",
             Section::Popups => "Pop-ups",
             Section::Mail => "Mail",
+            Section::Iphone => "iPhone folder",
             Section::Tabs => "Tabs",
             Section::Addons => "Add-ons",
             Section::Focus => "Focus",
@@ -213,6 +216,7 @@ impl Section {
             Section::Music => "music",
             Section::Popups => "popups",
             Section::Mail => "mail",
+            Section::Iphone => "iphone-folder",
             Section::Tabs => "tabs",
             Section::Addons => "addons",
             Section::Focus => "focus",
@@ -231,6 +235,7 @@ impl Section {
             Section::Music => Icon::Music,
             Section::Popups => Icon::Volume,
             Section::Mail => Icon::Message,
+            Section::Iphone => Icon::Phone,
             Section::Tabs => Icon::App,
             Section::Addons => Icon::Addons,
             Section::Focus => Icon::Timer,
@@ -250,6 +255,7 @@ impl Section {
             Section::Music => palette::PINK,
             Section::Popups => palette::CYAN,
             Section::Mail => Color::hex(0xEA4335),
+            Section::Iphone => palette::BLUE,
             Section::Tabs => palette::GREEN,
             Section::Addons => Color::hex(0x0A84FF),
             Section::Focus => palette::ORANGE,
@@ -268,7 +274,7 @@ impl Section {
             Section::Caffeine => st.caffeine_on(),
             Section::Ai => st.ai_usage_on(),
             // The mail connection is Windows' only for now.
-            Section::Mail => cfg!(windows),
+            Section::Mail | Section::Iphone => cfg!(windows),
             _ => true,
         }
     }
@@ -392,10 +398,15 @@ fn switch(key: Key, label: &str, sub: Option<&str>, on: bool) -> Item {
 
 #[path = "settings_mail.rs"]
 mod mail;
+#[cfg(windows)]
+#[path = "settings_iphone.rs"]
+mod iphone;
 
 /// A section's content, top to bottom.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Block {
+    #[cfg(windows)]
+    Iphone,
     /// Rows on one card, with a caption above it.
     Group(Option<&'static str>, Vec<Item>),
     /// This copy's version, Check now, and a new version when there is one.
@@ -578,6 +589,10 @@ fn offset_text(ms: i32) -> String {
 pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
     let s = &st.settings;
     match section {
+        #[cfg(windows)]
+        Section::Iphone => vec![Block::Iphone],
+        #[cfg(not(windows))]
+        Section::Iphone => vec![],
         Section::General => {
             let mut rows = vec![
                 item(Key::Autostart, AUTOSTART.0, Some(AUTOSTART.1), Ctl::Switch(st.ui.autostart)),
@@ -1164,6 +1179,8 @@ impl View {
             let mut ui = Ui::new(c, &mut self.input, &mut hits, now);
             match draw(&mut ui, st, self.section, frame, light, &mut self.scroll, &mut self.motion) {
                 Some(Nav::Section(s)) => {
+                    #[cfg(windows)]
+                    st.iphone.leave();
                     self.section = s;
                     self.scroll = Scroll::default();
                     self.motion.leave_section();
@@ -1505,6 +1522,8 @@ fn block_h(st: &AppState, b: &Block) -> f32 {
         Block::Themes => GROUP_TITLE_H + theme_cards_h(),
         Block::Addons => crate::pages::addons::height(st),
         Block::Mail => mail::height(st),
+        #[cfg(windows)]
+        Block::Iphone => iphone::HEIGHT,
         Block::Note(_) => 18.0,
     }
 }
@@ -1551,6 +1570,8 @@ fn draw_block(ui: &mut Ui, st: &mut AppState, b: &Block, bi: usize, at: Rect, vi
         Block::Themes => draw_themes(ui, st, r, view, sf, m),
         Block::Addons => crate::pages::addons::draw(ui, st, r),
         Block::Mail => mail::draw(ui, st, r, sf),
+        #[cfg(windows)]
+        Block::Iphone => iphone::draw(ui, st, r, view, sf),
         Block::Note(t) => ui.c.text(t, Rect::new(r.x + 2.0, r.y, r.w, r.h), &TextStyle::footnote().color(palette::TEXT_FAINT)),
     }
     next

@@ -552,6 +552,7 @@ pub struct App {
     menu_open: bool,
     /// Phone drop's web server while the Shelf's phone panel is open.
     phone: Option<services::phonedrop::PhoneDrop>,
+    iphone: services::iphone::Service,
     /// The Shelf paths last handed to it (to notice changes).
     phone_offer: Vec<String>,
     /// Whether the island floated when the window was last laid out (its
@@ -766,6 +767,7 @@ impl App {
             left_at: f64::NEG_INFINITY,
             menu_open: false,
             phone: None,
+            iphone: Default::default(),
             phone_offer: Vec::new(),
             laid_floating: false,
             laid_spot: None,
@@ -806,6 +808,7 @@ impl App {
             self.try_add_tray();
             services::power::register_session(self.helper);
             self.mail_start();
+            self.iphone.restore(&mut self.st, &self.sink);
             // No updater (so no Check now anywhere) while there is nowhere to look.
             if poni_core::update::FEED_URL.is_some() && !crate::autostart::packaged() {
                 self.updater = Some(crate::updates::Updater::start(paths::data_dir().join("update.json"), &mut self.st, crate::updates::unix_now()));
@@ -1583,6 +1586,9 @@ impl App {
         match self.settings_win.as_mut() {
             Some(w) => {
                 if let Some(s) = section {
+                    if s != Section::Iphone {
+                        self.st.iphone.leave();
+                    }
                     w.view.show_section(s);
                 }
                 w.raise();
@@ -1605,6 +1611,7 @@ impl App {
 
     /// Close it: the window, its renderer and its pixels go.
     fn close_settings_window(&mut self) {
+        self.st.iphone.leave();
         // A password typed and not used goes with the window.
         poni_core::mail::wipe(std::mem::take(&mut self.st.codes.password));
         if self.settings_win.take().is_some() {
@@ -2261,7 +2268,7 @@ impl App {
         // What the Settings window shows that a service reports.
         let shown = matches!(
             ev,
-            AppEvent::Autostart(_) | AppEvent::Update(_) | AppEvent::Addon { .. } | AppEvent::Usage(_) | AppEvent::Located(_) | AppEvent::Notify(_) | AppEvent::Mail(..)
+            AppEvent::Autostart(_) | AppEvent::Update(_) | AppEvent::Addon { .. } | AppEvent::Usage(_) | AppEvent::Located(_) | AppEvent::Notify(_) | AppEvent::Mail(..) | AppEvent::Iphone(_)
         );
         if let Some(w) = self.settings_win.as_mut().filter(|_| shown) {
             w.view.dirty = true;
@@ -2466,6 +2473,7 @@ impl App {
             }
             AppEvent::AppleMusic(status) => self.on_apple_music(status),
             AppEvent::Phone(e) => self.on_phone(e),
+            AppEvent::Iphone(e) => self.iphone.event(&mut self.st, &self.sink, e),
             AppEvent::Autostart(on) => self.st.ui.autostart = Some(on),
             AppEvent::Addon { id, status } => {
                 // A late report from before a switch-off doesn't bring it back.
@@ -2594,6 +2602,7 @@ impl App {
     }
 
     fn collapse(&mut self) {
+        self.st.iphone.choosing = false;
         if self.expanded {
             self.expanded = false;
             self.end_touch_hold();
@@ -2796,6 +2805,12 @@ impl App {
     /// page drops too, so a minute from before never shows as the last one.
     fn tell_sysmon_rest(&mut self) {
         let rest = self.rest_now();
+        if !self.in_selftest {
+            self.iphone.rest(&mut self.st, &self.sink, rest.away || rest.saver);
+            if self.st.iphone.visible {
+                if let Some(w) = &mut self.settings_win { w.view.dirty = true; }
+            }
+        }
         if rest == self.sysmon_rest || self.selftest.is_some() {
             return;
         }
@@ -4427,6 +4442,8 @@ impl App {
                     crate::autostart::report(self.sink.clone(), Some(on));
                 }
                 Command::Phone(c) => self.phone_cmd(c),
+                Command::Iphone(c) if !self.in_selftest => self.iphone.run(&mut self.st, &self.sink, c),
+                Command::Iphone(_) => {}
                 Command::Usage(c) => self.usage_cmd(c),
                 // The self-test's pictures use the files it seeds (none from the website).
                 Command::GetCities(file) => {
@@ -4438,6 +4455,9 @@ impl App {
                 Command::Notify(c) => self.notify_cmd(c),
                 Command::Mail(c) => self.mail_command(c),
             }
+        }
+        if self.st.page != PageKind::Shelf {
+            self.st.iphone.choosing = false;
         }
         self.sync_phone_offer();
     }

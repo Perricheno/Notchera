@@ -104,6 +104,8 @@ thread_local! {
 }
 
 enum Action {
+    #[cfg(windows)]
+    ToIphone,
     PhoneOpen,
     PhoneClose,
     PhoneAnswer(u64, bool),
@@ -133,6 +135,10 @@ fn draw_page(ui: &mut Ui, st: &mut AppState, area: Rect, l: &mut Local) {
     let dt = (now - l.anim_t).clamp(0.0, 0.1) as f32;
     l.anim_t = now;
     let shown = now - l.last_draw > 0.75;
+    #[cfg(windows)]
+    if !st.iphone.online() || st.store.shelf.items.is_empty() {
+        st.iphone.choosing = false;
+    }
     l.last_draw = now;
     if !ui.input.down {
         l.drag_started = false;
@@ -254,6 +260,13 @@ fn apply(st: &mut AppState, l: &mut Local, items: &[ShelfItem], actions: Vec<Act
     for a in actions {
         match a {
             Action::PhoneOpen => st.cmd(Command::Phone(PhoneCmd::Open)),
+            #[cfg(windows)]
+            Action::ToIphone => st.iphone.choosing = !st.iphone.choosing,
+            #[cfg(windows)]
+            Action::Open(p) if st.iphone.choosing => {
+                st.iphone.choosing = false;
+                st.cmd(Command::Iphone(crate::services::iphone::Action::Send(p)));
+            }
             Action::PhoneClose => st.cmd(Command::Phone(PhoneCmd::Close)),
             Action::PhoneAnswer(id, accept) => st.cmd(Command::Phone(PhoneCmd::Answer { id, accept })),
             Action::Open(p) => st.cmd(Command::OpenPath(p)),
@@ -489,6 +502,16 @@ fn draw_header(ui: &mut Ui, st: &AppState, l: &Local, head: Rect, items: &[Shelf
         right = phone_r.x;
     }
 
+    #[cfg(windows)]
+    if st.iphone.online() {
+        let label = if st.iphone.choosing { "Pick a file · Cancel" } else { "Copy to iPhone" };
+        let w = ui.pill_width(label, false, true);
+        let r = Rect::new(right - PILL_GAP - w, head.y, w, PILL_SMALL);
+        if ui.pill(wid("shelf.iphone"), r, label, None, PillStyle::UtilityAccent(st.accent)).clicked {
+            actions.push(Action::ToIphone);
+        }
+        right = r.x;
+    }
     // No instructions by default: the row only describes the hovered tile
     // (where it lives) or a full shelf.
     let hint = match hovered.and_then(|i| items.get(i)) {
