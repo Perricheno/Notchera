@@ -28,6 +28,8 @@ pub mod media;
 pub mod meeting;
 pub mod phonedrop;
 pub mod power;
+#[cfg(windows)]
+pub mod profile;
 pub mod psu;
 pub mod quick;
 pub mod recorder;

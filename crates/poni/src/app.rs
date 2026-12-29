@@ -2458,6 +2458,14 @@ impl App {
                 self.st.drag_hover = false;
                 self.request_frame();
             }
+            // A picture dropped on the Profile page becomes the photo.
+            AppEvent::ShelfAdd(paths) if self.expanded && self.st.page == PageKind::Profile && paths.first().is_some_and(|p| services::profile::is_picture(p)) => {
+                self.st.profile.note = None;
+                services::profile::take(paths[0].clone().into(), self.sink.clone());
+                self.drag_hover = false;
+                self.st.drag_hover = false;
+                self.request_frame();
+            }
             AppEvent::ShelfAdd(paths) => {
                 let n = self.st.store.shelf.add_paths(&paths, self.st.unix);
                 for p in &paths {
@@ -2474,8 +2482,9 @@ impl App {
                 self.drag_hover = on;
                 self.st.drag_hover = on;
                 if on {
-                    // The Script page takes a text file; everything else goes to the Shelf.
-                    if !(self.expanded && self.st.page == PageKind::Script) {
+                    // The Script page takes a text file and Profile a picture;
+                    // everything else goes to the Shelf.
+                    if !(self.expanded && matches!(self.st.page, PageKind::Script | PageKind::Profile)) {
                         self.st.page = PageKind::Shelf;
                     }
                     self.expand();
@@ -2588,6 +2597,7 @@ impl App {
             AppEvent::Notify(ev) => self.on_notify(ev),
             AppEvent::Mail(generation, report) => self.on_mail(generation, report),
             AppEvent::Voice(report) => self.on_voice(report),
+            AppEvent::Profile(report) => self.on_profile(report),
             AppEvent::Usage(ev) => self.on_usage(ev),
             AppEvent::Download { id, line } => self.download_line(id, line),
             AppEvent::DownloadEnded { id, ok } => self.download_ended(id, ok),
@@ -4388,8 +4398,68 @@ impl App {
             self.st.cmd(Command::SaveSettings);
         }
     }
+    fn profile_command(&mut self, c: pages::profile::ProfileCmd) {
+        use pages::profile::{Photo, ProfileCmd};
+        // The self-test's scenes bring their own card and touch nothing.
+        if self.selftest.is_some() {
+            return;
+        }
+        match c {
+            ProfileCmd::Load => services::profile::load(self.sink.clone()),
+            // The island steps out of the dialog's way.
+            ProfileCmd::Pick => {
+                services::profile::pick(self.sink.clone());
+                if self.st.page == PageKind::Profile {
+                    self.collapse();
+                }
+            }
+            ProfileCmd::Remove => {
+                services::profile::remove();
+                self.st.profile.photo = Photo::None;
+            }
+            ProfileCmd::Windows => services::profile::windows_account(self.sink.clone()),
+            ProfileCmd::Copy(text) => {
+                services::clipboard::set_text(self.helper, &text);
+            }
+        }
+        self.request_frame();
+    }
+
+    fn on_profile(&mut self, report: services::profile::Report) {
+        use pages::profile::Photo;
+        use services::profile::Report;
+        let photo = match report {
+            Report::Photo(photo) => photo,
+            Report::Cancelled => return,
+            Report::Windows { name, photo } => {
+                if let Some(name) = name {
+                    self.st.settings.profile.name = name;
+                    self.st.cmd(Command::SaveSettings);
+                }
+                match photo {
+                    // No account picture: the one there stays.
+                    Ok(None) => return self.request_frame(),
+                    other => other,
+                }
+            }
+        };
+        match photo {
+            Ok(Some(img)) => self.st.profile.photo = Photo::Here(img),
+            Ok(None) => self.st.profile.photo = Photo::None,
+            Err(why) => {
+                self.st.profile.note = Some(why);
+                if matches!(self.st.profile.photo, Photo::Reading) {
+                    self.st.profile.photo = Photo::None;
+                }
+            }
+        }
+        self.request_frame();
+    }
+
     fn set_page(&mut self, p: PageKind) {
         if p != self.st.page {
+            self.st.profile.editing = false;
+            self.st.profile.large = false;
             self.st.page = p;
             // Settings is never where the island opens next time.
             if p != PageKind::Settings {
@@ -4481,6 +4551,7 @@ impl App {
                     self.open_settings_window(Some(s), deferred);
                 }
                 Command::Voice(c) => self.voice_command(c),
+                Command::Profile(c) => self.profile_command(c),
                 Command::SaveStore => unsafe {
                     SetTimer(self.hwnd, TIMER_SAVE, 800, None);
                 },

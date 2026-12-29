@@ -26,6 +26,8 @@ pub mod media;
 #[cfg(windows)]
 pub mod meeting;
 pub mod notifications;
+#[cfg(windows)]
+pub mod profile;
 pub mod record;
 #[cfg(windows)]
 pub mod screentime;
@@ -82,6 +84,8 @@ pub enum PageKind {
     Focus,
     /// How long the PC and its apps were used (`pages::screentime`; Windows).
     ScreenTime,
+    /// The person's own card with a QR code (`pages::profile`; Windows).
+    Profile,
     /// AI usage: how much of each AI coding plan is left (`pages::usage`).
     /// In the row while its add-on is on.
     Ai,
@@ -118,7 +122,7 @@ pub enum PageKind {
 impl PageKind {
     /// The tab row's order: the island's own pages, then the add-ons' pages
     /// and the "+".
-    pub const ALL: [PageKind; 22] = [
+    pub const ALL: [PageKind; 23] = [
         PageKind::Media,
         PageKind::Control,
         PageKind::Terminal,
@@ -128,6 +132,7 @@ impl PageKind {
         PageKind::Tasks,
         PageKind::Focus,
         PageKind::ScreenTime,
+        PageKind::Profile,
         PageKind::Ai,
         PageKind::Health,
         PageKind::Meeting,
@@ -149,6 +154,7 @@ impl PageKind {
             PageKind::Control => "control",
             PageKind::Terminal => "terminal",
             PageKind::ScreenTime => "screentime",
+            PageKind::Profile => "profile",
             PageKind::Focus => "focus",
             PageKind::Ai => "ai",
             PageKind::Health => "health",
@@ -187,6 +193,7 @@ impl PageKind {
             PageKind::Control => "Control",
             PageKind::Terminal => "Terminal",
             PageKind::ScreenTime => "Screen time",
+            PageKind::Profile => "Profile",
             PageKind::Focus => "Focus",
             PageKind::Ai => "AI",
             PageKind::Health => "Health",
@@ -214,6 +221,7 @@ impl PageKind {
             PageKind::Control => Icon::Sliders,
             PageKind::Terminal => Icon::Terminal,
             PageKind::ScreenTime => Icon::Hourglass,
+            PageKind::Profile => Icon::Person,
             PageKind::Focus => Icon::Timer,
             PageKind::Ai => Icon::Ai,
             PageKind::Health => Icon::Steps,
@@ -290,7 +298,7 @@ fn offered(p: PageKind, st: &AppState) -> bool {
         PageKind::Record => st.record_on(),
         PageKind::Notifications => st.notify_can || st.bell_tab(),
         // Windows only for now.
-        PageKind::Control | PageKind::Terminal | PageKind::ScreenTime | PageKind::Clipboard => cfg!(windows),
+        PageKind::Control | PageKind::Terminal | PageKind::ScreenTime | PageKind::Clipboard | PageKind::Profile => cfg!(windows),
         p => p.tabbed(),
     }
 }
@@ -380,8 +388,10 @@ pub fn content_height(p: PageKind, st: &AppState) -> f32 {
         PageKind::ScreenTime => screentime::height(st),
         #[cfg(windows)]
         PageKind::Clipboard => clipboard::height(st),
+        #[cfg(windows)]
+        PageKind::Profile => profile::height(st),
         #[cfg(not(windows))]
-        PageKind::Control | PageKind::Terminal | PageKind::ScreenTime | PageKind::Clipboard => 0.0,
+        PageKind::Control | PageKind::Terminal | PageKind::ScreenTime | PageKind::Clipboard | PageKind::Profile => 0.0,
         PageKind::Focus => focus::height(st),
         PageKind::Ai => usage::height(st),
         PageKind::Shelf => shelf::height(st),
@@ -547,6 +557,10 @@ pub(crate) fn draw_page(ui: &mut Ui, st: &mut AppState, area: Rect, page: PageKi
         #[cfg(not(windows))]
         PageKind::Control | PageKind::Terminal | PageKind::ScreenTime | PageKind::Clipboard => {}
         PageKind::Focus => focus::draw(ui, st, area),
+        #[cfg(windows)]
+        PageKind::Profile => profile::draw(ui, st, area),
+        #[cfg(not(windows))]
+        PageKind::Profile => {}
         PageKind::Ai => usage::draw(ui, st, area),
         PageKind::Shelf => shelf::draw(ui, st, area),
         PageKind::Tasks => tasks::draw(ui, st, area),
@@ -909,14 +923,14 @@ mod tests {
     fn the_row_is_the_island_s_own_pages_then_the_add_ons_then_the_plus() {
         use PageKind::*;
         let mut st = state();
-        assert_eq!(tabs(&st), [Media, Control, Terminal, Today, Shelf, Clipboard, Tasks, Focus, ScreenTime, Addons]);
+        assert_eq!(tabs(&st), [Media, Control, Terminal, Today, Shelf, Clipboard, Tasks, Focus, ScreenTime, Profile, Addons]);
         st.settings.addons.insert("ai".into(), true);
-        assert_eq!(tabs(&st), [Media, Control, Terminal, Today, Shelf, Clipboard, Tasks, Focus, ScreenTime, Ai, Addons]);
+        assert_eq!(tabs(&st), [Media, Control, Terminal, Today, Shelf, Clipboard, Tasks, Focus, ScreenTime, Profile, Ai, Addons]);
         // The other add-ons' pages come after AI, before the "+".
         for id in ["system", "script"] {
             st.addons.insert(id, poni_core::addons::Status::Ready);
         }
-        assert_eq!(&tabs(&st)[9..], [Ai, System, Script, Addons]);
+        assert_eq!(&tabs(&st)[10..], [Ai, System, Script, Addons]);
         assert_eq!(PageKind::from_key("clipboard"), Clipboard);
         // An island last open on a page this version doesn't have opens on Music.
         for gone in ["oyenza", "stocks"] {
@@ -930,12 +944,12 @@ mod tests {
         let mut st = state();
         st.settings.hidden_tabs = vec!["today".into(), "tasks".into(), "from-a-newer-one".into()];
         st.page = Focus;
-        assert_eq!(tabs(&st), [Media, Control, Terminal, Shelf, Clipboard, Focus, ScreenTime, Addons]);
+        assert_eq!(tabs(&st), [Media, Control, Terminal, Shelf, Clipboard, Focus, ScreenTime, Profile, Addons]);
         assert_eq!(first_tab(&st), Media);
         // Opened from elsewhere (a notice opens Today): its tab shows while
         // it's open, and stepping on leaves it behind.
         st.page = Today;
-        assert_eq!(tabs(&st), [Media, Control, Terminal, Today, Shelf, Clipboard, Focus, ScreenTime, Addons]);
+        assert_eq!(tabs(&st), [Media, Control, Terminal, Today, Shelf, Clipboard, Focus, ScreenTime, Profile, Addons]);
         st.page = step_tab(Today, &st, true);
         assert_eq!(st.page, Shelf);
         assert!(!tabs(&st).contains(&Today));

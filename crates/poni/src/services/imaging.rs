@@ -212,10 +212,78 @@ unsafe fn to_pbgra(factory: &IWICImagingFactory, src: &IWICBitmapSource, size: (
     Ok(pixels)
 }
 
+/// A square cut from a picture's middle, premultiplied BGRA.
+pub struct Square {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+/// The widest or tallest picture [`decode_square`] takes, and its most pixels.
+const SQUARE_MAX_SIDE: u32 = 16_000;
+const SQUARE_MAX_PIXELS: u64 = 80_000_000;
+
+/// The middle square of an encoded picture, at most `px` on a side, upright
+/// as its EXIF orientation says (phones' photos).
+pub fn decode_square(bytes: &[u8], px: u32) -> Result<Square, String> {
+    if bytes.is_empty() || u32::try_from(bytes.len()).is_err() {
+        return Err("no image data".into());
+    }
+    let _com = ComInit::new(COINIT_MULTITHREADED);
+    let factory = wic_factory().map_err(|e| format!("WIC unavailable: {e}"))?;
+    unsafe { square_with(&factory, bytes, px) }.map_err(|e| format!("image decode failed: {e}"))
+}
+
+unsafe fn square_with(factory: &IWICImagingFactory, bytes: &[u8], px: u32) -> WinResult<Square> {
+    let stream = factory.CreateStream()?;
+    stream.InitializeFromMemory(bytes)?;
+    let decoder = factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?;
+    let frame = decoder.GetFrame(0)?;
+    let turn = frame
+        .GetMetadataQueryReader()
+        .and_then(|reader| {
+            let mut value = windows::core::PROPVARIANT::default();
+            reader.GetMetadataByName(windows::core::w!("/app1/ifd/{ushort=274}"), &mut value)?;
+            u16::try_from(&value)
+        })
+        .unwrap_or(1);
+    let source: IWICBitmapSource = frame.cast()?;
+    let (w, h) = source_size(&source)?;
+    if w > SQUARE_MAX_SIDE || h > SQUARE_MAX_SIDE || u64::from(w) * u64::from(h) > SQUARE_MAX_PIXELS {
+        return Err(E_INVALIDARG.into());
+    }
+    let (tw, th) = cover(w, h, px);
+    let all = to_pbgra(factory, &source, (w, h), (tw, th))?;
+    let side = tw.min(th);
+    let (x, y) = (((tw - side) / 2) as usize, ((th - side) / 2) as usize);
+    let mut pixels = Vec::with_capacity((side * side * 4) as usize);
+    for row in y..y + side as usize {
+        let at = (row * tw as usize + x) * 4;
+        pixels.extend_from_slice(&all[at..at + side as usize * 4]);
+    }
+    let transform = match turn {
+        2 => WICBitmapTransformFlipHorizontal.0,
+        3 => WICBitmapTransformRotate180.0,
+        4 => WICBitmapTransformFlipVertical.0,
+        5 => WICBitmapTransformRotate90.0 | WICBitmapTransformFlipHorizontal.0,
+        6 => WICBitmapTransformRotate90.0,
+        7 => WICBitmapTransformRotate270.0 | WICBitmapTransformFlipHorizontal.0,
+        8 => WICBitmapTransformRotate270.0,
+        _ => 0,
+    };
+    if transform != 0 {
+        let bitmap = factory.CreateBitmapFromMemory(side, side, &GUID_WICPixelFormat32bppPBGRA, side * 4, &pixels)?;
+        let turned = factory.CreateBitmapFlipRotator()?;
+        turned.Initialize(&bitmap, WICBitmapTransformOptions(transform))?;
+        turned.CopyPixels(std::ptr::null(), side * 4, &mut pixels)?;
+    }
+    Ok(Square { width: side, height: side, pixels })
+}
+
 // ---------------------------------------------------------------- PNG export
 
 /// Write premultiplied BGRA pixels (`width * 4` stride) as a PNG file.
-/// Used by the self-test for screenshots.
+/// Used by the self-test for screenshots and for the Profile page's photo.
 #[allow(dead_code)]
 pub fn save_png(path: &std::path::Path, width: u32, height: u32, bgra: &[u8]) -> Result<(), String> {
     let stride = width.checked_mul(4).ok_or("image too wide")?;

@@ -41,6 +41,7 @@ pub mod phonelink;
 pub mod places;
 pub mod pomodoro;
 pub mod power;
+pub mod profile;
 pub mod recorder;
 pub mod romanize;
 pub mod screentime;

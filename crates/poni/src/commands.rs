@@ -138,6 +138,8 @@ pub enum VoiceCmd {
 pub enum Command {
     Voice(VoiceCmd),
     #[cfg(windows)]
+    Profile(crate::pages::profile::ProfileCmd),
+    #[cfg(windows)]
     PhoneFolder(crate::services::phone_folder::Action),
     Meeting(MeetingCmd),
     Media(MediaCmd),

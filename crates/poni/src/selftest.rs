@@ -857,6 +857,46 @@ fn seed_ai(st: &mut AppState, scene: Scene, now: f64) {
     }
 }
 
+/// The Profile page's scenes: a made-up person with a drawn photo, or
+/// nobody yet.
+fn seed_profile(st: &mut AppState, scene: Scene) {
+    use crate::pages::profile::{Photo, ProfileState};
+    st.profile = ProfileState::default();
+    st.settings.profile = Default::default();
+    st.profile.photo = Photo::None;
+    if matches!(scene, Scene::Page(PageKind::Profile) | Scene::ProfileLarge | Scene::ProfileEdit | Scene::ProfileLong) {
+        sample_profile(st, scene == Scene::ProfileLong);
+    }
+    st.profile.editing = scene == Scene::ProfileEdit;
+    st.profile.large = scene == Scene::ProfileLarge;
+}
+
+fn sample_profile(st: &mut AppState, long: bool) {
+    let p = &mut st.settings.profile;
+    (p.name, p.line1, p.line2) = if long {
+        ("Alexandra-Catherine Montgomery-Featherstonehaugh".into(), "Principal industrial designer and part-time teacher".into(), "Llanfairpwllgwyngyll, Wales, United Kingdom".into())
+    } else {
+        ("Alex Morgan".into(), "Product designer".into(), "London".into())
+    };
+    let mut links = vec![("telegram", "@sample_user"), ("whatsapp", "+44 20 7946 0958"), ("instagram", "sample.user"), ("website", "example.com/alex")];
+    if long {
+        links.extend([("phone", "+44 20 7946 0958"), ("email", "alex@example.com"), ("github", "sample-user"), ("tiktok", "sample"), ("youtube", "sample"), ("vk", "sample")]);
+    }
+    p.links = links.into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    p.selected = "telegram".into();
+    // A drawn head and shoulders, nobody's photo.
+    let side = 96u32;
+    let pixels = (0..side * side)
+        .flat_map(|i| {
+            let (x, y) = ((i % side) as f32 - 48.0, (i / side) as f32);
+            let head = x * x + (y - 38.0) * (y - 38.0) < 18.0 * 18.0;
+            let body = x * x / (34.0 * 34.0) + (y - 98.0) * (y - 98.0) / (36.0 * 36.0) < 1.0;
+            if head || body { [235, 225, 220, 255] } else { [150, 110, (60.0 + y) as u8, 255] }
+        })
+        .collect();
+    st.profile.photo = crate::pages::profile::Photo::Here(crate::gfx::ImageData::new(side, side, pixels));
+}
+
 /// Sun & weather for its scenes: on, at a made-up reading of a public city,
 /// on a clock moved to the scene's own moment.
 fn seed_weather(st: &mut AppState, scene: Scene) {
@@ -1181,6 +1221,14 @@ enum Scene {
     VoiceKeyAsk,
     VoiceKeyRefused,
     VoiceKeyTaken,
+    /// Profile: the code enlarged.
+    ProfileLarge,
+    /// Profile: the form.
+    ProfileEdit,
+    /// Profile with nothing filled in.
+    ProfileEmpty,
+    /// Profile with long lines and every network.
+    ProfileLong,
 }
 
 /// A later release than this build, as the update file describes one.
@@ -1365,7 +1413,7 @@ const SAMPLE_SCRIPT: &str = "Hi everyone, this one takes two minutes. Today I'll
 Drop any file on the island and it waits on the Shelf. Press the phone button, scan the code, and the file is on your phone. \
 No cable, no account, nothing to install on the phone.\n\nThat's it. Thanks for watching.";
 
-const SCENES: [Scene; 143] = [
+const SCENES: [Scene; 148] = [
     Scene::IdleClock,
     Scene::IdleEyes,
     Scene::Media,
@@ -1542,6 +1590,11 @@ const SCENES: [Scene; 143] = [
     Scene::VoiceKeyAsk,
     Scene::VoiceKeyRefused,
     Scene::VoiceKeyTaken,
+    Scene::Page(PageKind::Profile),
+    Scene::ProfileLarge,
+    Scene::ProfileEdit,
+    Scene::ProfileEmpty,
+    Scene::ProfileLong,
     // The list last: the Settings window's pictures keep what it seeds.
     Scene::Clipboard(ClipPicture::Off),
     Scene::Clipboard(ClipPicture::Empty),
@@ -1672,6 +1725,10 @@ impl Scene {
             Scene::VoiceKeyAsk => "voice-key-press".into(),
             Scene::VoiceKeyRefused => "voice-key-refused".into(),
             Scene::VoiceKeyTaken => "voice-key-taken".into(),
+            Scene::ProfileLarge => "page-profile-code".into(),
+            Scene::ProfileEdit => "page-profile-edit".into(),
+            Scene::ProfileEmpty => "page-profile-empty".into(),
+            Scene::ProfileLong => "page-profile-long".into(),
         }
     }
 
@@ -1680,6 +1737,7 @@ impl Scene {
             Scene::Page(p) => Some(p),
             Scene::VoicePageListening | Scene::VoiceKeyAsk | Scene::VoiceKeyRefused | Scene::VoiceKeyTaken => Some(PageKind::Voice),
             Scene::VoiceAddons => Some(PageKind::Addons),
+            Scene::ProfileLarge | Scene::ProfileEdit | Scene::ProfileEmpty | Scene::ProfileLong => Some(PageKind::Profile),
             Scene::HealthEmpty | Scene::HealthStale => Some(PageKind::Health),
             Scene::MeetingRecording | Scene::MeetingSaved => Some(PageKind::Meeting),
             Scene::TodayDay | Scene::TodayPicked => Some(PageKind::Today),
@@ -2770,7 +2828,13 @@ impl SelfTest {
                         if section == crate::settings_window::Section::PhoneFolder {
                             app.st.phone_folder = crate::services::phone_folder::Model::scene(light);
                         }
+                        if section == crate::settings_window::Section::Profile {
+                            sample_profile(&mut app.st, false);
+                        }
                         let (w, h, px) = app.selftest_settings_shot(section, light);
+                        if section == crate::settings_window::Section::Profile {
+                            seed_profile(&mut app.st, Scene::IdleClock);
+                        }
                         app.st.phone_folder = Default::default();
                         if let Some(was) = phone_was {
                             app.st.iphone = was;
@@ -3347,20 +3411,12 @@ impl SelfTest {
         let tab = scene.downloader() && scene != Scene::AddonsDownloader;
         st.addons.insert(DOWNLOADER.id, if tab { AddonStatus::Ready } else { AddonStatus::Off });
         seed_downloads(st, scene);
-        // Add-ons' tabs in Settings: chips in two rows, one add-on's tab hidden.
-        if scene == Scene::SettingsTabsAddons {
-            st.downloader_offered = true;
-            for id in [SYSTEM.id, HEALTH.id, MEETING_NOTES.id, AI_USAGE.id, CAFFEINE.id, WEATHER.id, SCRIPT_READER.id, DOWNLOADER.id, poni_core::addons::DICTATION.id] {
-                st.settings.set_addon(id, true);
-                st.addons.insert(id, AddonStatus::Ready);
-            }
-            st.settings.hidden_tabs = vec!["health".into()];
-        }
         seed_notifications(st, scene);
         if scene.media_playing() {
             st.lyrics.wants_ja_readings = self.lyrics.wants_ja_readings || matches!(scene, Scene::JaOffer | Scene::JaGetting);
         }
         seed_weather(st, scene);
+        seed_profile(st, scene);
         // The Script page: empty, or partway through the sample script.
         st.script = poni_core::script::Reader::default();
         if matches!(scene, Scene::ScriptReading | Scene::ScriptRecorder) {
@@ -3371,6 +3427,16 @@ impl SelfTest {
             st.store.script.text.clear();
         }
         st.recorder = scene.recorder();
+        // Settings' tabs chips with Profile and every add-on on, one of
+        // them hidden: more than a row holds.
+        if scene == Scene::SettingsTabsAddons {
+            (st.downloader_offered, st.notify_can, st.recorder, st.store.recorder_island) = (true, true, true, true);
+            for a in poni_core::addons::ALL {
+                st.settings.set_addon(a.id, true);
+                st.addons.insert(a.id, AddonStatus::Ready);
+            }
+            st.settings.hidden_tabs = vec!["health".into()];
+        }
         st.store.recorder_island = scene.recorder() && scene != Scene::ScriptRecorder;
         st.rec = scene.recording(now);
         st.settings.record = poni_core::settings::RecordSettings::default();

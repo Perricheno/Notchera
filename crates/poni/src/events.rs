@@ -165,6 +165,9 @@ pub enum AppEvent {
     Calendar(crate::services::calendars::Done),
     /// The iPhone opened its setup page or sent something (phonelink).
     Iphone(poni_core::phonelink::server::Event),
+    /// The Profile page's photo and Windows account (`services::profile`).
+    #[cfg(windows)]
+    Profile(crate::services::profile::Report),
     /// Where an add-on's files stand (`services::addons`).
     Addon { id: &'static str, status: poni_core::addons::Status },
     /// What the update file said (`services::update`).
