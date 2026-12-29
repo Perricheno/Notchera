@@ -135,7 +135,9 @@ mod tests {
     /// cached factories.
     #[test]
     fn a_lookup_offers_gzip_and_never_deflate() {
+        use std::os::windows::process::CommandExt;
         let run = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0)
             .args(["services::weather::tests::the_lookup_on_the_wire", "--exact", "--ignored"])
             .status()
             .expect("the run");

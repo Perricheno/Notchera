@@ -11,7 +11,7 @@ use windows::Win32::System::StationsAndDesktops::{
     SetProcessWindowStation, DESKTOP_CONTROL_FLAGS, UOI_NAME,
 };
 use windows::Win32::System::Threading::{
-    CreateMutexW, CreateProcessW, GetExitCodeProcess, TerminateProcess, WaitForSingleObject, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTUPINFOW,
+    CreateMutexW, CreateProcessW, GetExitCodeProcess, TerminateProcess, WaitForSingleObject, CREATE_NO_WINDOW, PROCESS_INFORMATION, STARTUPINFOW,
 };
 
 const CHILD: &str = "PONI_CLIPBOARD_TEST_STATION";
@@ -50,7 +50,7 @@ fn in_private_station() -> Result<u32, String> {
         std::env::set_var(CHILD, "1");
         let si = STARTUPINFOW { cb: std::mem::size_of::<STARTUPINFOW>() as u32, lpDesktop: PWSTR(place.as_mut_ptr()), ..Default::default() };
         let mut pi = PROCESS_INFORMATION::default();
-        let started = CreateProcessW(None, PWSTR(cmd.as_mut_ptr()), None, None, false, PROCESS_CREATION_FLAGS(0), None, None, &si, &mut pi);
+        let started = CreateProcessW(None, PWSTR(cmd.as_mut_ptr()), None, None, false, CREATE_NO_WINDOW, None, None, &si, &mut pi);
         std::env::remove_var(CHILD);
         let code = started.map_err(|e| e.to_string()).and_then(|()| {
             let mut code = 1;

@@ -23,10 +23,12 @@ use poni_core::sha256;
 use poni_core::ytdlp::{self, Line, Mode, Problem, Request, Tools};
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 /// OVERGROWN, 70 s from Blender Studio's open movie project, on Blender's
 /// own PeerTube: no sign-in, and not YouTube, which turns CI's runners away.
@@ -143,7 +145,8 @@ fn save_the_film(tools: &Tools, ffmpeg: bool, dir: &Path) {
 fn quickjs_found(tools: &Tools, args: &[String]) {
     let js = format!("quickjs:{}", tools.qjs);
     assert!(args.iter().any(|a| a.ends_with(&js)), "the arguments don't give yt-dlp the add-on's QuickJS ({js})");
-    let out = Command::new(tools.ytdlp).args(["--ignore-config", "--verbose", "--no-js-runtimes", "--js-runtimes", &js]).output().expect("yt-dlp starts");
+    let mut ask = Command::new(tools.ytdlp);
+    let out = ask.args(["--ignore-config", "--verbose", "--no-js-runtimes", "--js-runtimes", &js]).creation_flags(CREATE_NO_WINDOW.0).output().expect("yt-dlp starts");
     let err = String::from_utf8_lossy(&out.stderr);
     let found = err.lines().find(|l| l.starts_with("[debug] JS runtimes:")).unwrap_or_else(|| panic!("yt-dlp's debug header has no JS runtimes:\n{err}"));
     println!("{found}");
@@ -160,7 +163,9 @@ struct Run {
 
 fn run(exe: &str, args: &[String]) -> Run {
     let started = Instant::now();
-    let mut child = Command::new(exe).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap_or_else(|e| panic!("{exe} doesn't start: {e}"));
+    let mut cmd = Command::new(exe);
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(CREATE_NO_WINDOW.0);
+    let mut child = cmd.spawn().unwrap_or_else(|e| panic!("{exe} doesn't start: {e}"));
     let (tx, rx) = mpsc::channel();
     let pipes: [Box<dyn Read + Send>; 2] = [Box::new(child.stdout.take().expect("stdout")), Box::new(child.stderr.take().expect("stderr"))];
     for pipe in pipes {

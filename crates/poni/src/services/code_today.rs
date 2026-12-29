@@ -1152,6 +1152,7 @@ mod tests {
         }
         /// Run the real Git, away from this PC's own settings.
         fn git(&self, dir: &str, args: &[&str]) {
+            use std::os::windows::process::CommandExt;
             let exe = Git::find().unwrap().exe().to_path_buf();
             let o = Command::new(exe)
                 .args(["-c", "user.name=Someone", "-c", "user.email=one@example.com", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
@@ -1161,6 +1162,8 @@ mod tests {
                 .env("GIT_CONFIG_GLOBAL", self.path("none"))
                 .env("GIT_CONFIG_NOSYSTEM", "1")
                 .env("GIT_TERMINAL_PROMPT", "0")
+                // A release test has no console to share: each would open one.
+                .creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0)
                 .output()
                 .unwrap();
             assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
