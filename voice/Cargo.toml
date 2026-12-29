@@ -1,0 +1,33 @@
+# The dictation helper: a separate program under the GPL (see README.md and
+# LICENSE). It is deliberately its own workspace, not a member of Notchera's:
+# Notchera (MIT) neither links it nor needs it to build or run.
+[workspace]
+
+[package]
+name = "notchera-voice"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "GPL-3.0-or-later"
+description = "Notchera's local speech recognition helper (tinyasr), over stdin and stdout"
+repository = "https://github.com/Perricheno/Notchera"
+
+[dependencies]
+# Vendored from github.com/dkaraush/tinyasr (GPL-3.0-or-later), see tinyasr/UPSTREAM.md.
+tinyasr = { path = "tinyasr" }
+serde_json = "1"
+# Model files come gzipped (MIT OR Apache-2.0, pure Rust).
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# The recognizer is far too slow to test unoptimised.
+[profile.dev.package.tinyasr]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false

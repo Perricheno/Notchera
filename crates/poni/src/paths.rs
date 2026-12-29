@@ -88,6 +88,12 @@ pub fn lyrics_cache_dir() -> PathBuf {
 
 /// The mail account and its app password, sealed with DPAPI. Disconnect or
 /// uninstalling removes it.
+/// The dictation history, sealed with DPAPI, kept only when asked for.
+#[cfg_attr(test, allow(dead_code))]
+pub fn voice_history_path() -> PathBuf {
+    cache_dir().join("voice-history.bin")
+}
+
 #[cfg_attr(test, allow(dead_code))]
 pub fn mail_account_path() -> PathBuf {
     cache_dir().join("mail-account.bin")

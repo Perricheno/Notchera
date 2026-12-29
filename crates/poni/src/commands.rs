@@ -101,8 +101,35 @@ pub enum MeetingCmd {
     Folder,
 }
 
+/// Dictation: the Voice page and the island's card (`app_voice.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VoiceCmd {
+    /// Start listening, or stop when already listening.
+    Toggle,
+    Stop,
+    Cancel,
+    Undo,
+    Copy,
+    /// Put the card away.
+    Dismiss,
+    CopyEntry(usize),
+    /// Show this page of the history.
+    Page(usize),
+    ClearHistory,
+    NextPack,
+    NextLang,
+    NextMic,
+    NextKey,
+    NextMode,
+    ToggleInsert,
+    ToggleHistory,
+    /// Pick a WAV file to transcribe.
+    File,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
+    Voice(VoiceCmd),
     Meeting(MeetingCmd),
     Media(MediaCmd),
     /// Open a file/folder with its default handler.

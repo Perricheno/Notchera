@@ -58,6 +58,7 @@ pub mod todo;
 pub mod ttml;
 pub mod update;
 pub mod urlenc;
+pub mod voice;
 pub mod weather;
 pub mod ytdlp;
 pub mod ytdlp_info;

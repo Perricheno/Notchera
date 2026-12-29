@@ -182,6 +182,8 @@ pub enum AppEvent {
     /// (`services::notifications`).
     Notify(crate::services::notifications::NotifyEvent),
     /// The mail watcher's reports, with which watcher sent them.
+    /// Dictation: what its threads report (`app_voice.rs`).
+    Voice(crate::app::VoiceReport),
     Mail(u32, crate::services::mail::Report),
     /// The AI tab's readings, typed keys and
     /// heads-up notices (`services::usage`).

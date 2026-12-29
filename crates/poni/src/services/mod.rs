@@ -42,6 +42,9 @@ pub mod sysstats;
 pub mod terminal;
 pub mod update;
 pub mod usage;
+pub mod voice;
+pub mod voice_insert;
+pub mod voice_mic;
 
 use crate::commands::{MediaCmd, UsageCmd};
 use crate::events::EventSink;

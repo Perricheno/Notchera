@@ -33,6 +33,8 @@ pub enum Activity {
     Meeting,
     /// The Downloader add-on: how far its downloads are.
     Download,
+    /// Dictation: the words as they come, then the result (`voice_ui`).
+    Dictation,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +105,8 @@ pub fn content_key(m: &Mode) -> u32 {
         Mode::Activity(Activity::Recording) => 7,
         Mode::Activity(Activity::Download) => 8,
         Mode::Activity(Activity::Meeting) => 9,
+        // Past the pop-ups' keys (10..13).
+        Mode::Activity(Activity::Dictation) => 15,
         Mode::Hud(t) => 10 + *t as u32,
         Mode::Notice => 20,
         Mode::Expanded(_) => 30,
@@ -130,6 +134,10 @@ fn media_grace_end(st: &AppState) -> Option<f64> {
 }
 
 pub fn current_activity(st: &AppState) -> Option<Activity> {
+    // Dictation is what the person is doing right now.
+    if st.voice.phase != crate::voice_ui::Phase::Idle {
+        return Some(Activity::Dictation);
+    }
     // A recording comes first: its Stop must be one click away.
     if st.rec_live() && st.record_on() {
         return Some(Activity::Recording);
@@ -163,6 +171,10 @@ fn downloading(st: &AppState) -> bool {
 }
 
 pub fn collapsed_mode(st: &AppState) -> Mode {
+    // Dictation over everything: pop-ups and notices wait the few seconds.
+    if st.voice.phase != crate::voice_ui::Phase::Idle {
+        return Mode::Activity(Activity::Dictation);
+    }
     // A notice that stays (a new version's) waits under a volume or
     // brightness change, a game's readout and a recording (its Stop stays
     // one click away), and shows again after.
@@ -214,7 +226,12 @@ fn clock_badge(st: &AppState) -> Option<ClockBadge> {
 }
 
 pub fn geom(m: &Mode, st: &AppState) -> Geom {
-    let card = (*m == Mode::Notice).then(|| crate::code_card::geom(st)).flatten();
+    let card = match m {
+        Mode::Notice => crate::code_card::geom(st),
+        // The same card in every theme, at its own size.
+        Mode::Activity(Activity::Dictation) => return crate::voice_ui::geom(st),
+        _ => None,
+    };
     let g = card.or_else(|| crate::pill::geom(m, st)).unwrap_or_else(|| classic_geom(m, st));
     closed_sized(m, st, g)
 }
@@ -319,6 +336,7 @@ fn classic_geom(m: &Mode, st: &AppState) -> Geom {
         Mode::Activity(Activity::Game) => Geom::new(if game_temp(st).is_some() { GAME_W } else { GAME_NO_TEMP_W }, 32.0, 15.0),
         Mode::Activity(Activity::Recording) => Geom::new(recording_w(st), 32.0, 15.0),
         Mode::Activity(Activity::Meeting) => Geom::new(if st.meeting.elapsed(st.now) >= 3600.0 { RECORDING_LONG_W } else { RECORDING_W }, 32.0, 15.0),
+        Mode::Activity(Activity::Dictation) => crate::voice_ui::geom(st),
         Mode::Activity(Activity::Download) => Geom::new(if download_many(st) { DOWNLOAD_MANY_W } else { DOWNLOAD_W }, 32.0, 15.0),
         Mode::Hud(HudTag::Volume) => Geom::new(316.0, 40.0, 19.0),
         Mode::Hud(HudTag::Charging) | Mode::Hud(HudTag::LowBattery) => Geom::new(300.0, 40.0, 19.0),
@@ -372,6 +390,15 @@ pub fn next_wake(m: &Mode, st: &AppState) -> Option<f64> {
             consider(end);
         }
     }
+    if *m == Mode::Activity(Activity::Dictation) {
+        // The time ticks while listening; "Copied" goes back.
+        if st.voice.phase == crate::voice_ui::Phase::Listening {
+            consider(now + 1.0 - st.voice.elapsed(now).fract());
+        }
+        if let Some(t) = st.voice.copied_at {
+            consider(t + crate::voice_ui::COPIED_S);
+        }
+    }
     if *m == Mode::Activity(Activity::Meeting) {
         consider(now + 1.0 - st.meeting.elapsed(now).fract());
     }
@@ -398,6 +425,9 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, m: &Mode, body: Rect) {
     // A one-time code's card looks the same in every theme.
     if *m == Mode::Notice && crate::code_card::draw(ui, st, body) {
         return;
+    }
+    if *m == Mode::Activity(Activity::Dictation) {
+        return crate::voice_ui::draw(ui, st, body);
     }
     if crate::pill::draw(ui, st, m, body) {
         return;
@@ -598,6 +628,7 @@ fn draw_activity(ui: &mut Ui, st: &mut AppState, a: Activity, body: Rect) {
         Activity::Game => draw_game(ui, st, body),
         Activity::Recording => draw_recording(ui, st, body),
         Activity::Meeting => draw_meeting(ui, st, body),
+        Activity::Dictation => crate::voice_ui::draw(ui, st, body),
         Activity::Download => draw_download(ui, st, body),
         Activity::MediaTimer => {
             // Art on the left; the ring sits right next to its countdown.

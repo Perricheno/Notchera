@@ -78,6 +78,8 @@ mod ui;
 #[cfg(any(windows, target_os = "macos"))]
 mod version;
 #[cfg(any(windows, target_os = "macos"))]
+mod voice_ui;
+#[cfg(any(windows, target_os = "macos"))]
 mod updates;
 #[cfg(windows)]
 mod window;

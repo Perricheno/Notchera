@@ -598,6 +598,8 @@ pub struct AppState {
     pub health: Option<HealthSnapshot>,
     /// The Meeting page's recording (the Meeting recorder add-on).
     pub meeting: Meeting,
+    /// Dictation, as the island and the Voice page show it.
+    pub voice: crate::voice_ui::VoiceState,
     /// Calendar events for the Today page (None: no calendar linked).
     pub agenda: Option<Vec<poni_core::agenda::Event>>,
     /// Show over games.
@@ -712,6 +714,7 @@ impl AppState {
             system: poni_core::sysmon::Monitor::default(),
             health: None,
             meeting: Meeting::default(),
+            voice: Default::default(),
             agenda: None,
             game: GameState::default(),
             shelf_thumbs: HashMap::new(),
@@ -760,6 +763,7 @@ impl AppState {
             PageKind::System => !st.system_on(),
             PageKind::Health => !st.health_on(),
             PageKind::Meeting => !st.meeting_on(),
+            PageKind::Voice => !st.voice_on(),
             PageKind::Ai => !st.settings.ai_usage_on(),
             PageKind::Caffeine => !st.caffeine_on(),
             PageKind::Downloads => !st.downloader_on(),
@@ -824,6 +828,11 @@ impl AppState {
     /// The Meeting recorder add-on is on: the Meeting tab shows.
     pub fn meeting_on(&self) -> bool {
         self.addon(poni_core::addons::MEETING_NOTES.id) == AddonStatus::Ready
+    }
+
+    /// The Dictation add-on is on and its models are here: the Voice tab shows.
+    pub fn voice_on(&self) -> bool {
+        self.addon(poni_core::addons::DICTATION.id) == AddonStatus::Ready
     }
 
     /// The Health add-on is on: the Health tab shows.

@@ -574,6 +574,8 @@ pub struct App {
     touch: touch::Touch,
     /// One-time codes: the mail watcher (`app_mail.rs`).
     mail: app_mail::MailApp,
+    /// Dictation (`app_voice.rs`).
+    voice: app_voice::VoiceApp,
     /// Left / Right are Poni's just now (`app_keys.rs`).
     arrows: bool,
     /// The Control page's worker was told the page shows.
@@ -780,6 +782,7 @@ impl App {
             quick_open: false,
             away: false,
             mail: Default::default(),
+            voice: Default::default(),
         })
     }
 
@@ -827,6 +830,7 @@ impl App {
             self.try_add_tray();
             services::power::register_session(self.helper);
             self.mail_start();
+            self.voice_sync();
             // No updater (so no Check now anywhere) while there is nowhere to look.
             if poni_core::update::FEED_URL.is_some() && !crate::autostart::packaged() {
                 self.updater = Some(crate::updates::Updater::start(paths::data_dir().join("update.json"), &mut self.st, crate::updates::unix_now()));
@@ -856,6 +860,7 @@ impl App {
         self.frames = None;
         self.set_peek_hotkey(false);
         self.set_script_hotkey(false);
+        self.voice = Default::default();
         self.set_arrows(false);
         self.end_touch_hold();
         self.stop_helpers();
@@ -1136,6 +1141,10 @@ impl App {
                 Some(NoticeAction::CopyCode(_)) | None => {}
             }
         }
+        // Dictation's card opens on its page.
+        if self.mode == Mode::Activity(activities::Activity::Dictation) {
+            self.st.page = PageKind::Voice;
+        }
         // The recording's pill opens on its page: Stop is there.
         if self.mode == Mode::Activity(activities::Activity::Meeting) {
             self.st.page = PageKind::Meeting;
@@ -1270,7 +1279,14 @@ impl App {
                 unsafe { SetCapture(self.hwnd) };
                 if !self.expanded {
                     let inline = self.st.notice.as_ref().and_then(|n| n.inline).filter(|_| self.input.pressed_id == Some(wid("notice.act")));
-                    if let Some(a) = inline {
+                    let card = self.input.pressed_id.and_then(|p| crate::voice_ui::BUTTONS.iter().position(|b| wid(b) == p));
+                    if let Some(i) = card {
+                        // Dictation's buttons act in place, and nothing moves
+                        // or takes the keyboard from the app being typed into.
+                        use crate::commands::VoiceCmd;
+                        self.input.pressed_id = None;
+                        self.voice_command([VoiceCmd::Stop, VoiceCmd::Undo, VoiceCmd::Copy, VoiceCmd::Dismiss][i]);
+                    } else if let Some(a) = inline {
                         // The notice's inline pill acts in place without
                         // expanding. The press is consumed here, so the
                         // release can't click the pill a second time.
@@ -1526,6 +1542,7 @@ impl App {
             WM_POWERBROADCAST => {
                 if let Some(on) = services::power::display_state_change(wp, lp) {
                     self.display_off = !on;
+                    self.voice_rest();
                 }
                 // Going to sleep and waking: PBT_APMSUSPEND, PBT_APMRESUMESUSPEND
                 // and PBT_APMRESUMEAUTOMATIC. The mail connection rests between.
@@ -1548,6 +1565,7 @@ impl App {
                     WTS_SESSION_UNLOCK_ => self.locked = false,
                     _ => {}
                 }
+                self.voice_rest();
                 self.mail_sync();
                 self.tell_sysmon_rest();
                 self.set_usage_watch();
@@ -1557,6 +1575,7 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_HOTKEY if self.arrow_hotkey(wp.0) => Some(LRESULT(0)),
+            WM_HOTKEY if self.voice_hotkey(wp.0) => Some(LRESULT(0)),
             WM_HOTKEY if wp.0 == HOTKEY_PEEK as usize => {
                 self.toggle_readout();
                 self.request_frame();
@@ -1868,7 +1887,9 @@ impl App {
                     // pointer so the pill can be clicked (a click on the rest
                     // of the notice still opens its page). The dwell stays
                     // armed: the next movement restarts it.
-
+                } else if self.mode == Mode::Activity(activities::Activity::Dictation) {
+                    // The words and the card's buttons stay under a resting
+                    // pointer; a click still opens the page.
                 } else if self.input.mouse.and_then(|p| self.hit_at(p)).is_some_and(|h| h.id == wid(pill::diorama::BALL_ID)) {
                     // And Diorama's resting pill under a pointer resting on its
                     // glass ball, which is there to be slid.
@@ -2117,6 +2138,8 @@ impl App {
         if !before.weather.follow_location && self.st.settings.weather.follow_location {
             self.st.weather.located_at = None;
         }
+        // Dictation: the models are about to go; its key and helper go first.
+        self.voice_sync();
         // The Downloader: off stops its downloads before its tools are deleted.
         // Meeting recorder off: a recording stops and is saved.
         if !self.st.settings.addon_on(poni_core::addons::MEETING_NOTES.id) {
@@ -2496,6 +2519,9 @@ impl App {
                 if self.st.settings.addon_on(id) || status == AddonStatus::Off {
                     self.st.addons.insert(id, status);
                 }
+                if id == poni_core::addons::DICTATION.id {
+                    self.voice_sync();
+                }
                 // Japanese readings arrived for the song that asked for them:
                 // read it again (its lyrics come from the cache).
                 if id == poni_core::addons::JAPANESE_READINGS.id && status == AddonStatus::Ready && self.st.lyrics.wants_ja_readings {
@@ -2534,6 +2560,7 @@ impl App {
             AppEvent::PlaceName { lat, lng, city } => self.on_place_name((lat, lng), city),
             AppEvent::Notify(ev) => self.on_notify(ev),
             AppEvent::Mail(generation, report) => self.on_mail(generation, report),
+            AppEvent::Voice(report) => self.on_voice(report),
             AppEvent::Usage(ev) => self.on_usage(ev),
             AppEvent::Download { id, line } => self.download_line(id, line),
             AppEvent::DownloadEnded { id, ok } => self.download_ended(id, ok),
@@ -2835,7 +2862,8 @@ impl App {
     /// (peeks only), or once Alt+Shift+F hid it. Then nothing covers the game,
     /// and Windows sends its frames straight to the screen.
     fn fullscreen_hides(&self, now: f64) -> bool {
-        self.fullscreen_on && (self.st.settings.hide_in_fullscreen || (self.st.game.active && self.readout_away(now)))
+        // Not while dictating: the words show over the full-screen app.
+        self.st.voice.phase == crate::voice_ui::Phase::Idle && self.fullscreen_on && (self.st.settings.hide_in_fullscreen || (self.st.game.active && self.readout_away(now)))
     }
 
     /// Show over games: the readout is off the screen. It stays unless the
@@ -3403,6 +3431,7 @@ impl App {
             }
         }
         self.prune_codes(now);
+        self.voice_tick(now);
         if let Some(n) = &self.st.notice {
             if !self.expanded && now >= n.until {
                 self.st.notice = None;
@@ -3439,6 +3468,7 @@ impl App {
             PageKind::System => !self.st.system_on(),
             PageKind::Health => !self.st.health_on(),
             PageKind::Meeting => !self.st.meeting_on(),
+            PageKind::Voice => !self.st.voice_on(),
             PageKind::Caffeine => !self.st.caffeine_on(),
             PageKind::Downloads => !self.st.downloader_on(),
             PageKind::Notifications => !self.st.bell_tab(),
@@ -3933,6 +3963,9 @@ impl App {
         if let Some(n) = &self.st.notice {
             consider(n.until);
         }
+        if matches!(self.st.voice.phase, crate::voice_ui::Phase::Done | crate::voice_ui::Phase::Failed) {
+            consider(self.st.voice.card_until);
+        }
         // A code is wiped on time, and "Copied" goes back to the copy mark.
         if let Some(t) = self.st.codes.codes.next_expiry() {
             consider(t);
@@ -4384,6 +4417,7 @@ impl App {
                     self.collapse();
                     self.open_settings_window(Some(s), deferred);
                 }
+                Command::Voice(c) => self.voice_command(c),
                 Command::SaveStore => unsafe {
                     SetTimer(self.hwnd, TIMER_SAVE, 800, None);
                 },
@@ -5071,6 +5105,9 @@ mod keys;
 // Touch: swipes, taps and how long a touched island stays open.
 #[path = "app_mail.rs"]
 mod app_mail;
+#[path = "app_voice.rs"]
+mod app_voice;
+pub use app_voice::VoiceReport;
 #[path = "app_touch.rs"]
 mod touch;
 
