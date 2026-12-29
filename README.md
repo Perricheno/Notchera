@@ -11,10 +11,14 @@ Notchera is a small black island at the top of your screen. While it rests it sh
 
 - **Music with lyrics.** What plays on your PC, with cover art, controls and time-synced lyrics. Romaji under Japanese, Korean and Chinese lines. A soft live light in the album's colours: Glow, Waves or Off.
 - **One-time codes.** Sign-in codes from new Gmail messages show on the island, ready to copy. You add your address and an app password in Settings.
+- **Coding agents.** What Claude Code and Codex used and have left, who is working right now, and what each agent reads, edits or runs, live.
+- **Code today.** Today's commits, pushes, pulls and changed lines on the closed island, with a short animation for each.
+- **Dictation.** Speak in any app and the words are typed for you, recognised on your PC.
 - **Control centre.** Wi-Fi, Bluetooth, volume, microphone, brightness, dark theme, keep awake, and one-tap actions such as screenshot, lock and sleep.
 - **Terminal.** PowerShell inside the island, with a button that starts [Claude Code](https://docs.claude.com/en/docs/claude-code) if it is installed. Start any other command-line shell or program from the prompt.
 - **Screen time.** How long the PC and each app were used, today and over the last seven days.
-- **File shelf.** Drop files on the island and drag them out later. A phone on the same network can send files to it by scanning a QR code.
+- **File shelf.** Drop files on the island and drag them out later. A phone on the same network can send files to it by scanning a QR code, and one folder can be shared with the iPhone's Files app.
+- **Profile card.** Your contacts and links with a QR code to show others.
 - **Tasks.** A quick to-do list.
 - **Focus timer.** Pomodoro with work and break phases.
 - **System stats.** CPU, GPU, memory, drives, network and power, and the apps using them. An add-on you switch on.
@@ -62,6 +66,9 @@ Notchera has no account, ads, analytics or tracking.
 - **Apple Music lyrics:** only if you add your Apple Music token; it is sent to Apple.
 - **One-time codes:** only if you add a Gmail account, Notchera keeps a connection to Gmail's mail server (IMAP) while the PC is awake and unlocked. It reads new mail without marking, moving or deleting it. The app password is stored sealed for your Windows account.
 - **Phone drop:** a web page on your local network, only while its panel is open.
+- **iPhone folder:** only while you share a folder; it is reachable through the PC's own Wi-Fi and wired connections.
+- **Calendar link:** only if you add one; Notchera asks that address for your events.
+- **Dictation:** speech is recognised on your PC.
 - **Add-ons:** their files are downloaded from GitHub. Japanese readings switches itself on the first time a Japanese song needs it; you can switch it off.
 - **Sun & weather:** nothing is sent until you choose a place or allow location. Then the place, rounded to about 10 km, goes to [Open-Meteo](https://open-meteo.com) for the forecast (weather data by Open-Meteo.com, CC BY 4.0), what you type in the place search goes to Open-Meteo's search, and the name of your location is looked up in files on GitHub. Sunrise, sunset and the moon are worked out on your PC.
 - **Code today:** reads the files Git keeps in your projects and asks the Git on your PC to count lines. It changes nothing in them and nothing leaves the PC ([details](docs/code-today.md)).

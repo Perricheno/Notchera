@@ -57,12 +57,12 @@ jobs:
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           [Ci.User32]::SetCursorPos([int]($b.Width / 2), [int]($b.Height / 2)) | Out-Null
 
-          # In two parts, each with its own deadline: together they are every scene.
+          # In three parts, each with its own deadline: together they are every scene.
           $failed = $false
-          foreach ($part in 1, 2) {
+          foreach ($part in 1, 2, 3) {
             $out = "selftest-out\$part"
             New-Item -ItemType Directory -Force -Path $out | Out-Null
-            $env:PONI_SELFTEST_PART = "$part/2"
+            $env:PONI_SELFTEST_PART = "$part/3"
             $p = Start-Process -FilePath target\release\notchera.exe -ArgumentList "--selftest",$out -PassThru
             $null = $p.Handle  # keep the handle so ExitCode is available after exit
             if (-not $p.WaitForExit(180000)) {
