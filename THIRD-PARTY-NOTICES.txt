@@ -299,6 +299,7 @@ The speech models are not shipped. The app downloads them when Dictation is
 switched on, from https://huggingface.co/TelegramMessenger/TinyASR at revision
 fd84d0d9d53869464859e521b7e783ddae89f056 (GPL-3.0; the Silero voice activity
 detector among them is MIT, https://github.com/snakers4/silero-vad).
+
 ------------------------------------------------------------------------------
 Rust crates built into poni.exe
 
