@@ -24,6 +24,7 @@ use windows::Storage::Streams::{Buffer, InputStreamOptions};
 use windows::Web::Http::Filters::{HttpBaseProtocolFilter, HttpCacheReadBehavior, HttpCacheWriteBehavior, HttpCookieUsageBehavior};
 use windows::Web::Http::{HttpClient, HttpCompletionOption, HttpMethod, HttpRequestMessage};
 use windows::Win32::Foundation::SYSTEMTIME;
+use std::sync::LazyLock;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Time::{EnumDynamicTimeZoneInformation, SystemTimeToTzSpecificLocalTimeEx, TzSpecificLocalTimeToSystemTimeEx, DYNAMIC_TIME_ZONE_INFORMATION};
 
@@ -291,16 +292,21 @@ fn windows_zone(name: &str) -> Option<DYNAMIC_TIME_ZONE_INFORMATION> {
 /// Windows 10 (loaded only when a file needs it).
 fn from_iana(name: &str) -> Option<String> {
     type Ask = unsafe extern "C" fn(*const u16, i32, *mut u16, i32, *mut i32) -> i32;
+    // Loaded once and kept for as long as the app runs.
+    static ASK: LazyLock<Option<Ask>> = LazyLock::new(|| {
+        // SAFETY: the signature is ucal_getWindowsTimeZoneID's.
+        unsafe {
+            let icu = LoadLibraryExW(w!("icu.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+            Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, Ask>(GetProcAddress(icu, s!("ucal_getWindowsTimeZoneID"))?))
+        }
+    });
+    let ask = (*ASK)?;
     let id: Vec<u16> = name.encode_utf16().collect();
     let mut out = [0u16; 128];
     let mut status = 0i32;
-    // SAFETY: the signature is ucal_getWindowsTimeZoneID's; lengths are passed.
-    unsafe {
-        let icu = LoadLibraryExW(w!("icu.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
-        let ask: Ask = std::mem::transmute(GetProcAddress(icu, s!("ucal_getWindowsTimeZoneID"))?);
-        let n = ask(id.as_ptr(), id.len() as i32, out.as_mut_ptr(), out.len() as i32, &mut status);
-        (status <= 0 && n > 0 && (n as usize) < out.len()).then(|| String::from_utf16_lossy(&out[..n as usize]))
-    }
+    // SAFETY: the lengths passed are those of the buffers.
+    let n = unsafe { ask(id.as_ptr(), id.len() as i32, out.as_mut_ptr(), out.len() as i32, &mut status) };
+    (status <= 0 && n > 0 && (n as usize) < out.len()).then(|| String::from_utf16_lossy(&out[..n as usize]))
 }
 
 #[cfg(test)]

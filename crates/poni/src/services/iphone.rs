@@ -55,7 +55,12 @@ pub fn load_readings() -> Readings {
     load(readings_path())
 }
 
+/// With nothing left to keep, the file goes.
 pub fn save_readings(r: &Readings) {
+    if r.days.is_empty() {
+        delete_readings();
+        return;
+    }
     save(readings_path(), r);
 }
 

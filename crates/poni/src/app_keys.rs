@@ -128,7 +128,7 @@ impl App {
         if self.selftest.is_some() {
             return;
         }
-        let away = self.locked || self.display_off;
+        let away = self.locked || self.display_off || self.st.power.saver;
         if away != self.away {
             self.away = away;
             services::screentime::set_away(away);

@@ -119,7 +119,9 @@ impl App {
     fn iphone_view(&mut self) {
         let today = today();
         let p = &mut self.iphone;
-        p.readings.prune(&today);
+        if p.readings.prune(&today) {
+            iphone::save_readings(&p.readings);
+        }
         let v = &mut self.st.iphone;
         v.rows = p.saved.phones.iter().map(|p| PhoneRow { id: p.id, label: p.label.clone(), confirmed: p.confirmed, last_seen: p.last_seen }).collect();
         v.enabled = p.saved.enabled;

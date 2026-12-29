@@ -115,9 +115,12 @@ impl Readings {
         true
     }
 
-    pub fn prune(&mut self, today: &str) {
-        let Some(t) = day_num(today) else { return };
+    /// True when something was dropped, so the file has to be written again.
+    pub fn prune(&mut self, today: &str) -> bool {
+        let Some(t) = day_num(today) else { return false };
+        let before = self.days.len();
         self.days.retain(|k, _| day_num(k).is_some_and(|d| d > t - KEEP_DAYS && d <= t + 1));
+        self.days.len() != before
     }
 
     /// The last seven days as the Health page draws them; None with nothing.
@@ -366,7 +369,9 @@ mod tests {
         let s = all.snapshot(9000, today).unwrap();
         assert_eq!((s.goal, s.updated_at, s.days.len()), (9000, 14, 2));
         assert_eq!((s.steps_on(today), s.day(today).unwrap().distance_m), (3, Some(900)));
+        assert!(!all.prune("2027-01-01") || all.days.len() < 90);
         all.prune("2027-03-30");
+        assert!(!all.prune("2027-03-30"), "nothing more to drop");
         assert!(all.days.is_empty());
         assert_eq!(all.snapshot(9000, today), None);
     }

@@ -86,7 +86,7 @@ fn draw_empty(ui: &mut Ui, st: &mut AppState, view: &View, area: Rect) {
     let (title, hint) = if view.paused {
         ("Counting is paused", "Nothing is recorded until you resume.")
     } else {
-        ("No screen time yet", "Use your apps for a minute. It all stays on this computer.")
+        ("No screen time yet", "Counting is on. It all stays on this computer.")
     };
     super::empty_state(ui, top, Icon::Hourglass, title, hint);
     let label = if view.paused { "Resume counting" } else { "Pause counting" };
@@ -122,11 +122,13 @@ fn draw_totals(ui: &mut Ui, st: &mut AppState, page: &mut Page, view: &View, r: 
     let line = hovered.unwrap_or_else(|| {
         if view.paused {
             "Counting is paused".to_string()
+        } else if st.power.saver {
+            "Counting rests on battery saver".to_string()
         } else if page.week {
             let days = view.week.iter().filter(|d| d.1 > 0).count().max(1) as u64;
-            format!("{} a day on average", fmt_span(week_total / days))
+            format!("Counting is on  \u{b7}  {} a day on average", fmt_span(week_total / days))
         } else {
-            compare(total, view.baseline)
+            format!("Counting is on  \u{b7}  {}", compare(total, view.baseline))
         }
     });
     ui.c.text(&line, Rect::new(r.x, r.y + 36.0, r.w, 18.0), &TextStyle::footnote().color(palette::TEXT_DIM));
