@@ -74,7 +74,7 @@ li.file:first-child { border-top: 0; }
 <main>
   <header>
     <h1 id="title">Send to your PC</h1>
-    <p class="sub" id="where">Straight over your Wi-Fi. Nothing goes through the internet.</p>
+    <p class="sub" id="where">Files travel over Wi-Fi. Keep this page open and your screen unlocked.</p>
   </header>
 
   <section class="card" aria-labelledby="send-h">
@@ -91,6 +91,7 @@ li.file:first-child { border-top: 0; }
       <button class="btn primary" id="send" type="button">Send</button>
     </div>
     <div id="progress" hidden>
+      <div class="total" id="rate"></div>
       <div class="bar"><i id="bar"></i></div>
       <div class="total" style="margin-top:8px"><span id="p-file"></span><span id="p-bytes"></span></div>
     </div>
@@ -99,6 +100,7 @@ li.file:first-child { border-top: 0; }
 
   <section class="card" aria-labelledby="shelf-h">
     <h2 id="shelf-h">On the Shelf</h2>
+    <p class="sub" id="saving" hidden></p>
     <ul id="offer"><li class="empty">Loading…</li></ul>
   </section>
 
@@ -115,6 +117,58 @@ li.file:first-child { border-top: 0; }
   var sending = false;
   var generation = -1;
   var failures = 0;
+  var seq = 0, watching = false, waitingSince = 0;
+  var lost = "Connection lost. Check Wi-Fi, unlock the phone and try again.";
+  var interrupted = "Locking the screen or leaving this page can interrupt a transfer. Check both devices before retrying.";
+
+  function rate(bps, left) {
+    if (!bps) return "Measuring speed…";
+    var seconds = Math.ceil(left / bps);
+    return (bps / 1e6).toFixed(1) + " MB/s · " +
+      (seconds > 90 ? Math.ceil(seconds / 60) + " min" : seconds + " s") + " left";
+  }
+
+  function saving(text) {
+    $("saving").hidden = !text;
+    $("saving").textContent = text;
+  }
+
+  // Let Safari's download manager write the file. Only poll small progress
+  // snapshots, twice a second while a download is visible.
+  function watch() {
+    if (document.hidden) { watching = false; return; }
+    watching = true;
+    fetch(base + "speed", {cache:"no-store"}).then(function (r) {
+      return r.json();
+    }).then(function (v) {
+      if (v.active) {
+        var m = v.speed;
+        saving("Downloading · " + rate(m.bps, m.total - m.done));
+        waitingSince = 0;
+      } else if (v.seq !== seq || !waitingSince || Date.now() - waitingSince > 30000) {
+        saving(v.failed ? lost : "Check Downloads on your phone.");
+        seq = v.seq;
+        waitingSince = 0;
+        watching = false;
+        return;
+      }
+      setTimeout(watch, 500);
+    }).catch(function () { saving(lost); watching = false; });
+  }
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) {
+      if (sending) setStatus(interrupted, "bad");
+      if (watching) saving(interrupted);
+    } else {
+      if (!watching && !$("saving").hidden) watch();
+      if (!sending) loadInfo();
+    }
+  });
+  window.addEventListener("offline", function () {
+    if (sending) setStatus(lost, "bad");
+    if (watching) saving(lost);
+  });
 
   var ICONS = {
     photo: '<path d="M4 7.5A1.5 1.5 0 0 1 5.5 6h13A1.5 1.5 0 0 1 20 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5z"/><path d="M4 15l4.5-4.5L13 15l2.5-2.5L20 17"/><circle cx="15.5" cy="9.5" r="1.3"/>',
@@ -201,12 +255,18 @@ li.file:first-child { border-top: 0; }
       a.href = base + "get/" + generation + "/" + f.n;
       a.setAttribute("download", f.name);
       a.textContent = "Save";
+      a.addEventListener("click", function () {
+        waitingSince = Date.now();
+        saving("Starting download…");
+        if (!watching) watch();
+      });
       list.appendChild(fileRow(f.name, f.size, a));
     });
   }
 
   function closed() {
-    $("foot").textContent = "Phone drop is closed on the PC. Open it on the island again and scan the new code.";
+    generation = -1;
+    $("foot").textContent = "Connection lost. Check Wi-Fi and scan the current code on the PC.";
     $("offer").textContent = "";
     var li = document.createElement("li");
     li.className = "empty";
@@ -220,6 +280,8 @@ li.file:first-child { border-top: 0; }
       return r.json();
     }).then(function (v) {
       failures = 0;
+      if (!watching) seq = v.seq;
+      $("foot").textContent = "This page works while Phone drop is open on the PC.";
       pcName = v.name || pcName;
       $("title").textContent = "Send to " + pcName;
       if (v.generation !== generation) {
@@ -242,7 +304,7 @@ li.file:first-child { border-top: 0; }
       case "too-large": return "That's too much for one send. Send fewer files at once.";
       case "size": return "A file changed while it was sent. Nothing was kept. Try again.";
       case "pc-error": return pcName + " couldn't save the files. Nothing was kept.";
-      case "network": return "Lost the connection to " + pcName + ". Check that both are on the same Wi-Fi.";
+      case "network": return lost;
       default: return "The connection dropped. Nothing was kept. Try again.";
     }
   }
@@ -254,23 +316,62 @@ li.file:first-child { border-top: 0; }
     renderChosen();
   }
 
-  function put(transfer, i, file, before, total) {
-    return new Promise(function (resolve, reject) {
-      var x = new XMLHttpRequest();
-      x.open("PUT", base + "up/" + transfer + "/" + i);
-      x.upload.onprogress = function (e) {
-        var done = before + (e.lengthComputable ? e.loaded : 0);
-        $("bar").style.width = (total ? Math.min(100, done / total * 100) : 100) + "%";
-        $("p-bytes").textContent = fmt(done) + " of " + fmt(total);
-      };
-      x.onload = function () {
-        var v = null;
-        try { v = JSON.parse(x.responseText); } catch (e) { }
-        if (v && v.ok) resolve(v); else reject((v && v.why) || "failed");
-      };
-      x.onerror = function () { reject("network"); };
-      x.ontimeout = function () { reject("network"); };
-      x.send(file);
+  function upload(files, transfer) {
+    var total = files.reduce(function (s, f) { return s + f.size; }, 0);
+    var next = 0, done = 0, completed = 0, active = new Set();
+    var last = performance.now(), prev = 0, speed = 0, failed = false;
+    $("progress").hidden = false;
+    $("bar").style.width = "0%";
+    $("p-file").textContent = "Sending " + plural(files.length, "file", "files");
+    $("p-bytes").textContent = fmt(total);
+    $("rate").textContent = "Keep your screen unlocked.";
+
+    function worker() {
+      if (next === files.length || failed) return Promise.resolve();
+      var i = next++, file = files[i], loaded = 0;
+      return new Promise(function (resolve, reject) {
+        var x = new XMLHttpRequest(), timer;
+        active.add(x);
+        x.open("PUT", base + "up/" + transfer + "/" + i);
+        function progress(bytes) {
+          done += bytes - loaded;
+          loaded = bytes;
+          var now = performance.now();
+          if (now - last < 400) return;
+          var sample = (done - prev) * 1000 / (now - last);
+          speed = speed ? (sample + speed) / 2 : sample;
+          prev = done;
+          last = now;
+          $("rate").textContent = done === total ? "Saving on PC…" : rate(speed, total - done);
+          $("bar").style.width = (total ? Math.min(100, done / total * 100) : 100) + "%";
+          $("p-bytes").textContent = fmt(done) + " of " + fmt(total);
+          $("p-file").textContent = "Sent " + completed + " of " + files.length;
+        }
+        // Reset on progress so long videos have no total time limit.
+        function timeout() {
+          clearTimeout(timer);
+          timer = setTimeout(function () { x.abort(); }, 60000);
+        }
+        x.upload.onprogress = function (e) { timeout(); progress(e.loaded); };
+        x.onloadend = function () { clearTimeout(timer); active.delete(x); };
+        x.onerror = x.onabort = x.ontimeout = function () { reject("network"); };
+        x.onload = function () {
+          var v = null;
+          try { v = JSON.parse(x.responseText); } catch (e) { }
+          if (!v || !v.ok) { reject((v && v.why) || "failed"); return; }
+          completed++;
+          progress(file.size);
+          resolve();
+        };
+        timeout();
+        // Pass the File directly. No FileReader, arrayBuffer or JS copy.
+        x.send(file);
+      }).then(worker);
+    }
+    return Promise.all([worker(), worker(), worker()]).catch(function (why) {
+      failed = true;
+      active.forEach(function (x) { x.abort(); });
+      throw why;
     });
   }
 
@@ -285,19 +386,8 @@ li.file:first-child { border-top: 0; }
       .then(function (r) { return r.json(); })
       .then(function (v) {
         if (!v.ok) throw v.why || "failed";
-        var total = files.reduce(function (s, f) { return s + f.size; }, 0);
         setStatus("", "");
-        $("progress").hidden = false;
-        $("bar").style.width = "0%";
-        var before = 0;
-        var chain = Promise.resolve();
-        files.forEach(function (f, i) {
-          chain = chain.then(function () {
-            $("p-file").textContent = "Sending " + (i + 1) + " of " + files.length;
-            return put(v.transfer, i, f, before, total).then(function () { before += f.size; });
-          });
-        });
-        return chain;
+        return upload(files, v.transfer);
       })
       .then(function () {
         sending = false;

@@ -26,6 +26,10 @@ pub enum Sound {
 pub enum PhoneCmd {
     /// Start it (or try again after an error).
     Open,
+    #[cfg(windows)]
+    Fast,
+    #[cfg(windows)]
+    Joined,
     /// Stop it; files still coming in are dropped.
     Close,
     /// Answer the phone's question.

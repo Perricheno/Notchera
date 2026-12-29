@@ -5,6 +5,7 @@
 //! |---|---|
 //! | `GET /<secret>/` | the page (HTML, script and style in one file) |
 //! | `GET /<secret>/info` | the PC's name and the Shelf files the phone can save |
+//! | `GET /<secret>/speed` | aggregate progress of native browser downloads |
 //! | `POST /<secret>/ask` | the files the phone wants to send; waits for the answer |
 //! | `PUT /<secret>/up/<transfer>/<n>` | file `n` of an accepted transfer, as the raw body |
 //! | `GET /<secret>/get/<generation>/<n>` | Shelf file `n`, as a download |
@@ -18,9 +19,9 @@ use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{self, BufWriter, Read, Write};
+use std::io::{self, Read, Write};
 use crate::listen::Listener;
-use std::net::{Shutdown, SocketAddr, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -41,7 +42,8 @@ const IO_TIMEOUT: Duration = Duration::from_secs(30);
 /// An accepted transfer whose phone uploads nothing for this long is dropped.
 const TRANSFER_STALE: Duration = Duration::from_secs(90);
 /// Progress events at most this often.
-const PROGRESS_EVERY: Duration = Duration::from_millis(200);
+const PROGRESS_EVERY: Duration = Duration::from_millis(400);
+const PARALLEL: usize = 3;
 /// Staging folders in the inbox: `<prefix><transfer id>`.
 const STAGING_PREFIX: &str = ".notchera-incoming-";
 
@@ -93,17 +95,39 @@ impl Ask {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     /// A phone opened the page.
-    Visit { from: String },
+    Visit {
+        from: String,
+    },
     /// A phone asks to send files; answer with [`Server::answer`].
     Ask(Ask),
     /// The question went unanswered (the phone stopped waiting).
-    AskEnded { id: u64 },
-    Progress { id: u64, file: usize, files: usize, done: u64, total: u64 },
+    AskEnded {
+        id: u64,
+    },
+    Progress {
+        id: u64,
+        file: usize,
+        files: usize,
+        done: u64,
+        total: u64,
+        bps: u64,
+    },
+    /// Combined progress of native browser downloads. None when they finish.
+    Download(Option<Speed>),
     /// Every file arrived and was moved into the inbox, in the order sent.
-    Received { id: u64, from: String, paths: Vec<PathBuf> },
+    Received {
+        id: u64,
+        from: String,
+        paths: Vec<PathBuf>,
+    },
     /// The transfer broke off; nothing from it was kept. `reason` is a plain
     /// sentence for the island, `detail` the system's own words for the log.
-    Failed { id: u64, from: String, reason: String, detail: String },
+    Failed {
+        id: u64,
+        from: String,
+        reason: String,
+        detail: String,
+    },
 }
 
 type Sink = Arc<dyn Fn(Event) + Send + Sync>;
@@ -113,15 +137,68 @@ struct Pending {
     answer: Option<bool>,
 }
 
+/// A staging directory stays alive until the last concurrent writer closes
+/// its file, even when another writer drops the entire transfer.
+struct Staging {
+    path: PathBuf,
+    cancelled: AtomicBool,
+}
+impl Drop for Staging {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Slot {
+    Waiting,
+    Writing,
+    Arrived,
+}
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Speed {
+    pub done: u64,
+    pub total: u64,
+    pub bps: u64,
+}
+
+#[derive(Default)]
+struct Meter {
+    speed: Speed,
+    sample: Option<(Instant, u64)>,
+}
+
+impl Meter {
+    fn start(&mut self, total: u64) {
+        self.speed = Speed { total, ..Speed::default() };
+        self.sample = Some((Instant::now(), 0));
+    }
+
+    fn add(&mut self, bytes: u64) -> bool {
+        self.speed.done += bytes;
+        let Some((then, prev)) = self.sample else {
+            return false;
+        };
+        let elapsed = then.elapsed();
+        if elapsed < PROGRESS_EVERY {
+            return false;
+        }
+        let rate = ((self.speed.done - prev) as f64 / elapsed.as_secs_f64()) as u64;
+        self.speed.bps = if self.speed.bps == 0 { rate } else { (self.speed.bps + rate) / 2 };
+        self.sample = Some((Instant::now(), self.speed.done));
+        true
+    }
+}
+
 struct Transfer {
     from: String,
     files: Vec<AskFile>,
-    staging: PathBuf,
-    arrived: Vec<bool>,
-    /// A file is being written right now.
-    writing: bool,
-    done: u64,
-    total: u64,
+    staging: Arc<Staging>,
+    slots: Vec<Slot>,
+    writers: usize,
+    arrived: usize,
+    meter: Meter,
     last_io: Instant,
 }
 
@@ -131,17 +208,29 @@ struct State {
     transfers: HashMap<u64, Transfer>,
     offer: Vec<PathBuf>,
     offer_gen: u64,
+    downloads: usize,
+    outgoing: Meter,
+    download_failed: bool,
+    download_visible: bool,
+    download_seq: u64,
 }
 
 struct Shared {
     cfg: Config,
     sink: Sink,
     stop: AtomicBool,
-    next_id: AtomicU64,
     connections: AtomicUsize,
     state: Mutex<State>,
     answered: Condvar,
     last_request: Mutex<Instant>,
+}
+
+/// An OS event can wake accept even if a removable network adapter vanishes.
+/// The portable default uses a connection to the listening address.
+pub trait AcceptSignal: Send + Sync {
+    fn arm(&self, listener: &TcpListener) -> io::Result<()>;
+    fn accept(&self, listener: &TcpListener) -> io::Result<TcpStream>;
+    fn wake(&self);
 }
 
 /// A running phone-drop server. Dropping it stops it.
@@ -149,29 +238,34 @@ pub struct Server {
     shared: Arc<Shared>,
     addr: SocketAddr,
     listener: Arc<Listener>,
+    signal: Option<Arc<dyn AcceptSignal>>,
     accept: Option<JoinHandle<()>>,
 }
 
 impl Server {
     /// Listen on `cfg.bind` and serve until [`Server::stop`].
     pub fn start(cfg: Config, sink: impl Fn(Event) + Send + Sync + 'static) -> io::Result<Server> {
+        Self::start_with_signal(cfg, sink, None)
+    }
+
+    pub fn start_with_signal(cfg: Config, sink: impl Fn(Event) + Send + Sync + 'static, signal: Option<Arc<dyn AcceptSignal>>) -> io::Result<Server> {
         fs::create_dir_all(&cfg.inbox)?;
         clear_stale_staging(&cfg.inbox);
         let listener = Arc::new(Listener::bind(cfg.bind)?);
         let addr = listener.local_addr()?;
+        if let Some(event) = &signal { event.arm(listener.socket())?; }
         let shared = Arc::new(Shared {
             cfg,
             sink: Arc::new(sink),
             stop: AtomicBool::new(false),
-            next_id: AtomicU64::new(1),
             connections: AtomicUsize::new(0),
             state: Mutex::new(State::default()),
             answered: Condvar::new(),
             last_request: Mutex::new(Instant::now()),
         });
-        let (l, s) = (listener.clone(), shared.clone());
-        let accept = thread::Builder::new().name("phone-drop".into()).spawn(move || accept_loop(&l, s))?;
-        Ok(Server { shared, addr, listener, accept: Some(accept) })
+        let (l, s, event) = (listener.clone(), shared.clone(), signal.clone());
+        let accept = thread::Builder::new().name("phone-drop".into()).spawn(move || accept_loop(&l, s, event.as_deref()))?;
+        Ok(Server { shared, addr, listener, signal, accept: Some(accept) })
     }
 
     pub fn addr(&self) -> SocketAddr {
@@ -203,15 +297,16 @@ impl Server {
         }
     }
 
-    /// Seconds since the last request from any phone.
+    /// Background status refreshes must not extend a session.
     pub fn idle_secs(&self) -> f64 {
         self.shared.last_request.lock().map(|t| t.elapsed().as_secs_f64()).unwrap_or(0.0)
     }
 
-    /// A question is waiting or files are coming in.
+    /// A question is waiting or a transfer is active in either direction.
     pub fn busy(&self) -> bool {
-        let st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.pending.is_some() || !st.transfers.is_empty()
+        let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        drop_stale_transfers(&self.shared, &mut st);
+        st.pending.is_some() || !st.transfers.is_empty() || st.downloads != 0
     }
 
     /// Stop listening. Transfers in progress fail and leave nothing behind.
@@ -224,19 +319,21 @@ impl Server {
             return;
         }
         self.shared.answered.notify_all();
-        self.listener.close();
+        // The signal ends a wait on the event, closing the socket ends a plain
+        // one. Neither needs the address to still exist.
+        match &self.signal {
+            Some(signal) => signal.wake(),
+            None => self.listener.close(),
+        }
         if let Some(h) = self.accept.take() {
             let _ = h.join();
         }
-        // Transfers nobody is writing to right now are cleaned up here; a
-        // writer that is still running notices `stop` and cleans up itself.
+        self.listener.close();
         let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
-        let idle: Vec<u64> = st.transfers.iter().filter(|(_, t)| !t.writing).map(|(id, _)| *id).collect();
-        for id in idle {
-            if let Some(t) = st.transfers.remove(&id) {
-                let _ = fs::remove_dir_all(&t.staging);
-                (self.shared.sink)(Event::Failed { id, from: t.from, reason: "Phone drop was closed".into(), detail: String::new() });
-            }
+        for (id, t) in st.transfers.drain() {
+            t.staging.cancelled.store(true, Ordering::Release);
+            drop(t.staging);
+            (self.shared.sink)(Event::Failed { id, from: t.from, reason: "Phone drop was closed".into(), detail: String::new() });
         }
     }
 }
@@ -247,8 +344,15 @@ impl Drop for Server {
     }
 }
 
-fn accept_loop(listener: &Listener, shared: Arc<Shared>) {
-    while let Some(conn) = listener.accept() {
+fn accept_loop(listener: &Listener, shared: Arc<Shared>, signal: Option<&dyn AcceptSignal>) {
+    while !shared.stop.load(Ordering::Acquire) {
+        let conn = match signal {
+            Some(event) => event.accept(listener.socket()),
+            None => match listener.accept() {
+                Some(conn) => conn,
+                None => break,
+            },
+        };
         if shared.stop.load(Ordering::SeqCst) {
             break;
         }
@@ -294,12 +398,19 @@ fn handle(shared: &Shared, mut stream: TcpStream) {
         let _ = http::respond_status(&mut stream, 404);
         return;
     }
-    if let Ok(mut t) = shared.last_request.lock() {
-        *t = Instant::now();
+    if !matches!(&segs[1..], ["info"] | ["speed"]) {
+        touch(shared);
     }
     let from = super::device_label(head.header("user-agent").unwrap_or("")).to_string();
     let r = match (head.method.as_str(), &segs[1..]) {
         ("GET", []) => serve_page(shared, &mut stream, &from),
+        ("GET", ["speed"]) => {
+            let status = {
+                let st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                json!({"active":st.downloads, "speed":st.outgoing.speed, "failed":st.download_failed, "seq":st.download_seq})
+            };
+            http::respond_json(&mut stream, 200, &status)
+        }
         ("GET", ["info"]) => serve_info(shared, &mut stream),
         ("POST", ["ask"]) => serve_ask(shared, &mut stream, &head, rest, &from),
         ("PUT", ["up", id, n]) => serve_upload(shared, &mut stream, &head, rest, id, n),
@@ -329,7 +440,8 @@ fn linger(stream: &mut TcpStream) {
     }
 }
 
-const PAGE_CSP: &str = "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'\r\n";
+const PAGE_CSP: &str =
+    "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'\r\n";
 
 fn serve_page(shared: &Shared, w: &mut TcpStream, from: &str) -> io::Result<()> {
     (shared.sink)(Event::Visit { from: from.to_string() });
@@ -352,13 +464,19 @@ fn offered(st: &State) -> Vec<(usize, PathBuf, String, u64)> {
         .collect()
 }
 
+fn touch(shared: &Shared) {
+    if let Ok(mut t) = shared.last_request.lock() {
+        *t = Instant::now();
+    }
+}
+
 fn serve_info(shared: &Shared, w: &mut TcpStream) -> io::Result<()> {
-    let (generation, files) = {
+    let (generation, files, seq) = {
         let st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
-        (st.offer_gen, offered(&st))
+        (st.offer_gen, offered(&st), st.download_seq)
     };
     let files: Vec<_> = files.into_iter().map(|(i, _, name, size)| json!({ "n": i, "name": name, "size": size })).collect();
-    http::respond_json(w, 200, &json!({ "name": shared.cfg.pc_name, "generation": generation, "files": files }))
+    http::respond_json(w, 200, &json!({ "name": shared.cfg.pc_name, "generation": generation, "files": files, "seq":seq }))
 }
 
 #[derive(Deserialize)]
@@ -396,7 +514,7 @@ fn reply(w: &mut TcpStream, ok: bool, extra: serde_json::Value) -> io::Result<()
 
 fn serve_ask(shared: &Shared, w: &mut TcpStream, head: &Head, rest: Vec<u8>, from: &str) -> io::Result<()> {
     let len = match head.content_length() {
-        Ok(n) if n as usize <= MAX_ASK_BODY && !head.chunked() => n as usize,
+        Ok(n) if n <= MAX_ASK_BODY as u64 && !head.chunked() => n as usize,
         Ok(_) => return http::respond_status(w, 413),
         Err(()) => return http::respond_status(w, 400),
     };
@@ -409,7 +527,10 @@ fn serve_ask(shared: &Shared, w: &mut TcpStream, head: &Head, rest: Vec<u8>, fro
         Err(why) => return reply(w, false, json!({ "why": why })),
     };
 
-    let id = shared.next_id.fetch_add(1, Ordering::SeqCst);
+    // A cancelled writer can still be unwinding when the panel reopens.
+    // Never let its staging guard delete the new session’s first batch.
+    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     {
         let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
         drop_stale_transfers(shared, &mut st);
@@ -433,7 +554,7 @@ fn serve_ask(shared: &Shared, w: &mut TcpStream, head: &Head, rest: Vec<u8>, fro
         st = shared.answered.wait_timeout(st, deadline - now).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
     };
     st.pending = None;
-    match answer {
+    match answer.filter(|_| !shared.stop.load(Ordering::Acquire)) {
         Some(true) => {
             let staging = shared.cfg.inbox.join(format!("{STAGING_PREFIX}{id}"));
             let _ = fs::remove_dir_all(&staging);
@@ -446,10 +567,19 @@ fn serve_ask(shared: &Shared, w: &mut TcpStream, head: &Head, rest: Vec<u8>, fro
             let n = ask.files.len();
             st.transfers.insert(
                 id,
-                Transfer { from: ask.from.clone(), files: ask.files, staging, arrived: vec![false; n], writing: false, done: 0, total, last_io: Instant::now() },
+                Transfer {
+                    from: ask.from.clone(),
+                    files: ask.files,
+                    staging: Arc::new(Staging { path: staging, cancelled: AtomicBool::new(false) }),
+                    slots: vec![Slot::Waiting; n],
+                    writers: 0,
+                    arrived: 0,
+                    meter: Meter::default(),
+                    last_io: Instant::now(),
+                },
             );
             drop(st);
-            (shared.sink)(Event::Progress { id, file: 0, files: n, done: 0, total });
+            (shared.sink)(Event::Progress { id, file: 0, files: n, done: 0, total, bps: 0 });
             reply(w, true, json!({ "transfer": id }))
         }
         Some(false) => {
@@ -467,7 +597,9 @@ fn serve_ask(shared: &Shared, w: &mut TcpStream, head: &Head, rest: Vec<u8>, fro
 
 /// Half-received sends left behind when the app quit mid-transfer.
 fn clear_stale_staging(inbox: &Path) {
-    let Ok(entries) = fs::read_dir(inbox) else { return };
+    let Ok(entries) = fs::read_dir(inbox) else {
+        return;
+    };
     for e in entries.flatten() {
         let is_staging = e.file_name().to_str().is_some_and(|n| n.starts_with(STAGING_PREFIX));
         if is_staging && e.file_type().is_ok_and(|t| t.is_dir()) {
@@ -478,10 +610,9 @@ fn clear_stale_staging(inbox: &Path) {
 
 /// Accepted transfers whose phone went quiet block new ones; let them go.
 fn drop_stale_transfers(shared: &Shared, st: &mut State) {
-    let stale: Vec<u64> = st.transfers.iter().filter(|(_, t)| !t.writing && t.last_io.elapsed() > TRANSFER_STALE).map(|(id, _)| *id).collect();
+    let stale: Vec<u64> = st.transfers.iter().filter(|(_, t)| t.writers == 0 && t.last_io.elapsed() > TRANSFER_STALE).map(|(id, _)| *id).collect();
     for id in stale {
         if let Some(t) = st.transfers.remove(&id) {
-            let _ = fs::remove_dir_all(&t.staging);
             (shared.sink)(Event::Failed { id, from: t.from, reason: "The phone stopped sending".into(), detail: String::new() });
         }
     }
@@ -490,7 +621,9 @@ fn drop_stale_transfers(shared: &Shared, st: &mut State) {
 fn fail_transfer(shared: &Shared, id: u64, reason: &str, detail: String) {
     let t = shared.state.lock().unwrap_or_else(|e| e.into_inner()).transfers.remove(&id);
     if let Some(t) = t {
-        let _ = fs::remove_dir_all(&t.staging);
+        t.staging.cancelled.store(true, Ordering::Release);
+        drop(t.staging);
+        touch(shared);
         (shared.sink)(Event::Failed { id, from: t.from, reason: reason.into(), detail });
     }
 }
@@ -507,27 +640,35 @@ fn serve_upload(shared: &Shared, w: &mut TcpStream, head: &Head, rest: Vec<u8>, 
     }
     // Claim file `n` of the transfer: it must exist, not have arrived, and
     // the body must be exactly the size the phone announced.
-    let (path, expected, files) = {
+    let (staging, expected) = {
         let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
         let Some(t) = st.transfers.get_mut(&id) else {
             return http::respond_status(w, 404);
         };
-        if n >= t.files.len() || t.arrived[n] || t.writing {
+        if t.slots.get(n) != Some(&Slot::Waiting) || t.writers >= PARALLEL {
             return http::respond_status(w, 409);
         }
-        t.writing = true;
+        if t.meter.sample.is_none() {
+            t.meter.start(t.files.iter().map(|f| f.size).sum());
+        }
+        t.slots[n] = Slot::Writing;
+        t.writers += 1;
         t.last_io = Instant::now();
-        (t.staging.join(format!("{n}.part")), t.files[n].size, t.files.len())
+        (t.staging.clone(), t.files[n].size)
     };
     if len != expected {
+        drop(staging);
         fail_transfer(shared, id, "A file didn't match the size the phone announced", String::new());
         return reply(w, false, json!({ "why": "size" }));
     }
-    if head.expects_continue() {
-        w.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
-    }
-
-    match write_file(shared, w, rest, &path, len, id, n, files) {
+    let result = (|| {
+        if head.expects_continue() {
+            w.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
+        }
+        write_file(shared, w, rest, &staging, len, id, n)
+    })();
+    drop(staging);
+    match result {
         Ok(()) => {}
         Err(e) => {
             let reason = if shared.stop.load(Ordering::SeqCst) { "Phone drop was closed" } else { "The connection dropped" };
@@ -542,10 +683,15 @@ fn serve_upload(shared: &Shared, w: &mut TcpStream, head: &Head, rest: Vec<u8>, 
         let Some(t) = st.transfers.get_mut(&id) else {
             return reply(w, false, json!({ "why": "failed" }));
         };
-        t.writing = false;
-        t.arrived[n] = true;
+        if shared.stop.load(Ordering::Acquire) {
+            drop(st);
+            return reply(w, false, json!({ "why": "closed" }));
+        }
+        t.writers -= 1;
+        t.slots[n] = Slot::Arrived;
+        t.arrived += 1;
         t.last_io = Instant::now();
-        if t.arrived.iter().all(|a| *a) {
+        if t.arrived == t.files.len() {
             st.transfers.remove(&id)
         } else {
             None
@@ -555,12 +701,14 @@ fn serve_upload(shared: &Shared, w: &mut TcpStream, head: &Head, rest: Vec<u8>, 
         None => reply(w, true, json!({})),
         Some(t) => match commit(&shared.cfg.inbox, &t) {
             Ok(paths) => {
-                let _ = fs::remove_dir_all(&t.staging);
+                drop(t.staging);
+                touch(shared);
                 (shared.sink)(Event::Received { id, from: t.from, paths });
                 reply(w, true, json!({ "done": true }))
             }
             Err(e) => {
-                let _ = fs::remove_dir_all(&t.staging);
+                drop(t.staging);
+                touch(shared);
                 (shared.sink)(Event::Failed { id, from: t.from, reason: "Couldn't save the files".into(), detail: e.to_string() });
                 reply(w, false, json!({ "why": "pc-error" }))
             }
@@ -568,52 +716,48 @@ fn serve_upload(shared: &Shared, w: &mut TcpStream, head: &Head, rest: Vec<u8>, 
     }
 }
 
-/// Stream one upload body into `path`, reporting progress.
-#[allow(clippy::too_many_arguments)]
-fn write_file(shared: &Shared, r: &mut TcpStream, rest: Vec<u8>, path: &Path, len: u64, id: u64, n: usize, files: usize) -> io::Result<()> {
-    let mut out = BufWriter::with_capacity(256 * 1024, File::create(path)?);
+/// Stream directly to a staged file. Report at most once per sample interval.
+fn write_file(shared: &Shared, r: &mut TcpStream, rest: Vec<u8>, staging: &Staging, len: u64, id: u64, n: usize) -> io::Result<()> {
+    let mut out = File::create(staging.path.join(format!("{n}.part")))?;
+    let mut chunk = vec![0u8; 256 * 1024];
     let mut left = len;
+    let mut filled = len.min(rest.len() as u64) as usize;
+    chunk[..filled].copy_from_slice(&rest[..filled]);
     let mut last = Instant::now();
-    let mut chunk = vec![0u8; 128 * 1024];
-    let mut pending: Vec<u8> = rest;
-    pending.truncate(len as usize);
-    let mut add = |shared: &Shared, k: u64, force: bool| {
-        let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(t) = st.transfers.get_mut(&id) {
-            t.done += k;
-            t.last_io = Instant::now();
-            if force || last.elapsed() >= PROGRESS_EVERY {
-                last = Instant::now();
-                let (done, total) = (t.done, t.total);
-                drop(st);
-                (shared.sink)(Event::Progress { id, file: n, files, done, total });
-            }
-        }
-    };
-    if !pending.is_empty() {
-        out.write_all(&pending)?;
-        left -= pending.len() as u64;
-        add(shared, pending.len() as u64, false);
-    }
+    let mut pending = 0;
     while left > 0 {
-        if shared.stop.load(Ordering::SeqCst) {
+        if shared.stop.load(Ordering::Acquire) || staging.cancelled.load(Ordering::Acquire) {
             return Err(io::Error::new(io::ErrorKind::Interrupted, "stopped"));
         }
-        let want = chunk.len().min(left as usize);
-        let k = match r.read(&mut chunk[..want]) {
-            Ok(0) => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the phone closed the connection")),
-            Ok(k) => k,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e),
-        };
-        out.write_all(&chunk[..k])?;
-        left -= k as u64;
-        add(shared, k as u64, false);
+        // Coalesce short TCP reads directly in the disk buffer.
+        let want = left.min(chunk.len() as u64) as usize;
+        if filled < want {
+            match r.read(&mut chunk[filled..want]) {
+                Ok(0) => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the phone closed the connection")),
+                Ok(k) => filled += k,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+            if filled < want { continue; }
+        }
+        filled = 0;
+        out.write_all(&chunk[..want])?;
+        pending += want as u64;
+        left -= want as u64;
+        if left == 0 || last.elapsed() >= PROGRESS_EVERY {
+            last = Instant::now();
+            let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(t) = st.transfers.get_mut(&id) {
+                t.last_io = last;
+                if t.meter.add(pending) {
+                    let Speed { done, total, bps } = t.meter.speed;
+                    (shared.sink)(Event::Progress { id, file: t.arrived, files: t.files.len(), done, total, bps });
+                }
+            }
+            pending = 0;
+        }
     }
-    out.flush()?;
-    out.get_ref().sync_all()?;
-    add(shared, 0, true);
-    Ok(())
+    out.sync_all()
 }
 
 /// Move every staged file into the inbox under its own name (numbered when
@@ -623,7 +767,7 @@ fn commit(inbox: &Path, t: &Transfer) -> io::Result<Vec<PathBuf>> {
     let mut placed: Vec<PathBuf> = Vec::with_capacity(t.files.len());
     for (i, f) in t.files.iter().enumerate() {
         let dest = unique_path(inbox, &f.name, &placed);
-        if let Err(e) = fs::rename(t.staging.join(format!("{i}.part")), &dest) {
+        if let Err(e) = fs::rename(t.staging.path.join(format!("{i}.part")), &dest) {
             for p in &placed {
                 let _ = fs::remove_file(p);
             }
@@ -643,23 +787,77 @@ fn serve_download(shared: &Shared, w: &mut TcpStream, generation: &str, n: &str)
         if st.offer_gen != generation {
             None
         } else {
-            offered(&st).into_iter().find(|(i, ..)| *i == n)
+            st.offer.get(n).cloned()
         }
     };
-    let Some((_, path, name, _)) = hit else {
+    let Some(path) = hit else {
         return http::respond_status(w, 404);
     };
+    let Some(name) = path.file_name() else {
+        return http::respond_status(w, 404);
+    };
+    let name = name.to_string_lossy();
+    if !path.is_file() {
+        return http::respond_status(w, 404);
+    }
     let mut f = match File::open(&path) {
         Ok(f) => f,
         Err(_) => return http::respond_status(w, 404),
     };
     let len = f.metadata()?.len();
-    http::write_head(w, 200, http::content_type_for(&name), len, &http::attachment(&name))?;
-    let copied = io::copy(&mut (&mut f).take(len), w)?;
-    if copied != len {
-        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the file shrank while it was sent"));
+    {
+        let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        if st.downloads >= PARALLEL {
+            drop(st);
+            return http::respond_status(w, 503);
+        }
+        if st.downloads == 0 {
+            st.outgoing.start(0);
+            st.download_failed = false;
+        }
+        st.downloads += 1;
+        st.download_seq = st.download_seq.wrapping_add(1);
+        st.outgoing.speed.total = st.outgoing.speed.total.saturating_add(len);
     }
-    Ok(())
+    let mut pending = 0;
+    let result = (|| {
+        http::write_head(w, 200, http::content_type_for(&name), len, &http::attachment(&name))?;
+        // Keep reads bounded by the advertised size even if the file grows.
+        let mut buf = vec![0; 256 * 1024];
+        let mut left = len;
+        let mut last = Instant::now();
+        while left > 0 {
+            if shared.stop.load(Ordering::Acquire) {
+                return Err(io::Error::new(io::ErrorKind::Interrupted, "stopped"));
+            }
+            let size = left.min(buf.len() as u64) as usize;
+            f.read_exact(&mut buf[..size])?;
+            w.write_all(&buf[..size])?;
+            left -= size as u64;
+            pending += size as u64;
+            if last.elapsed() >= PROGRESS_EVERY {
+                last = Instant::now();
+                let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                if st.outgoing.add(pending) {
+                    st.download_visible = true;
+                    (shared.sink)(Event::Download(Some(st.outgoing.speed)));
+                }
+                pending = 0;
+            }
+        }
+        Ok(())
+    })();
+    let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+    st.downloads -= 1;
+    st.download_failed |= result.is_err();
+    st.outgoing.add(pending);
+    if st.downloads == 0 {
+        touch(shared);
+        if std::mem::take(&mut st.download_visible) {
+            (shared.sink)(Event::Download(None));
+        }
+    }
+    result
 }
 
 #[cfg(test)]
@@ -920,7 +1118,9 @@ mod tests {
     /// After stop, a connection may still be accepted by the OS backlog but
     /// nobody answers it.
     fn request_fails(addr: SocketAddr) -> bool {
-        let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_millis(300)) else { return true };
+        let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_millis(300)) else {
+            return true;
+        };
         let _ = s.set_read_timeout(Some(Duration::from_millis(300)));
         let _ = write!(s, "GET /{TOKEN}/ HTTP/1.1\r\n\r\n");
         let mut b = [0u8; 16];
@@ -939,6 +1139,54 @@ mod tests {
         assert_eq!(left, vec!["kept.jpg"]);
         s.stop();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn three_writers_are_exclusive_and_one_failure_cancels_the_batch() {
+        let f = Fixture::new("parallel");
+        let addr = f.server().addr();
+        let asker = ask_async(addr, json!(vec![json!({"name":"same.jpg","size":3}); 4]));
+        let Event::Ask(ask) = f.next_major() else { panic!() };
+        f.server().answer(ask.id, true);
+        asker.join().unwrap();
+        let mut writers = Vec::new();
+        for i in 0..3 {
+            let mut s = TcpStream::connect(addr).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            write!(s, "PUT /{TOKEN}/up/{}/{i} HTTP/1.1\r\nContent-Length: 3\r\nExpect: 100-continue\r\n\r\n", ask.id).unwrap();
+            let mut ack = [0; 25];
+            s.read_exact(&mut ack).unwrap();
+            assert_eq!(&ack, b"HTTP/1.1 100 Continue\r\n\r\n");
+            writers.push(s);
+            if i == 0 {
+                assert_eq!(f.request("PUT", &p(&format!("up/{}/0", ask.id)), b"abc").0, 409);
+            }
+        }
+        assert_eq!(f.request("PUT", &p(&format!("up/{}/3", ask.id)), b"abc").0, 409);
+        writers[1].shutdown(Shutdown::Both).unwrap();
+        assert!(matches!(f.next_major(), Event::Failed { .. }));
+        for i in [0, 2] {
+            writers[i].write_all(b"abc").unwrap();
+            let mut response = String::new();
+            writers[i].read_to_string(&mut response).unwrap();
+            assert!(response.contains("\"ok\":false"));
+        }
+        assert_eq!(fs::read_dir(f.inbox()).unwrap().count(), 0);
+        assert!(!f.server().busy());
+    }
+
+    #[test]
+    fn passive_polls_require_the_token_and_do_not_reset_idle_time() {
+        let f = Fixture::new("poll");
+        let shared = &f.server().shared;
+        *shared.last_request.lock().unwrap() = Instant::now() - Duration::from_secs(601);
+        assert_eq!(f.request("GET", "/bad/speed", b"").0, 404);
+        for path in ["speed", "info"] {
+            assert_eq!(f.request("GET", &p(path), b"").0, 200);
+            assert!(f.server().idle_secs() >= 600.0);
+        }
+        assert_eq!(f.request("GET", &p(""), b"").0, 200);
+        assert!(f.server().idle_secs() < 5.0);
     }
 
     #[test]

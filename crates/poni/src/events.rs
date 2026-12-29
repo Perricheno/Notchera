@@ -158,7 +158,9 @@ pub enum AppEvent {
     /// the one-time OK's outcome).
     FpsAccess(crate::state::FpsAccess),
     /// Phone drop's server: a phone opened the page, asked, sent, gave up.
-    Phone(poni_core::phonedrop::Event),
+    PhonePanel(u64, crate::services::phonedrop::Update),
+    HotspotWarning(&'static str),
+    Phone(u64, poni_core::phonedrop::Event),
     /// One calendar link read (services/calendars.rs).
     Calendar(crate::services::calendars::Done),
     /// The iPhone opened its setup page or sent something (phonelink).

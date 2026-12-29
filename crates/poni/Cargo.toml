@@ -54,6 +54,7 @@ features = [
     "Storage_Streams",
     # The mail connection's TLS (services/mail_tls.rs).
     "Networking",
+    "Networking_NetworkOperators", # Phone drop: temporary Mobile hotspot
     "Networking_Connectivity", # iPhone folder: profile changes, without polling
     "Win32_Networking_NetworkListManager",
     "Networking_Sockets",

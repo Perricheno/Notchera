@@ -85,8 +85,6 @@ const WTS_SESSION_UNLOCK_: usize = 8;
 /// How long the text Show revealed stays up.
 const SHOWN_S: f64 = 6.0;
 const APPLE_MUSIC_HELP_URL: &str = "https://github.com/Perricheno/Notchera#apple-music-lyrics";
-/// Phone drop closes itself after this long without a request from a phone.
-const PHONE_IDLE_S: f64 = 600.0;
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -561,7 +559,7 @@ pub struct App {
     /// menu holds the island open until it closes.
     menu_open: bool,
     /// Phone drop's web server while the Shelf's phone panel is open.
-    phone: Option<services::phonedrop::PhoneDrop>,
+    phone: services::phonedrop::Panel,
     phone_folder: services::phone_folder::Service,
     /// The Shelf paths last handed to it (to notice changes).
     phone_offer: Vec<String>,
@@ -779,7 +777,7 @@ impl App {
             collapse_due: false,
             left_at: f64::NEG_INFINITY,
             menu_open: false,
-            phone: None,
+            phone: Default::default(),
             phone_folder: Default::default(),
             phone_offer: Vec::new(),
             laid_floating: false,
@@ -841,6 +839,7 @@ impl App {
             services::power::register_session(self.helper);
             self.mail_start();
             self.voice_sync();
+            self.phone.recover(self.sink.clone());
             self.phone_folder.restore(&mut self.st, &self.sink);
             // No updater (so no Check now anywhere) while there is nowhere to look.
             if poni_core::update::FEED_URL.is_some() && !crate::autostart::packaged() {
@@ -876,9 +875,7 @@ impl App {
         self.end_touch_hold();
         self.stop_helpers();
         self.glass.stop(self.hwnd, &mut self.gfx);
-        if let Some(p) = self.phone.take() {
-            p.stop();
-        }
+        self.phone.shutdown();
         if let Some(t) = self.tray.take() {
             t.remove();
         }
@@ -1963,7 +1960,6 @@ impl App {
             }
             TIMER_MINUTE => {
                 self.schedule_minute_timer();
-                self.close_idle_phone();
                 self.calendars_tick();
                 self.iphone_tick();
             }
@@ -2527,7 +2523,15 @@ impl App {
                 self.sync_game();
             }
             AppEvent::AppleMusic(status) => self.on_apple_music(status),
-            AppEvent::Phone(e) => self.on_phone(e),
+            AppEvent::Phone(generation, e) => {
+                if self.phone.generation == generation { self.on_phone(e); }
+            }
+            AppEvent::PhonePanel(generation, event) => {
+                if self.phone.generation == generation { self.phone_update(event); }
+            }
+            AppEvent::HotspotWarning(message) => {
+                self.st.notify(Icon::Phone, palette::TEXT, "Check Mobile hotspot", message, 10.0, None);
+            }
             AppEvent::PhoneFolder(e) => self.phone_folder.event(&mut self.st, &self.sink, e),
             AppEvent::Autostart(on) => self.st.ui.autostart = Some(on),
             AppEvent::Addon { id, status } => {
@@ -2659,6 +2663,7 @@ impl App {
     }
 
     fn collapse(&mut self) {
+        self.close_fast_panel();
         self.st.phone_folder.choosing = false;
         if self.expanded {
             self.expanded = false;
@@ -4503,6 +4508,7 @@ impl App {
             }
         }
         if self.st.page != PageKind::Shelf {
+            self.close_fast_panel();
             self.st.phone_folder.choosing = false;
         }
         self.sync_phone_offer();
@@ -4591,12 +4597,18 @@ impl App {
 
     fn phone_cmd(&mut self, c: PhoneCmd) {
         match c {
-            PhoneCmd::Open => self.open_phone(),
+            PhoneCmd::Open => self.open_phone(false),
+            PhoneCmd::Fast => self.open_phone(true),
+            PhoneCmd::Joined => {
+                if let Some(pd) = self.st.phone.as_mut().filter(|p| p.wifi.is_some()) {
+                    pd.wifi = None;
+                    pd.qr = QrMatrix::encode(&pd.url);
+                    self.phone.check_link();
+                }
+            }
             PhoneCmd::Close => self.close_phone(),
             PhoneCmd::Answer { id, accept } => {
-                if let Some(svc) = &self.phone {
-                    svc.answer(id, accept);
-                }
+                self.phone.answer(id, accept);
                 let until = self.st.now + pages::shelf::PHONE_OUTCOME_S;
                 if let Some(pd) = self.st.phone.as_mut() {
                     if let Some(a) = pd.ask.take_if(|a| a.id == id) {
@@ -4612,59 +4624,62 @@ impl App {
         }
     }
 
-    fn open_phone(&mut self) {
-        if let Some(old) = self.phone.take() {
-            old.stop();
-        }
-        let mut pd = PhoneDrop::default();
+    fn open_phone(&mut self, fast: bool) {
+        let mut pd = PhoneDrop { fast, ..Default::default() };
         if self.selftest.is_some() {
             pd.error = Some("Phone drop is off in the self-test.".into());
         } else {
-            let offer = self.st.store.shelf.paths();
-            match services::phonedrop::PhoneDrop::start(self.sink.clone(), offer.iter().map(PathBuf::from).collect()) {
-                Ok((svc, url)) => {
-                    pd.qr = QrMatrix::encode(&url);
-                    pd.url = url;
-                    self.phone_offer = offer;
-                    self.phone = Some(svc);
-                }
-                Err(e) => {
-                    pwarn!("phone drop: {e}");
-                    pd.error = Some(e);
-                }
-            }
+            self.phone_offer = self.st.store.shelf.paths();
+            pd.error = self.phone.open(self.sink.clone(), self.phone_offer.iter().map(PathBuf::from).collect(), fast).err();
         }
         self.st.phone = Some(pd);
         self.st.page = PageKind::Shelf;
         self.expand();
     }
 
-    fn close_phone(&mut self) {
-        if let Some(svc) = self.phone.take() {
-            svc.stop();
+    fn phone_update(&mut self, update: services::phonedrop::Update) {
+        use services::phonedrop::Update;
+        let Some(pd) = self.st.phone.as_mut() else { return };
+        match update {
+            Update::Ready { url, wifi } => {
+                pd.url = url;
+                if let Some((join, band)) = wifi {
+                    pd.wifi = Some(join);
+                    pd.band = Some(band);
+                }
+                pd.qr = QrMatrix::encode(pd.wifi.as_ref().unwrap_or(&pd.url));
+            }
+            Update::Band(band) => pd.band = Some(band),
+            Update::Joined => {
+                if pd.wifi.take().is_some() { pd.qr = QrMatrix::encode(&pd.url); }
+            }
+            Update::Failed(message) => {
+                *pd = PhoneDrop { fast: pd.fast, error: Some(message.into()), ..Default::default() };
+                self.phone.close();
+            }
+            Update::Idle => self.close_phone(),
         }
+    }
+
+    fn close_fast_panel(&mut self) {
+        if self.selftest.is_none() && self.st.phone.as_ref().is_some_and(|pd| pd.fast) {
+            self.close_phone();
+        }
+    }
+
+    fn close_phone(&mut self) {
+        self.phone.close();
         self.st.phone = None;
         self.phone_offer.clear();
         self.maybe_schedule_collapse();
         self.request_frame();
     }
 
-    /// Minute tick: nobody has used the link for a while, so close it.
-    fn close_idle_phone(&mut self) {
-        let idle = self.phone.as_ref().is_some_and(|svc| !svc.busy() && svc.idle_secs() >= PHONE_IDLE_S);
-        let quiet = self.st.phone.as_ref().is_some_and(|p| p.ask.is_none() && p.transfer.is_none());
-        if idle && quiet {
-            pinfo!("phone drop: closed after {:.0} minutes without a phone", PHONE_IDLE_S / 60.0);
-            self.close_phone();
-        }
-    }
-
-    /// Keep the files a phone can save in step with the Shelf.
     fn sync_phone_offer(&mut self) {
-        let Some(svc) = &self.phone else { return };
+        if self.st.phone.is_none() { return; }
         let paths = self.st.store.shelf.paths();
         if paths != self.phone_offer {
-            svc.set_offer(paths.iter().map(PathBuf::from).collect());
+            self.phone.offer(paths.iter().map(PathBuf::from).collect());
             self.phone_offer = paths;
         }
     }
@@ -4694,18 +4709,22 @@ impl App {
                 }
                 self.maybe_schedule_collapse();
             }
-            PhoneEvent::Progress { id, file, files, done, total } => match pd.transfer.as_mut() {
-                Some(t) if t.id == id => {
-                    t.file = file;
-                    t.files = files;
-                    t.done = done;
-                    t.total = total;
+            PhoneEvent::Download(speed) => pd.download = speed,
+            PhoneEvent::Progress { id, file, files, done, total, bps } => {
+                pd.upload_bps = bps;
+                match pd.transfer.as_mut() {
+                    Some(t) if t.id == id => {
+                        t.file = file;
+                        t.files = files;
+                        t.done = done;
+                        t.total = total;
+                    }
+                    _ => {
+                        let from = pd.visitor.clone().unwrap_or_else(|| "Phone".into());
+                        pd.transfer = Some(PhoneTransfer { id, from, file, files, done, total });
+                    }
                 }
-                _ => {
-                    let from = pd.visitor.clone().unwrap_or_else(|| "Phone".into());
-                    pd.transfer = Some(PhoneTransfer { id, from, file, files, done, total });
-                }
-            },
+            }
             PhoneEvent::Received { from, paths, .. } => {
                 pd.transfer = None;
                 let n = paths.len();
@@ -4780,9 +4799,9 @@ impl App {
     }
 
     /// Self-test only: start the real Phone drop service, fetch its page from
-    /// the network address it picked, and stop it. Returns (ok, detail).
+    /// loopback, and stop it. Returns (ok, detail).
     pub fn selftest_phone_drop(&mut self) -> (bool, String) {
-        match services::phonedrop::PhoneDrop::start(self.sink.clone(), Vec::new()) {
+        match services::phonedrop::PhoneDrop::start(self.sink.clone(), Vec::new(), std::net::Ipv4Addr::LOCALHOST, 0) {
             Err(e) => (false, e),
             Ok((svc, url)) => {
                 let r = selftest::fetch_phone_page(&url);

@@ -30,6 +30,12 @@ impl Listener {
         self.socket.local_addr()
     }
 
+    /// The socket, for a caller that waits on an event of its own instead of
+    /// calling `accept`. Not to be used after `close`.
+    pub fn socket(&self) -> &TcpListener {
+        &self.socket
+    }
+
     /// The next connection. None once closed.
     pub fn accept(&self) -> Option<io::Result<TcpStream>> {
         if !self.open.load(Ordering::SeqCst) {
