@@ -3,6 +3,7 @@
 //! helper and model on WAV files, when given them.
 
 use super::*;
+use poni_core::voice::Chord;
 use poni_core::voice::DEFAULT_PACK_FILE;
 use std::io::{BufRead, Write};
 
@@ -110,7 +111,7 @@ impl Platform for Fake {
         self.seen.lock().unwrap().typed.pop().is_some()
     }
 
-    fn key_held(&mut self, _: Hotkey) -> bool {
+    fn key_held(&mut self, _: Chord) -> bool {
         self.seen.lock().unwrap().held
     }
 }
@@ -120,7 +121,7 @@ fn setup() -> Setup {
     Setup { asr: m("asr"), vad: m("vad"), lid: m("lid"), lang: "auto".into() }
 }
 
-fn mic(key: Option<Hotkey>, insert: bool) -> Source {
+fn mic(key: Option<Chord>, insert: bool) -> Source {
     Source::Mic { id: String::new(), mode: Mode::HoldOrTap, key, insert, owner: 0 }
 }
 
@@ -187,7 +188,7 @@ fn speaks_stops_and_types_one_line() {
 fn a_held_key_stops_when_let_go() {
     let (d, rx, seen) = dictation(Act::Answers, 100);
     seen.lock().unwrap().held = true;
-    d.start(setup(), mic(Some(Hotkey::CtrlAltSpace), true));
+    d.start(setup(), mic(Some(Chord::AUTO[0]), true));
     until(&rx, partial);
     std::thread::sleep(Duration::from_millis(450));
     seen.lock().unwrap().held = false;
@@ -198,7 +199,7 @@ fn a_held_key_stops_when_let_go() {
 #[test]
 fn a_tap_keeps_listening() {
     let (d, rx, seen) = dictation(Act::Answers, 5);
-    d.start(setup(), mic(Some(Hotkey::F9), true));
+    d.start(setup(), mic(Some(Chord::AUTO[3]), true));
     until(&rx, partial);
     std::thread::sleep(Duration::from_millis(300));
     assert!(seen.lock().unwrap().mic_open, "let go at once: still listening");
@@ -325,7 +326,7 @@ impl Platform for Real {
         false
     }
 
-    fn key_held(&mut self, _: Hotkey) -> bool {
+    fn key_held(&mut self, _: Chord) -> bool {
         false
     }
 }

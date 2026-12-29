@@ -1141,6 +1141,9 @@ enum Scene {
     VoiceNotTyped,
     VoiceFailed,
     VoiceAddons,
+    VoiceKeyAsk,
+    VoiceKeyRefused,
+    VoiceKeyTaken,
 }
 
 /// A later release than this build, as the update file describes one.
@@ -1282,6 +1285,7 @@ fn sample_voice(st: &mut AppState, scene: Scene, now: f64) {
     }
     let v = &mut st.voice;
     v.pack_ready = true;
+    v.key = Some(poni_core::voice::Chord::AUTO[0]);
     v.since = now - 7.0;
     v.card_until = now + 30.0;
     for i in 0..crate::voice_ui::BARS {
@@ -1302,6 +1306,15 @@ fn sample_voice(st: &mut AppState, scene: Scene, now: f64) {
         Scene::VoiceNotTyped => {
             (v.phase, v.text, v.note) = (Phase::Done, "Please send the report to Anna before Friday.".into(), crate::services::voice_insert::PASSWORD.into())
         }
+        Scene::VoiceKeyAsk => v.capturing = true,
+        Scene::VoiceKeyRefused => {
+            let c = poni_core::voice::Chord { ctrl: true, key: u16::from(b'C'), ..Default::default() };
+            (v.capturing, v.capture_note) = (true, c.refusal());
+        }
+        Scene::VoiceKeyTaken => {
+            (v.key, v.key_taken) = (None, true);
+            st.settings.voice.choose(Some(poni_core::voice::Chord::AUTO[2]));
+        }
         Scene::VoiceFailed => (v.phase, v.note) = (Phase::Failed, crate::services::voice::DAMAGED.into()),
         _ => {}
     }
@@ -1312,7 +1325,7 @@ const SAMPLE_SCRIPT: &str = "Hi everyone, this one takes two minutes. Today I'll
 Drop any file on the island and it waits on the Shelf. Press the phone button, scan the code, and the file is on your phone. \
 No cable, no account, nothing to install on the phone.\n\nThat's it. Thanks for watching.";
 
-const SCENES: [Scene; 130] = [
+const SCENES: [Scene; 133] = [
     Scene::IdleClock,
     Scene::IdleEyes,
     Scene::Media,
@@ -1476,6 +1489,9 @@ const SCENES: [Scene; 130] = [
     Scene::VoiceNotTyped,
     Scene::VoiceFailed,
     Scene::VoiceAddons,
+    Scene::VoiceKeyAsk,
+    Scene::VoiceKeyRefused,
+    Scene::VoiceKeyTaken,
     // The list last: the Settings window's pictures keep what it seeds.
     Scene::Clipboard(ClipPicture::Off),
     Scene::Clipboard(ClipPicture::Empty),
@@ -1593,13 +1609,16 @@ impl Scene {
             Scene::VoiceNotTyped => "voice-card-not-typed".into(),
             Scene::VoiceFailed => "voice-card-failed".into(),
             Scene::VoiceAddons => "voice-addons-row".into(),
+            Scene::VoiceKeyAsk => "voice-key-press".into(),
+            Scene::VoiceKeyRefused => "voice-key-refused".into(),
+            Scene::VoiceKeyTaken => "voice-key-taken".into(),
         }
     }
 
     fn page(self) -> Option<PageKind> {
         match self {
             Scene::Page(p) => Some(p),
-            Scene::VoicePageListening => Some(PageKind::Voice),
+            Scene::VoicePageListening | Scene::VoiceKeyAsk | Scene::VoiceKeyRefused | Scene::VoiceKeyTaken => Some(PageKind::Voice),
             Scene::VoiceAddons => Some(PageKind::Addons),
             Scene::HealthEmpty | Scene::HealthStale => Some(PageKind::Health),
             Scene::MeetingRecording | Scene::MeetingSaved => Some(PageKind::Meeting),

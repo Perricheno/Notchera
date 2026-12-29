@@ -9,7 +9,7 @@
 
 use super::voice_insert::{Inserted, Target};
 use poni_core::addons::AddonFile;
-use poni_core::voice::{self, Hotkey, Mode, Reply, Request, Silence, MAX_SECS, PROTOCOL, WARM_S, WAV_MOST_BYTES};
+use poni_core::voice::{self, Chord, Mode, Reply, Request, Silence, MAX_SECS, PROTOCOL, WARM_S, WAV_MOST_BYTES};
 use std::any::Any;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
@@ -56,7 +56,7 @@ pub enum Source {
         id: String,
         mode: Mode,
         /// Started by this key (None: the page's button, which is a tap).
-        key: Option<Hotkey>,
+        key: Option<Chord>,
         /// Type it where the person was (else it is only copied).
         insert: bool,
         /// The island's window, for the clipboard.
@@ -110,7 +110,7 @@ pub trait Platform: Send + 'static {
     fn target(&mut self) -> Target;
     fn insert(&mut self, text: &str, target: Target, owner: isize) -> Result<Inserted, &'static str>;
     fn undo(&mut self, done: Inserted) -> bool;
-    fn key_held(&mut self, key: Hotkey) -> bool;
+    fn key_held(&mut self, key: Chord) -> bool;
 }
 
 /// The app's end of the thread.
@@ -198,7 +198,7 @@ struct Helper {
 
 struct Listen {
     _mic: Box<dyn Any + Send>,
-    key: Option<Hotkey>,
+    key: Option<Chord>,
     mode: Mode,
     /// Tapped: it goes on until the next tap, or quiet.
     latched: bool,
@@ -713,8 +713,8 @@ impl Platform for Windows {
         super::voice_insert::undo(done)
     }
 
-    fn key_held(&mut self, key: Hotkey) -> bool {
-        super::voice_insert::key_held(key.keys().3)
+    fn key_held(&mut self, key: Chord) -> bool {
+        super::voice_insert::key_held(key.key)
     }
 }
 

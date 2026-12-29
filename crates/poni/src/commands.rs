@@ -119,7 +119,10 @@ pub enum VoiceCmd {
     NextPack,
     NextLang,
     NextMic,
-    NextKey,
+    /// Wait for a shortcut to be pressed (again: stop waiting).
+    CaptureKey,
+    /// Leave the shortcut to the app.
+    AutoKey,
     NextMode,
     ToggleInsert,
     ToggleHistory,

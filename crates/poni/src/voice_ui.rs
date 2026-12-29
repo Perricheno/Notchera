@@ -10,7 +10,7 @@ use crate::island::Geom;
 use crate::state::AppState;
 use crate::ui::{wid, PillStyle, Ui, PILL_GAP, PILL_SMALL};
 use poni_core::geom::{palette, Color, Point, Rect};
-use poni_core::voice::History;
+use poni_core::voice::{Chord, History};
 
 const W: f32 = 440.0;
 const H: f32 = 46.0;
@@ -68,8 +68,14 @@ pub struct VoiceState {
     pub history_at: usize,
     /// (Windows' id, name); filled when the Voice page opens.
     pub mics: Vec<(String, String)>,
-    /// The hotkey couldn't be registered: another app has it.
+    /// The shortcut in use.
+    pub key: Option<Chord>,
+    /// The person's shortcut (or every one tried) is another app's.
     pub key_taken: bool,
+    /// The page waits for a shortcut to be pressed; why the last press
+    /// wasn't taken.
+    pub capturing: bool,
+    pub capture_note: Option<&'static str>,
     /// `notchera-voice.exe` isn't beside the app.
     pub no_helper: bool,
     /// The chosen pack is on this PC.
