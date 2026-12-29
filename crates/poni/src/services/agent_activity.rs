@@ -846,53 +846,81 @@ mod tests {
     #[ignore = "reads this PC's own logs"]
     fn live_page() {
         use poni_core::agent_live::Panel;
+        use std::os::windows::io::AsRawHandle;
         use windows::Win32::System::WindowsProgramming::QueryThreadCycleTime;
         let secs = std::env::var("NOTCHERA_AGENTS_S").ok().and_then(|s| s.parse().ok()).unwrap_or(20);
         let half = Duration::from_secs(secs);
         let stop = Arc::new(Handle(unsafe { CreateEventW(None, true, false, None).unwrap() }));
         let ask = Arc::new(live::Ask::new().unwrap());
-        let (theirs, asked, open) = (stop.clone(), ask.clone(), ask.clone());
+        let (theirs, asked) = (stop.clone(), ask.clone());
         let thread = std::thread::spawn(move || {
-            let me = unsafe { windows::Win32::System::Threading::GetCurrentThread() };
-            let cycles = || {
-                let mut c = 0;
-                let _ = unsafe { QueryThreadCycleTime(me, &mut c) };
-                c
-            };
-            let (mut marks_from, mut from, mut seen, mut late, mut reports) = (0, None, HashSet::new(), Vec::new(), 0);
+            // From an action's own time to its telling, and from the write
+            // that told of it (the newest log's) to the same.
+            let (mut opened, mut seen, mut late, mut wrote, mut reports) = (0.0, HashSet::new(), Vec::new(), Vec::new(), 0);
+            let roots = Roots::here();
             Watcher::new(Roots::here()).follow(&theirs, &asked, |r| {
-                let live::Report::Panels(p) = r else {
-                    if marks_from == 0 {
-                        marks_from = cycles();
-                    }
-                    return;
-                };
-                if open.wanted() && from.is_none() {
-                    println!("closed page: {} cycles", cycles() - marks_from);
+                let live::Report::Panels(p) = r else { return };
+                let at = now();
+                if opened == 0.0 {
+                    opened = at;
                 }
                 reports += 1;
                 let all: Vec<&Panel> = p.iter().flat_map(|p| std::iter::once(p).chain(&p.subs)).collect();
+                let mut new = false;
                 for s in all.iter().flat_map(|p| p.now.iter().chain(&p.done)).filter(|s| s.key > 100) {
-                    if seen.insert((s.key, s.ended.is_some())) && from.is_some() {
-                        late.push(now() - s.ended.unwrap_or(s.began));
+                    let t = s.ended.unwrap_or(s.began);
+                    if seen.insert((s.key, s.ended.is_some())) && t > opened {
+                        late.push(at - t);
+                        new = true;
                     }
                 }
+                if new {
+                    let mut dirs = vec![roots.projects.clone()];
+                    let mut newest = 0.0f64;
+                    while let Some(d) = dirs.pop() {
+                        for e in std::fs::read_dir(long(&d)).into_iter().flatten().flatten() {
+                            let Ok(m) = e.metadata() else { continue };
+                            if m.is_dir() {
+                                dirs.push(e.path());
+                            } else if e.path().extension().is_some_and(|x| x == "jsonl") {
+                                newest = newest.max(m.modified().unwrap().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs_f64());
+                            }
+                        }
+                    }
+                    wrote.push(at - newest);
+                }
                 for p in &all {
-                    let acts = |v: &[poni_core::agent_live::Step]| v.iter().map(|s| format!("{:?}/{:?}/{}", s.act, s.how, s.what.chars().count())).collect::<Vec<_>>().join(" ");
-                    println!("  {:?} {:?} name {} about {} subs {} now [{}] done [{}]", p.agent, std::mem::discriminant(&p.mood), p.name.chars().count(), p.about.chars().count(), p.subs.len(), acts(&p.now), acts(&p.done));
+                    let acts = |v: &[poni_core::agent_live::Step]| v.iter().map(|s| format!("{:?}/{:?}", s.act, s.how)).collect::<Vec<_>>().join(" ");
+                    println!("  {:?} working {} subs {} now [{}] done [{}]", p.agent, p.mood.active(), p.subs.len(), acts(&p.now), acts(&p.done));
                 }
                 println!("--");
-                from.get_or_insert_with(cycles);
             });
-            late.sort_by(f64::total_cmp);
-            let at = |q: f64| late.get(((late.len().max(1) - 1) as f64 * q) as usize).copied().unwrap_or(f64::NAN);
-            println!("{reports} reports; {} new actions, seen after median {:.2} s, 90% {:.2} s, worst {:.2} s; open page: {} cycles", late.len(), at(0.5), at(0.9), at(1.0), cycles() - from.unwrap_or(0));
+            let told = |mut v: Vec<f64>| {
+                v.sort_by(f64::total_cmp);
+                let at = |q: f64| v.get(((v.len().max(1) - 1) as f64 * q) as usize).copied().unwrap_or(f64::NAN);
+                format!("{} seen after median {:.2} s, 90% {:.2} s, worst {:.2} s", v.len(), at(0.5), at(0.9), at(1.0))
+            };
+            println!("{reports} reports; from the action: {}; from the write: {}", told(late), told(wrote));
         });
+        let handle = HANDLE(thread.as_raw_handle());
+        let cycles = || {
+            let mut c = 0;
+            unsafe { QueryThreadCycleTime(handle, &mut c).unwrap() };
+            c
+        };
+        let settle = Duration::from_secs(2);
+        std::thread::sleep(settle);
+        let a = cycles();
         std::thread::sleep(half);
+        let b = cycles();
         ask.set(true);
+        std::thread::sleep(settle);
+        let c = cycles();
         std::thread::sleep(half);
+        let d = cycles();
         unsafe { SetEvent(stop.0).unwrap() };
         thread.join().unwrap();
+        println!("cycles: start {a}, closed for {secs} s {}, opening {}, open for {secs} s {} (the test's own folder walks too)", b - a, c - b, d - c);
     }
 
     /// The real logs, read only, for NOTCHERA_AGENTS_S seconds: prints states,
