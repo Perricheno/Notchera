@@ -386,7 +386,20 @@ fn unix() -> i64 {
 }
 
 fn midnight() -> i64 {
-    crate::clock::day_start_unix(&crate::clock::local_now(), unix())
+    midnight_before(unix())
+}
+
+/// When the local day that `now` is in began: the same for all of that day,
+/// also when the clocks change in it. (The time is read once: two readings
+/// with a second turning in between would look like a new day, and what was
+/// done last would be news again.)
+fn midnight_before(now: i64) -> i64 {
+    use crate::clock::{day_start_unix, local_at};
+    let today = local_at(now);
+    let start = day_start_unix(&today, now);
+    let there = local_at(start);
+    let off = start - day_start_unix(&there, start);
+    if there.day == today.day { start - off } else { start + 86_400 - off }
 }
 
 /// What the second thread found: whose lines, how many, and how long it took.
@@ -1227,6 +1240,19 @@ mod tests {
     }
     fn l(added: u64, removed: u64) -> Lines {
         Lines { added, removed }
+    }
+
+    #[test]
+    fn a_day_has_one_beginning() {
+        // Every hour of a year, so also the days the clocks change.
+        let first = midnight_before(1_798_546_013);
+        for now in (0..366 * 24).map(|h| first + h * 3600 + 1799) {
+            let (day, at) = (midnight_before(now), crate::clock::local_at(now));
+            let there = crate::clock::local_at(day);
+            assert_eq!((there.year, there.month, there.day), (at.year, at.month, at.day), "{now}");
+            assert!(day <= now && midnight_before(day) == day, "{now}");
+            assert_ne!(crate::clock::local_at(day - 1).day, at.day, "{now}");
+        }
     }
 
     #[test]
