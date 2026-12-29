@@ -231,12 +231,26 @@ fn fake_phone(scene: Scene) -> Option<PhoneDrop> {
     let total = files.iter().map(|f| f.1).sum();
     match scene {
         Scene::ShelfPhone => Some(ready),
+        Scene::PhoneStarting => Some(PhoneDrop { fast: true, ..Default::default() }),
+        Scene::PhoneJoin => {
+            let wifi = "WIFI:T:WPA;S:Notchera-ABC23456;P:SAMPLE234567SAMPLE234567AB;;";
+            Some(PhoneDrop { fast: true, wifi: Some(wifi.into()), qr: QrMatrix::encode(wifi), band: Some("5 GHz requested · band unverified"), ..ready })
+        }
+        Scene::PhoneDirect => Some(PhoneDrop { fast: true, band: Some("5 GHz"), ..ready }),
+        Scene::PhoneFallback => Some(PhoneDrop { fast: true, band: Some("2.4 GHz fallback · slower"), ..ready }),
+        Scene::PhoneDenied => Some(PhoneDrop { fast: true, error: Some("Windows denied hotspot access (wiFiControl).".into()), ..Default::default() }),
+        Scene::PhoneDownload => Some(PhoneDrop {
+            fast: true, band: Some("5 GHz"), visitor: Some("iPhone".into()),
+            download: Some(poni_core::phonedrop::server::Speed { done: 351_000_000, total: 1_000_000_000, bps: 47_500_000 }),
+            ..ready
+        }),
         Scene::ShelfPhoneAsk => Some(PhoneDrop {
             visitor: Some("iPhone".into()),
             ask: Some(PhoneAsk { id: 7, from: "iPhone".into(), files, total }),
             ..ready
         }),
         Scene::ShelfPhoneReceive => Some(PhoneDrop {
+            upload_bps: 4_500_000,
             visitor: Some("iPhone".into()),
             transfer: Some(PhoneTransfer { id: 7, from: "iPhone".into(), file: 2, files: 3, done: 9_100_000, total }),
             ..ready
@@ -807,6 +821,12 @@ enum Scene {
     ShelfPhoneAsk,
     /// Files coming in from the iPhone.
     ShelfPhoneReceive,
+    PhoneStarting,
+    PhoneJoin,
+    PhoneDirect,
+    PhoneFallback,
+    PhoneDenied,
+    PhoneDownload,
     /// Click the first header tab on the Today page; expect the Music page.
     TabClick,
     /// Click the gear in the header on the Health page; expect Settings.
@@ -1053,6 +1073,9 @@ fn under_wine() -> bool {
 /// PONI_SELFTEST_ONLY=mail takes just the mail scenes and the Settings
 /// window: a debug build's run reaches its deadline before the last ones.
 fn first_scene() -> usize {
+    if std::env::var("PONI_SELFTEST_ONLY").as_deref() == Ok("phone") {
+        return SCENES.iter().position(|&s| s == Scene::ShelfPhone).unwrap_or(0);
+    }
     if std::env::var("PONI_SELFTEST_ONLY").is_ok_and(|v| v.trim() == "mail") {
         SCENES.iter().position(|&s| s == Scene::MailCard).unwrap_or(0)
     } else {
@@ -1082,7 +1105,7 @@ const SAMPLE_SCRIPT: &str = "Hi everyone, this one takes two minutes. Today I'll
 Drop any file on the island and it waits on the Shelf. Press the phone button, scan the code, and the file is on your phone. \
 No cable, no account, nothing to install on the phone.\n\nThat's it. Thanks for watching.";
 
-const SCENES: [Scene; 115] = [
+const SCENES: [Scene; 121] = [
     Scene::IdleClock,
     Scene::IdleEyes,
     Scene::Media,
@@ -1107,6 +1130,12 @@ const SCENES: [Scene; 115] = [
     Scene::ShelfPhone,
     Scene::ShelfPhoneAsk,
     Scene::ShelfPhoneReceive,
+    Scene::PhoneStarting,
+    Scene::PhoneJoin,
+    Scene::PhoneDirect,
+    Scene::PhoneFallback,
+    Scene::PhoneDenied,
+    Scene::PhoneDownload,
     // Last of the shelf scenes: hiding the items resets their fade-in.
     Scene::ShelfEmpty,
     Scene::Page(PageKind::Tasks),
@@ -1268,6 +1297,12 @@ impl Scene {
             Scene::ShelfPhone => "page-shelf-phone".into(),
             Scene::ShelfPhoneAsk => "page-shelf-phone-ask".into(),
             Scene::ShelfPhoneReceive => "page-shelf-phone-receive".into(),
+            Scene::PhoneStarting => "phone-starting".into(),
+            Scene::PhoneJoin => "phone-join".into(),
+            Scene::PhoneDirect => "phone-direct".into(),
+            Scene::PhoneFallback => "phone-fallback".into(),
+            Scene::PhoneDenied => "phone-denied".into(),
+            Scene::PhoneDownload => "phone-download".into(),
             Scene::TabClick => "tab-click-media".into(),
             // Reached by clicking the gear: the signed-out Settings page.
             Scene::GearClick => "page-settings".into(),
@@ -1350,7 +1385,8 @@ impl Scene {
             Scene::HealthEmpty | Scene::HealthStale => Some(PageKind::Health),
             Scene::MeetingRecording | Scene::MeetingSaved => Some(PageKind::Meeting),
             Scene::TodayDay | Scene::TodayPicked => Some(PageKind::Today),
-            Scene::ShelfDrop | Scene::ShelfPhoneFolder | Scene::ShelfEmpty | Scene::ShelfPhone | Scene::ShelfPhoneAsk | Scene::ShelfPhoneReceive => Some(PageKind::Shelf),
+            Scene::ShelfDrop | Scene::ShelfPhoneFolder | Scene::ShelfEmpty | Scene::ShelfPhone | Scene::ShelfPhoneAsk | Scene::ShelfPhoneReceive
+            | Scene::PhoneStarting | Scene::PhoneJoin | Scene::PhoneDirect | Scene::PhoneFallback | Scene::PhoneDenied | Scene::PhoneDownload => Some(PageKind::Shelf),
             Scene::TabClick => Some(PageKind::ALL[0]),
             Scene::GearClick
             | Scene::SettingsStayOnTop
@@ -2596,6 +2632,9 @@ impl SelfTest {
     }
 
     fn next_phase(&self, i: usize, now: f64) -> Phase {
+        if SCENES.get(i) == Some(&Scene::ShelfEmpty) && std::env::var("PONI_SELFTEST_ONLY").as_deref() == Ok("phone") {
+            return self.after_scenes(now);
+        }
         match SCENES.get(i) {
             Some(Scene::TabClick | Scene::GearClick) => Phase::Click { i },
             Some(Scene::PrayerOk) => Phase::PressOk { i, since: now },
@@ -2621,6 +2660,9 @@ impl SelfTest {
     /// How many pictures the run takes: every scene and, in the Diorama
     /// theme, its own pictures of its resting pill (or those alone).
     fn shots(&self) -> usize {
+        if std::env::var("PONI_SELFTEST_ONLY").as_deref() == Ok("phone") {
+            return SCENES[first_scene()..].iter().take_while(|&&s| s != Scene::ShelfEmpty).count();
+        }
         if self.rests_only {
             RESTS.len()
         } else {

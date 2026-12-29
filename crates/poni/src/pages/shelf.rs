@@ -107,6 +107,10 @@ enum Action {
     #[cfg(windows)]
     ToPhoneFolder,
     PhoneOpen,
+    #[cfg(windows)]
+    PhoneFast,
+    #[cfg(windows)]
+    PhoneJoined,
     PhoneClose,
     PhoneAnswer(u64, bool),
     Open(String),
@@ -259,6 +263,10 @@ fn apply(st: &mut AppState, l: &mut Local, items: &[ShelfItem], actions: Vec<Act
     let now = st.now;
     for a in actions {
         match a {
+            #[cfg(windows)]
+            Action::PhoneFast => st.cmd(Command::Phone(PhoneCmd::Fast)),
+            #[cfg(windows)]
+            Action::PhoneJoined => st.cmd(Command::Phone(PhoneCmd::Joined)),
             Action::PhoneOpen => st.cmd(Command::Phone(PhoneCmd::Open)),
             #[cfg(windows)]
             Action::ToPhoneFolder => st.phone_folder.choosing = !st.phone_folder.choosing,
@@ -723,7 +731,7 @@ fn draw_phone(ui: &mut Ui, st: &AppState, l: &mut Local, pd: &PhoneDrop, r: Rect
     let inset = (r.h - QR_BOX) / 2.0;
     let qr_r = Rect::new(r.x + inset, r.y + inset, QR_BOX, QR_BOX);
     match &pd.qr {
-        Some(qr) => draw_qr(ui, l, qr, &pd.url, qr_r),
+        Some(qr) => draw_qr(ui, l, qr, pd.wifi.as_ref().unwrap_or(&pd.url), qr_r),
         None => {
             ui.c.fill_rrect(qr_r, 12.0, Color::white(0.06));
             let icon = if pd.error.is_some() { Icon::Close } else { Icon::Phone };
@@ -761,12 +769,21 @@ fn draw_phone(ui: &mut Ui, st: &AppState, l: &mut Local, pd: &PhoneDrop, r: Rect
     };
 
     if let Some(err) = &pd.error {
-        ui.c.text("Phone drop couldn't start", title_r, &TextStyle::headline());
+        ui.c.text(if pd.fast { "Fast mode unavailable" } else { "Phone drop couldn't start" }, title_r, &TextStyle::headline());
         ui.c.text(err, line(0.0), &dim);
-        match pills(ui, &[("Close", None, PillStyle::Utility, "shelf.phone.close"), ("Try again", None, PillStyle::Primary(st.accent), "shelf.phone.retry")]) {
+        match pills(ui, &[("Close", None, PillStyle::Utility, "shelf.phone.close"), (if pd.fast { "Use Wi-Fi" } else { "Try again" }, None, PillStyle::Primary(st.accent), "shelf.phone.retry")]) {
             Some(0) => actions.push(Action::PhoneClose),
             Some(1) => actions.push(Action::PhoneOpen),
             _ => {}
+        }
+        return;
+    }
+
+    if pd.url.is_empty() {
+        ui.c.text(if pd.fast { "Starting Mobile hotspot…" } else { "Starting Phone drop…" }, title_r, &TextStyle::headline());
+        if pd.fast { ui.c.text("Your phone will use the PC’s internet.", line(0.0), &dim); }
+        if pills(ui, &[("Cancel", None, PillStyle::Utility, "shelf.phone.cancel")]).is_some() {
+            actions.push(Action::PhoneClose);
         }
         return;
     }
@@ -784,17 +801,52 @@ fn draw_phone(ui: &mut Ui, st: &AppState, l: &mut Local, pd: &PhoneDrop, r: Rect
         return;
     }
 
-    if let Some(t) = &pd.transfer {
-        ui.c.text(&format!("Receiving from {}", t.from), title_r, &TextStyle::headline());
+    let outgoing = pd.download.map(|s| crate::state::PhoneTransfer {
+        id: 0, from: String::new(), file: 0, files: 1, done: s.done, total: s.total,
+    });
+    if let Some(t) = pd.transfer.as_ref().or(outgoing.as_ref()) {
+        let (title, bps) = if t.id == 0 {
+            ("Sending to phone".to_string(), pd.download.map_or(0, |s| s.bps))
+        } else {
+            (format!("Receiving from {}", t.from), pd.upload_bps)
+        };
+        ui.c.text(&title, title_r, &TextStyle::headline());
         let detail = if t.files > 1 {
-            format!("File {} of {} · {} of {}", (t.file + 1).min(t.files), t.files, fmt_bytes(t.done), fmt_bytes(t.total))
+            format!("{} of {} received · {} of {}", t.file, t.files, fmt_bytes(t.done), fmt_bytes(t.total))
         } else {
             format!("{} of {}", fmt_bytes(t.done), fmt_bytes(t.total))
         };
         ui.c.text(&detail, line(0.0), &dim);
         let frac = if t.total > 0 { (t.done as f64 / t.total as f64) as f32 } else { 1.0 };
         ui.progress_bar(wid("shelf.phone.progress"), Rect::new(x, line(1.0).y + 8.0, w, 4.0), frac, palette::GREEN, false);
+        let rate = if bps == 0 {
+            "Measuring speed…".to_string()
+        } else {
+            let left = t.total.saturating_sub(t.done).div_ceil(bps);
+            let eta = if left > 90 { format!("{} min", left.div_ceil(60)) } else { format!("{left} s") };
+            format!("{:.1} MB/s · {eta} left", bps as f64 / 1e6)
+        };
+        ui.c.text(&rate, line(2.0), &dim);
         if pills(ui, &[("Stop", None, PillStyle::Utility, "shelf.phone.stop")]) == Some(0) {
+            actions.push(Action::PhoneClose);
+        }
+        return;
+    }
+
+    #[cfg(windows)]
+    if pd.fast && pd.visitor.is_none() {
+        let joining = pd.wifi.is_some();
+        ui.c.text(if joining { "1. Scan to join Wi-Fi" } else { "2. Scan to open Phone drop" }, title_r, &TextStyle::headline());
+        ui.c.text(pd.band.unwrap_or("Band unknown"), line(0.0), &dim);
+        ui.c.text("Your phone uses the PC’s internet.", line(1.0), &dim);
+        let done = ("Done", None, PillStyle::Utility, "shelf.phone.done");
+        if joining {
+            match pills(ui, &[("I joined", None, PillStyle::Primary(st.accent), "shelf.phone.joined"), done]) {
+                Some(0) => actions.push(Action::PhoneJoined),
+                Some(1) => actions.push(Action::PhoneClose),
+                _ => {}
+            }
+        } else if pills(ui, &[done]).is_some() {
             actions.push(Action::PhoneClose);
         }
         return;
@@ -829,12 +881,21 @@ fn draw_phone(ui: &mut Ui, st: &AppState, l: &mut Local, pd: &PhoneDrop, r: Rect
             }
         },
     }
-    let host = link_host(&pd.url);
-    if !host.is_empty() {
-        let cw = caption_w(ui, &[("Done", false)]);
-        ui.c.text(&format!("This session's link · {host}"), Rect::new(x, pills_y + 7.0, cw, 16.0), &small);
+    let done = ("Done", None, PillStyle::Utility, "shelf.phone.done");
+    #[cfg(windows)]
+    if !pd.fast {
+        ui.c.text("Fast mode shares PC internet. VPN filters may apply.", line(2.0), &small);
+        match pills(ui, &[done, ("Fast mode", None, PillStyle::Primary(st.accent), "shelf.phone.fast")]) {
+            Some(0) => actions.push(Action::PhoneClose),
+            Some(1) => actions.push(Action::PhoneFast),
+            _ => {}
+        }
+        return;
     }
-    if pills(ui, &[("Done", None, PillStyle::Utility, "shelf.phone.done")]) == Some(0) {
+    let caption = pd.band.map_or_else(|| link_host(&pd.url), |b| b);
+    let cw = caption_w(ui, &[("Done", false)]);
+    ui.c.text(caption, Rect::new(x, pills_y + 7.0, cw, 16.0), &small);
+    if pills(ui, &[done]).is_some() {
         actions.push(Action::PhoneClose);
     }
 }

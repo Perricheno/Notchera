@@ -164,7 +164,9 @@ pub enum AppEvent {
     /// the one-time OK's outcome).
     FpsAccess(crate::state::FpsAccess),
     /// Phone drop's server: a phone opened the page, asked, sent, gave up.
-    Phone(poni_core::phonedrop::Event),
+    PhonePanel(u64, crate::services::phonedrop::Update),
+    HotspotWarning(&'static str),
+    Phone(u64, poni_core::phonedrop::Event),
     /// Where an add-on's files stand (`services::addons`).
     Addon { id: &'static str, status: poni_core::addons::Status },
     /// What the update file said (`services::update`).

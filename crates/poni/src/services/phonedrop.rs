@@ -3,6 +3,12 @@
 //! web server while the Shelf's phone panel is open. Unlike the other
 //! services it starts on demand and stops when the panel closes.
 
+mod accept;
+mod hotspot;
+mod panel;
+pub use panel::{Panel, Update};
+use panel::{Control, Session};
+
 use crate::events::{AppEvent, EventSink};
 use poni_core::phonedrop::{token, Config, Server};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
@@ -31,27 +37,27 @@ pub struct PhoneDrop {
 impl PhoneDrop {
     /// Start serving and return the link for the QR code. `Err` holds a
     /// sentence for the island.
-    pub fn start(sink: EventSink, offer: Vec<PathBuf>) -> Result<(PhoneDrop, String), String> {
-        let ip = lan_ipv4().ok_or_else(|| "This PC isn't on a Wi-Fi or wired network.".to_string())?;
+    pub fn start(sink: EventSink, offer: Vec<PathBuf>, ip: Ipv4Addr, generation: u64) -> Result<(PhoneDrop, String), String> {
         let inbox = crate::paths::phone_inbox_dir();
         std::fs::create_dir_all(&inbox).map_err(|e| format!("Couldn't make the folder {} ({e}).", inbox.display()))?;
         let secret = random_token().ok_or_else(|| "Windows couldn't make a secret link.".to_string())?;
         let sink = Mutex::new(sink);
         let send: Arc<dyn Fn(poni_core::phonedrop::Event) + Send + Sync> = Arc::new(move |e| {
             if let Ok(s) = sink.lock() {
-                s.send(AppEvent::Phone(e));
+                s.send(AppEvent::Phone(generation, e));
             }
         });
         let cfg = Config::new(SocketAddr::new(IpAddr::V4(ip), PORT), secret, pc_name(), inbox.clone());
+        let signal = Arc::new(accept::Signal::new().map_err(|e| format!("Can’t create a socket event ({e})."))?);
         let first = send.clone();
-        let server = match Server::start(cfg.clone(), move |e| first(e)) {
+        let server = match Server::start_with_signal(cfg.clone(), move |e| first(e), Some(signal.clone())) {
             Ok(s) => s,
             Err(e) => {
                 crate::pinfo!("phone drop: port {PORT} unavailable ({e}), using another");
                 let mut cfg = cfg;
                 cfg.bind.set_port(0);
                 let again = send.clone();
-                Server::start(cfg, move |e| again(e)).map_err(|e| format!("Couldn't open a network port ({e})."))?
+                Server::start_with_signal(cfg, move |e| again(e), Some(signal)).map_err(|e| format!("Couldn't open a network port ({e})."))?
             }
         };
         server.set_offer(offer);

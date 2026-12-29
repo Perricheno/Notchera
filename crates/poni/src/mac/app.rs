@@ -3569,18 +3569,22 @@ impl App {
                 }
                 self.maybe_schedule_collapse();
             }
-            PhoneEvent::Progress { id, file, files, done, total } => match pd.transfer.as_mut() {
-                Some(t) if t.id == id => {
-                    t.file = file;
-                    t.files = files;
-                    t.done = done;
-                    t.total = total;
+            PhoneEvent::Download(speed) => pd.download = speed,
+            PhoneEvent::Progress { id, file, files, done, total, bps } => {
+                pd.upload_bps = bps;
+                match pd.transfer.as_mut() {
+                    Some(t) if t.id == id => {
+                        t.file = file;
+                        t.files = files;
+                        t.done = done;
+                        t.total = total;
+                    }
+                    _ => {
+                        let from = pd.visitor.clone().unwrap_or_else(|| "Phone".into());
+                        pd.transfer = Some(PhoneTransfer { id, from, file, files, done, total });
+                    }
                 }
-                _ => {
-                    let from = pd.visitor.clone().unwrap_or_else(|| "Phone".into());
-                    pd.transfer = Some(PhoneTransfer { id, from, file, files, done, total });
-                }
-            },
+            }
             PhoneEvent::Received { from, paths, .. } => {
                 pd.transfer = None;
                 let n = paths.len();

@@ -271,6 +271,11 @@ pub struct PhoneDrop {
     /// The link the QR code carries (empty while starting or after an error).
     pub url: String,
     pub qr: Option<QrMatrix>,
+    pub fast: bool,
+    pub wifi: Option<String>,
+    pub band: Option<&'static str>,
+    pub upload_bps: u64,
+    pub download: Option<poni_core::phonedrop::server::Speed>,
     /// Why it couldn't start, as a sentence for the island.
     pub error: Option<String>,
     /// The kind of phone that last opened the page ("iPhone").
@@ -288,7 +293,8 @@ impl PhoneDrop {
     /// leaves.
     pub fn holds_island(&self) -> bool {
         let waiting = self.outcome.is_none();
-        self.ask.is_some() || (waiting && self.error.is_none() && self.visitor.is_none() && self.transfer.is_none())
+        // Keep the temporary hotspot visible until Done, tab change or idle timeout.
+        self.fast || self.ask.is_some() || (waiting && self.error.is_none() && self.visitor.is_none() && self.transfer.is_none())
     }
 }
 
