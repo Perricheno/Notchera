@@ -212,7 +212,7 @@ pub struct Settings {
     pub island_x: Option<f32>,
     pub show_media_activity: bool,
     pub lyrics: bool,
-    /// Romanized "pronunciation" line under Japanese, Korean and Chinese lyrics.
+    /// Romanized "pronunciation" line under Korean and Chinese lyrics.
     pub lyrics_pronunciation: bool,
     /// Shift synced lyrics: positive shows each line earlier (ms).
     pub lyrics_offset_ms: i32,
@@ -542,13 +542,6 @@ impl Settings {
         self.system_on() && self.system_history
     }
 
-    /// Has the person never switched the add-on `id` on or off? An add-on
-    /// that switches itself on when first needed (Japanese readings) does so
-    /// only then: one switched off by hand stays off.
-    pub fn addon_unset(&self, id: &str) -> bool {
-        !self.addons.contains_key(id)
-    }
-
     /// Screen recorder: on once the recorder app is `installed`, unless
     /// the person switched it off (installing the recorder is the switch).
     pub fn recorder_on(&self, installed: bool) -> bool {
@@ -655,31 +648,17 @@ mod tests {
     #[test]
     fn addons_are_off_until_switched_on_and_unknown_ones_survive() {
         let mut s = Settings::default();
-        assert!(!s.addon_on("ja"));
-        s.set_addon("ja", true);
-        assert!(s.addon_on("ja"));
+        assert!(!s.addon_on("health"));
+        s.set_addon("health", true);
+        assert!(s.addon_on("health"));
         // A newer Poni's add-on stays in the file when this one saves it.
-        let s: Settings = serde_json::from_str(r#"{"addons":{"ja":true,"future":true}}"#).unwrap();
-        assert!(s.addon_on("ja"));
+        let s: Settings = serde_json::from_str(r#"{"addons":{"health":true,"future":true}}"#).unwrap();
+        assert!(s.addon_on("health"));
         let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert!(back.addon_on("future"));
         // Files from before add-ons have none on.
         let old: Settings = serde_json::from_str(r#"{"settings_version":3}"#).unwrap();
         assert!(old.addons.is_empty());
-    }
-
-    #[test]
-    fn an_addon_switched_off_by_hand_is_no_longer_unset() {
-        let mut s = Settings::default();
-        assert!(s.addon_unset("ja"));
-        s.set_addon("ja", true);
-        assert!(!s.addon_unset("ja"));
-        s.set_addon("ja", false);
-        assert!(!s.addon_unset("ja"), "off by hand: the person's word, kept");
-        assert!(!s.addon_on("ja"));
-        // It survives a save and a load.
-        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
-        assert!(!back.addon_unset("ja"));
     }
 
     #[test]
@@ -945,9 +924,9 @@ mod tests {
     fn notifications_switched_off_as_an_add_on_stays_off() {
         // Until 0.2.24 Notifications was an add-on, off by default. One switched
         // off by hand stays off, as a hidden tab.
-        let s = serde_json::from_str::<Settings>(r#"{"settings_version":4,"addons":{"notifications":false,"ja":true}}"#).unwrap().sanitized();
+        let s = serde_json::from_str::<Settings>(r#"{"settings_version":4,"addons":{"notifications":false,"health":true}}"#).unwrap().sanitized();
         assert_eq!(s.hidden_tabs, ["notifications"]);
-        assert!(s.addon_on("ja"));
+        assert!(s.addon_on("health"));
         // Switched on, or never touched: on, like everyone's now.
         for file in [r#"{"settings_version":4,"addons":{"notifications":true}}"#, r#"{"settings_version":4}"#] {
             let s = serde_json::from_str::<Settings>(file).unwrap().sanitized();

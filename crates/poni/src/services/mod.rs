@@ -39,8 +39,6 @@ pub mod psu;
 pub mod quick;
 pub mod recorder;
 pub mod romanize;
-#[cfg(test)]
-mod romanize_compare;
 pub mod screentime;
 pub mod secret;
 pub mod sound;

@@ -835,11 +835,13 @@ impl App {
         if !fake {
             self.services = Some(Services::start(&self.sink, self.hwnd, self.helper, &self.st.settings));
             self.st.region = services::weather::region();
-            // Files of the add-on that Sun & weather replaced.
-            let old = paths::addons_dir().join(poni_core::settings::OLD_ADDON);
-            if old.is_dir() {
-                if let Err(e) = std::fs::remove_dir_all(&old) {
-                    pwarn!("weather: could not delete an old add-on's files ({e})");
+            // Files of add-ons this app no longer has.
+            for id in poni_core::addons::REMOVED {
+                let old = paths::addons_dir().join(id);
+                if old.is_dir() {
+                    if let Err(e) = std::fs::remove_dir_all(&old) {
+                        pwarn!("add-ons: could not delete the files of the removed add-on {id} ({e})");
+                    }
                 }
             }
             self.sync_top_watch();
@@ -2602,23 +2604,11 @@ impl App {
             AppEvent::Lyrics { track_key, result } => {
                 if self.st.lyrics.track_key == track_key {
                     match result {
-                        crate::events::LyricsResult::Found { lyrics, source, ruby, wants_ja_readings } => {
+                        crate::events::LyricsResult::Found { lyrics, source, ruby } => {
                             self.st.lyrics.status = LyricsStatus::Found;
                             self.st.lyrics.lyrics = Some(lyrics);
                             self.st.lyrics.source = source;
                             self.st.lyrics.ruby = ruby;
-                            self.st.lyrics.wants_ja_readings = wants_ja_readings;
-                            // The first Japanese song whose kanji went unread
-                            // switches Japanese readings on, as its switch in
-                            // Add-ons would: it downloads once (3.8 MB) and
-                            // the song is read again with romaji. Only people
-                            // who play Japanese songs get it; switched off by
-                            // hand, it stays off (the Music page still offers it).
-                            if poni_core::addons::ja_switches_on(&self.st.settings, wants_ja_readings) {
-                                pinfo!("lyrics: a Japanese song's kanji went unread; switching Japanese readings on");
-                                self.st.settings.set_addon(poni_core::addons::JAPANESE_READINGS.id, true);
-                                self.st.cmd(Command::SaveSettings);
-                            }
                         }
                         crate::events::LyricsResult::Instrumental => self.st.lyrics.status = LyricsStatus::Instrumental,
                         crate::events::LyricsResult::NotFound => self.st.lyrics.status = LyricsStatus::NotFound,
@@ -2768,16 +2758,6 @@ impl App {
                 }
                 if id == poni_core::addons::DICTATION.id {
                     self.voice_sync();
-                }
-                // Japanese readings arrived for the song that asked for them:
-                // read it again (its lyrics come from the cache).
-                if id == poni_core::addons::JAPANESE_READINGS.id && status == AddonStatus::Ready && self.st.lyrics.wants_ja_readings {
-                    if let (Some(svc), Some(m)) = (self.services.as_ref(), self.st.media.as_ref()) {
-                        if m.track_key == self.st.lyrics.track_key {
-                            pinfo!("lyrics: Japanese readings are on this PC; reading the song again");
-                            svc.request_lyrics(m);
-                        }
-                    }
                 }
             }
             AppEvent::Update(services::update::UpdateEvent::Checked(r)) => {

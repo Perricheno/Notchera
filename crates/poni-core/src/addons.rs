@@ -9,7 +9,6 @@
 //! app runs too) does the downloading.
 
 use crate::phonedrop::fmt_bytes;
-use crate::settings::Settings;
 use crate::sha256;
 
 /// Where the files live: `<RELEASES>/<tag>/<name>`.
@@ -121,29 +120,6 @@ pub const WEATHER: Addon = Addon {
     mac_blurb: None,
     tag: "",
     files: &[],
-};
-
-/// The Japanese readings add-on's dictionary file (`romanize::JaDict`).
-pub const JA_READINGS_FILE: &str = "ja-readings.dic.zst";
-
-/// Japanese readings: the app's own reading dictionary, for romaji under
-/// kanji on Macs and on PCs where Windows has no Japanese reading data (most
-/// PCs outside Japan). Only people who play Japanese songs need it: the first
-/// song whose kanji go unread switches it on ([`ja_switches_on`], once;
-/// switched off by hand it stays off, and the Music page offers it under the
-/// lyrics). The file is
-/// `crates/poni-core/data/ja-readings.dic.zst` (tools/make_ja_dict.py), its
-/// notice `addons/ja/NOTICE.txt`.
-pub const JAPANESE_READINGS: Addon = Addon {
-    id: "ja",
-    title: "Japanese readings",
-    blurb: "Romaji under kanji in Japanese lyrics, where Windows can't read them.",
-    mac_blurb: Some("Romaji under kanji in Japanese lyrics."),
-    tag: "addon-ja-1",
-    files: &[
-        AddonFile { name: JA_READINGS_FILE, size: 3_790_036, sha256: "4950e5e42a2a48ad50396304c6bfbb8f9a97b33947e147007943361d65d856c8", url: None },
-        AddonFile { name: "NOTICE.txt", size: 4_785, sha256: "99ad06f072fee3e578265fe0e3612aaacb6e06c8244493356cebda9f69883af2", url: None },
-    ],
 };
 
 /// Script reader: the Script page, a teleprompter under the webcam. Its
@@ -325,29 +301,11 @@ pub const DICTATION: Addon = Addon {
 };
 
 /// Every add-on, in the order the Add-ons page lists them.
-pub const ALL: [&Addon; 11] = [&WEATHER, &JAPANESE_READINGS, &SCRIPT_READER, &SYSTEM, &HEALTH, &MEETING_NOTES, &CAFFEINE, &SCREEN_RECORDER, &AI_USAGE, &DOWNLOADER, &DICTATION];
+pub const ALL: [&Addon; 10] = [&WEATHER, &SCRIPT_READER, &SYSTEM, &HEALTH, &MEETING_NOTES, &CAFFEINE, &SCREEN_RECORDER, &AI_USAGE, &DOWNLOADER, &DICTATION];
 
-/// Whether Japanese readings switch themselves on for a song whose kanji went
-/// unread for want of them (`wants`): only while the person reads
-/// pronunciations, and only if they never switched the add-on on or off
-/// themselves (one switched off by hand stays off).
-pub fn ja_switches_on(settings: &Settings, wants: bool) -> bool {
-    wants && settings.lyrics_pronunciation && settings.addon_unset(JAPANESE_READINGS.id)
-}
-
-/// What the Music page says under a Japanese song whose kanji went unread for
-/// want of Japanese readings, by where that add-on stands, and whether a
-/// click gets it (switches it on). None once it's in place.
-pub fn ja_offer(status: Status) -> Option<(String, bool)> {
-    match status {
-        Status::Off => Some((format!("Romaji for kanji: get Japanese readings ({})", fmt_bytes(JAPANESE_READINGS.size())), true)),
-        Status::Checking => Some(("Checking Japanese readings\u{2026}".to_string(), false)),
-        Status::Downloading { done, total } => Some((format!("Getting Japanese readings \u{b7} {} of {}", fmt_bytes(done), fmt_bytes(total)), false)),
-        Status::Waiting => Some(("Japanese readings download once you're online".to_string(), false)),
-        Status::Failed | Status::Unpinned => Some(("Japanese readings didn't download: see Add-ons".to_string(), false)),
-        Status::Ready => None,
-    }
-}
+/// Ids of add-ons this app no longer has: Prayer times (Sun & weather took
+/// its place) and Japanese readings. The app deletes the files they left.
+pub const REMOVED: [&str; 2] = [crate::settings::OLD_ADDON, "ja"];
 
 /// Where an add-on stands, as the Add-ons page shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -405,29 +363,26 @@ impl Status {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::Settings;
 
     #[test]
-    fn japanese_readings_switch_on_once_for_a_song_that_needs_them() {
-        let mut s = Settings::default();
-        assert!(ja_switches_on(&s, true), "the first Japanese song with unread kanji");
-        assert!(!ja_switches_on(&s, false), "a song that reads without them");
-        s.lyrics_pronunciation = false;
-        assert!(!ja_switches_on(&s, true), "pronunciations off: nothing to read them for");
-        s.lyrics_pronunciation = true;
-        s.set_addon(JAPANESE_READINGS.id, true);
-        assert!(!ja_switches_on(&s, true), "already on");
-        s.set_addon(JAPANESE_READINGS.id, false);
-        assert!(!ja_switches_on(&s, true), "switched off by hand: stays off");
-        // Another add-on's switch doesn't count as an answer.
-        let mut s = Settings::default();
-        s.set_addon(WEATHER.id, false);
-        assert!(ja_switches_on(&s, true));
+    fn removed_add_ons_are_gone_and_settings_naming_them_still_load() {
+        for id in REMOVED {
+            assert_eq!(Addon::find(id), None, "{id}");
+            for on in [true, false] {
+                let file = format!(r#"{{"settings_version":6,"addons":{{"{id}":{on},"system":true}}}}"#);
+                let s = serde_json::from_str::<Settings>(&file).unwrap().sanitized();
+                assert!(s.addon_on(SYSTEM.id), "{file}");
+                let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+                assert!(back.sanitized().addon_on(SYSTEM.id), "{file}");
+            }
+        }
     }
 
     #[test]
     fn script_reader_is_built_in() {
         assert!(!SCRIPT_READER.downloads() && SCRIPT_READER.size() == 0);
-        assert!(JAPANESE_READINGS.downloads() && !WEATHER.downloads());
+        assert!(DOWNLOADER.downloads() && !WEATHER.downloads());
         assert_eq!(Status::Ready.line(&SCRIPT_READER, false), "On");
         assert_eq!(Status::Off.line(&SCRIPT_READER, true), "A teleprompter under your webcam.");
         assert_eq!(Addon::find("script"), Some(&SCRIPT_READER));
@@ -462,54 +417,23 @@ mod tests {
     }
 
     #[test]
-    fn japanese_readings_files_are_the_ones_in_the_repo() {
-        // The dictionary make_ja_dict.py builds, and the notice that travels with it.
-        let repo: [(&str, &[u8]); 2] = [
-            (JA_READINGS_FILE, include_bytes!("../data/ja-readings.dic.zst")),
-            ("NOTICE.txt", include_bytes!("../../../addons/ja/NOTICE.txt")),
-        ];
-        assert_eq!(JAPANESE_READINGS.files.len(), repo.len());
-        for (f, (name, bytes)) in JAPANESE_READINGS.files.iter().zip(repo) {
-            assert_eq!(f.name, name);
-            assert!(f.matches(bytes), "{name}: size {} sha256 {}", bytes.len(), sha256::hex(&sha256::sha256(bytes)));
-        }
-        let ja = Addon::find("ja").unwrap();
-        assert_eq!(ja.url(&ja.files[0]), "https://github.com/Perricheno/Notchera/releases/download/addon-ja-1/ja-readings.dic.zst");
-        assert_eq!(Status::Off.line(ja, false), ja.blurb);
-        assert_eq!(Status::Ready.line(ja, false), "On · 3.8 MB on this PC");
-        // The Mac app has no Windows reason to give, and says Mac.
-        assert_eq!(Status::Off.line(ja, true), "Romaji under kanji in Japanese lyrics.");
-        assert_eq!(Status::Checking.line(ja, true), "Checking its files on this Mac");
-        assert_eq!(Status::Ready.line(ja, true), "On · 3.8 MB on this Mac");
-    }
-
-    #[test]
-    fn the_music_page_offers_japanese_readings_until_they_are_here() {
-        assert_eq!(ja_offer(Status::Off), Some(("Romaji for kanji: get Japanese readings (3.8 MB)".to_string(), true)));
-        let (line, click) = ja_offer(Status::Downloading { done: 1_700_000, total: JAPANESE_READINGS.size() }).unwrap();
-        assert_eq!(line, "Getting Japanese readings · 1.7 MB of 3.8 MB");
-        assert!(!click);
-        for s in [Status::Checking, Status::Waiting, Status::Failed] {
-            assert!(ja_offer(s).is_some_and(|(_, click)| !click), "{s:?} says where it stands, nothing to click");
-        }
-        assert_eq!(ja_offer(Status::Ready), None);
-    }
-
-    #[test]
     fn files_come_from_the_release() {
-        let a = Addon::find("ja").unwrap();
-        assert_eq!(a.url(&a.files[1]), "https://github.com/Perricheno/Notchera/releases/download/addon-ja-1/NOTICE.txt");
-        assert_eq!(a.size(), 3_794_821);
+        let a = &DOWNLOADER_WINDOWS;
+        assert_eq!(a.url(&a.files[3]), "https://github.com/Perricheno/Notchera/releases/download/addon-downloader-1/NOTICE.txt");
+        assert_eq!(a.size(), 28_058_572);
         assert!(Addon::find("nope").is_none());
     }
 
     #[test]
     fn lines_say_what_is_happening() {
-        let a = &JAPANESE_READINGS;
+        let a = &DOWNLOADER_WINDOWS;
         assert_eq!(Status::Off.line(a, false), a.blurb);
         assert_eq!(Status::Off.line(&SYSTEM, true), SYSTEM.blurb, "no Mac line of its own: the same");
-        assert_eq!(Status::Downloading { done: 500_000, total: a.size() }.line(a, false), "Downloading · 500 KB of 3.8 MB");
-        assert_eq!(Status::Ready.line(a, false), "On · 3.8 MB on this PC");
+        assert_eq!(Status::Downloading { done: 500_000, total: a.size() }.line(a, false), "Downloading · 500 KB of 28 MB");
+        assert_eq!(Status::Ready.line(a, false), "On · 28 MB on this PC");
+        // The Mac app says Mac.
+        assert_eq!(Status::Checking.line(a, true), "Checking its files on this Mac");
+        assert_eq!(Status::Ready.line(a, true), "On · 28 MB on this Mac");
         assert!(!Status::Off.is_on() && Status::Waiting.is_on() && Status::Failed.is_on());
         assert_eq!(Status::Downloading { done: 1, total: 4 }.progress(), Some(0.25));
         assert_eq!(Status::Downloading { done: 0, total: 0 }.progress(), Some(0.0));
@@ -520,7 +444,7 @@ mod tests {
     fn add_ons_are_listed_in_order_each_with_its_own_id() {
         // The Add-ons page's order.
         let ids: Vec<&str> = ALL.iter().map(|a| a.id).collect();
-        assert_eq!(ids, ["weather", "ja", "script", "system", "health", "notes", "caffeine", "recorder", "ai", "downloader", "voice"]);
+        assert_eq!(ids, ["weather", "script", "system", "health", "notes", "caffeine", "recorder", "ai", "downloader", "voice"]);
         for (i, a) in ALL.iter().enumerate() {
             // The key in settings.json and the folder's name.
             assert!(!a.id.is_empty() && a.id.bytes().all(|b| b.is_ascii_lowercase()), "{}", a.id);
@@ -610,7 +534,6 @@ mod tests {
         assert!(!s.is_on() && s.progress().is_none());
         assert_eq!(s.line(&SOON, false), "This version can't get its files yet, so it stays off.");
         assert_eq!(s.line(&SOON, true), s.line(&SOON, false));
-        assert!(ja_offer(s).is_some_and(|(_, click)| !click));
     }
 
     #[test]
@@ -626,15 +549,17 @@ mod tests {
 
     #[test]
     fn a_file_on_disk_is_checked_a_piece_at_a_time() {
-        // The dictionary (3.8 MB) in 64 KB reads, against the same pin.
-        let dict: &[u8] = include_bytes!("../data/ja-readings.dic.zst");
-        let f = &JAPANESE_READINGS.files[0];
-        assert!(f.matches_read(dict));
-        let mut changed = dict.to_vec();
+        // Several 64 KB reads and a part of one, against a pin of these bytes.
+        let data: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let pin: &'static str = Box::leak(sha256::hex(&sha256::sha256(&data)).into_boxed_str());
+        let f = AddonFile { name: "big.bin", size: data.len() as u64, sha256: pin, url: None };
+        let data = &data[..];
+        assert!(f.matches_read(data));
+        let mut changed = data.to_vec();
         *changed.last_mut().unwrap() ^= 1;
         assert!(!f.matches_read(&changed[..]));
-        assert!(!f.matches_read(&dict[..dict.len() - 1]), "a byte short");
-        assert!(!f.matches_read(std::io::Read::chain(dict, &b"!"[..])), "a byte more");
+        assert!(!f.matches_read(&data[..data.len() - 1]), "a byte short");
+        assert!(!f.matches_read(std::io::Read::chain(data, &b"!"[..])), "a byte more");
         // A file that can't be read to its end isn't the file.
         struct Unplugged;
         impl std::io::Read for Unplugged {

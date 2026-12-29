@@ -472,7 +472,7 @@ pub fn fetch_for_selftest(addon: &'static Addon, dir: &Path) -> (bool, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use poni_core::addons::JAPANESE_READINGS;
+    use poni_core::addons::DOWNLOADER_WINDOWS;
 
     #[test]
     fn a_big_file_gets_more_time() {
@@ -483,8 +483,8 @@ mod tests {
 
     #[test]
     fn a_file_read_in_full_is_stamped_and_a_changed_one_is_caught() {
-        let file = JAPANESE_READINGS.files[1];
-        let bytes: &[u8] = include_bytes!("../../../../addons/ja/NOTICE.txt");
+        let file = DOWNLOADER_WINDOWS.files[3];
+        let bytes: &[u8] = include_bytes!("../../../../addons/downloader/NOTICE.txt");
         let dir = std::env::temp_dir().join(format!("poni-addon-stamp-{}", std::process::id()));
         let path = dir.join(file.name);
         fs::create_dir_all(&dir).unwrap();
@@ -513,7 +513,7 @@ mod tests {
         set_time(t);
         assert!(present(&path, &file, &stamp, &mut Vec::new()));
         // A line made for another pin matches nothing.
-        let other = AddonFile { sha256: JAPANESE_READINGS.files[0].sha256, ..file };
+        let other = AddonFile { sha256: DOWNLOADER_WINDOWS.files[0].sha256, ..file };
         assert!(!present(&path, &other, &stamp, &mut Vec::new()));
         let _ = fs::remove_dir_all(&dir);
     }

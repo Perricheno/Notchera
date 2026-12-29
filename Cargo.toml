@@ -21,12 +21,8 @@ codegen-units = 1
 strip = true
 
 # Libraries that run for moments and never in a frame, built for size instead
-# of speed (AGENTS.md, Keep it light): the Japanese dictionary's tokenizer and
-# unpacker, JSON and QR codes. The app's own code keeps opt-level 3.
-[profile.release.package.vibrato]
-opt-level = "s"
-[profile.release.package.ruzstd]
-opt-level = "s"
+# of speed (AGENTS.md, Keep it light): JSON and QR codes. The app's own code
+# keeps opt-level 3.
 [profile.release.package.serde_json]
 opt-level = "s"
 [profile.release.package.qrcodegen]

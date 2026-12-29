@@ -864,7 +864,7 @@ const EMBEDDED_FONTS: [&[u8]; 4] = [
 ];
 
 /// A font collection of the embedded fonts (needs Windows 10 1703+). Letters
-/// they lack (Japanese, Korean, emoji, ...) still come from the system fonts
+/// they lack (CJK, Korean, emoji, ...) still come from the system fonts
 /// through DirectWrite's fallback.
 fn load_embedded_fonts(dwrite: &IDWriteFactory) -> Result<IDWriteFontCollection> {
     unsafe {

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Removed:** Japanese readings (the add-on, and romaji under Japanese lyrics). Japanese lines show as they are written, and the files the add-on had downloaded are deleted. Pronunciation under Korean and Chinese lines stays.
+
 ## 0.1.1
 
 - **Mini notices** (Windows): the closed island widens for about two seconds to say what just happened: something was copied (text, a picture, a link or files), a screenshot was saved, a download finished, a USB drive was connected, the keyboard layout or Caps Lock changed, or, once you switch it on, an app was opened. Each has its own switch in Settings, Pop-ups. Never what was copied, only its kind, and nothing for what password managers mark as private. Quiet over full-screen apps, and on Windows 11 while Do not disturb is on.

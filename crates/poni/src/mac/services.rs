@@ -1,5 +1,5 @@
 //! The Mac's side of what the island asks the system for: what plays (from
-//! macOS's own now playing, or Music and Spotify themselves), lyrics, the add-ons (Japanese readings, and Prayer times'
+//! macOS's own now playing, or Music and Spotify themselves), lyrics, the add-ons (Prayer times'
 //! location and adzan), power, volume, system stats, the System page's
 //! readings, the clipboard, Shelf tiles, Phone drop, full-screen apps,
 //! start at login and the AI tab's keychain reads (one file each), plus a
@@ -36,15 +36,15 @@ pub mod media;
 mod mediaremote;
 #[path = "services/mic.rs"]
 pub mod mic;
-#[path = "services/romanize.rs"]
+#[path = "../services/romanize.rs"]
 pub mod romanize;
 #[path = "services/secret.rs"]
 pub mod secret;
 #[path = "services/smc.rs"]
 pub mod smc;
 // Lyrics (LRCLIB, and Apple Music's own with the person's token) are the
-// Windows app's code, shared as is: only its HTTP client, token store and
-// romaji readings above are the Mac's.
+// Windows app's code, shared as is: only its HTTP client and token store
+// above are the Mac's; the pronunciation lines are the Windows file.
 #[path = "../services/applemusic.rs"]
 pub mod applemusic;
 #[path = "../services/lyrics.rs"]
