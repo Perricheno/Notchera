@@ -2313,7 +2313,7 @@ impl Sight {
 fn picture_match(frame: &Frame, body: Rect, origin: (i32, i32), scale: f32, m: &Moment, rest: (f32, f32), shown: (f32, f32)) -> (usize, usize, u8) {
     // Where `pill::diorama::draw` puts it: the body's top middle, on whole pixels.
     let at = crate::pill::shape::snap(Rect::new(body.center().x - shown.0 / 2.0, body.y, shown.0, shown.1), scale);
-    let p = studio_diorama::render(m, &View { w: at.w, h: at.h, rest_w: rest.0, rest_h: rest.1, scale });
+    let p = studio_diorama::render(m, &View { w: at.w, h: at.h, rest_w: rest.0, rest_h: rest.1, aside: 0.0, scale });
     let (x0, y0) = ((at.x * scale).round() as i32 - origin.0, (at.y * scale).round() as i32 - origin.1);
     let (bw, bh) = (p.w as f32 / scale, p.h as f32 / scale);
     let r = bw.min(bh) / 2.0;
@@ -5310,7 +5310,7 @@ mod tests {
         // Under the pointer the pill reaches 2 DIPs up into its 8 DIP gap.
         let body = Rect::new(cx - shown.0 / 2.0, if shown.1 > rest.1 { 6.0 } else { 8.0 }, shown.0, shown.1);
         let at = crate::pill::shape::snap(body, scale);
-        let p = studio_diorama::render(m, &View { w: at.w, h: at.h, rest_w: rest.0, rest_h: rest.1, scale });
+        let p = studio_diorama::render(m, &View { w: at.w, h: at.h, rest_w: rest.0, rest_h: rest.1, aside: 0.0, scale });
         let (w, h) = (((body.right() + 20.0) * scale).ceil() as i32 - origin.0, ((body.bottom() + 20.0) * scale).ceil() as i32 - origin.1);
         let (x0, y0) = ((at.x * scale).round() as i32 - origin.0, (at.y * scale).round() as i32 - origin.1);
         let mut px = vec![0u8; (w * h * 4) as usize];

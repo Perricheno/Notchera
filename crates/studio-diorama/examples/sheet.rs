@@ -12,7 +12,7 @@ use studio_diorama::{render, width, Badge, Clock, Moment, View, H};
 
 fn save(dir: &str, name: &str, m: &Moment, scale: f32, lift: f32) {
     let w = width(m.clock, m.badge);
-    let p = render(m, &View { w: w + 2.0 * lift, h: H + 2.0 * lift, rest_w: w, rest_h: H, scale });
+    let p = render(m, &View { w: w + 2.0 * lift, h: H + 2.0 * lift, rest_w: w, rest_h: H, aside: 0.0, scale });
     let mut out = format!("P6\n{} {}\n255\n", p.w, p.h).into_bytes();
     for px in p.bgra.chunks(4) {
         out.extend_from_slice(&[px[2], px[1], px[0]]);

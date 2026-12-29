@@ -2088,7 +2088,7 @@ thread_local! {
 /// copy would smear its pixels and the time in its sky).
 fn diorama_picture(scale: f32) -> studio_diorama::Picture {
     let (w, h) = (DIORAMA_CARD_W, studio_diorama::H);
-    studio_diorama::render(&DIORAMA_MOMENT, &studio_diorama::View { w, h, rest_w: w, rest_h: h, scale })
+    studio_diorama::render(&DIORAMA_MOMENT, &studio_diorama::View { w, h, rest_w: w, rest_h: h, aside: 0.0, scale })
 }
 
 /// That picture as an image, painted once for a scale and kept. With it

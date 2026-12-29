@@ -433,6 +433,15 @@ pub fn widen(m: &Mode, st: &AppState, g: Geom) -> Geom {
     }
 }
 
+/// How much of Diorama's picture the counter and the marks beside it take,
+/// at the end away from the glass ball; 0 without the counter.
+pub fn on_picture_w(st: &AppState) -> f32 {
+    match place(&Mode::Idle, st) {
+        Some((Place::Picture, form)) if shows(&Mode::Idle, st) => 6.0 + crate::agent_mark::on_picture_w(st) + parts_w(&st.code.today, form) + 14.0 + 2.0,
+        _ => 0.0,
+    }
+}
+
 /// The strip's width in `m` now.
 fn taken(m: &Mode, st: &AppState) -> f32 {
     match place(m, st) {

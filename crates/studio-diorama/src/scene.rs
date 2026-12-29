@@ -1100,8 +1100,8 @@ pub(crate) fn darkness(m: &Moment) -> f32 {
 }
 
 /// The picture for a moment, `w` x `h` art pixels.
-pub(crate) fn paint(m: &Moment, w: i32, h: i32) -> Art {
-    let lay = Layout::new(w);
+pub(crate) fn paint(m: &Moment, w: i32, h: i32, aside: i32) -> Art {
+    let mut lay = Layout::new(w);
     let share = darkness(m);
     let mut art = if share <= 0.0 {
         paint_side(m, &lay, h, false)
@@ -1119,6 +1119,12 @@ pub(crate) fn paint(m: &Moment, w: i32, h: i32) -> Art {
         }
         day
     };
+    // By day the ball is at the left, and what lies over the picture at the right.
+    if share < 0.5 {
+        lay.mid1 = lay.mid1.min(w - aside);
+    } else {
+        lay.mid0 = lay.mid0.max(aside);
+    }
     if let Some(c) = m.clock.as_ref().filter(|_| lay.mid1 - lay.mid0 >= CLOCK_W + 2) {
         write_clock(&mut art, &lay, c, m.badge, share);
     }
@@ -1265,7 +1271,7 @@ mod tests {
         for hhmm in [1008, 2130] {
             let with = at(hhmm);
             let without = Moment { clock: None, ..with };
-            let (a, b) = (paint(&with, 100, 38), paint(&without, 100, 38));
+            let (a, b) = (paint(&with, 100, 38, 0), paint(&without, 100, 38, 0));
             let lay = Layout::new(100);
             let mut changed = 0;
             for y in 0..38 {
@@ -1282,7 +1288,7 @@ mod tests {
             assert!(changed > 100, "{hhmm}: {changed} pixels of clock");
         }
         // A pill too narrow for the clock leaves it out rather than cut it.
-        assert_eq!(paint(&at(1008), 80, 38).px, paint(&Moment { clock: None, ..at(1008) }, 80, 38).px);
+        assert_eq!(paint(&at(1008), 80, 38, 0).px, paint(&Moment { clock: None, ..at(1008) }, 80, 38, 0).px);
     }
 
     #[test]
@@ -1290,9 +1296,9 @@ mod tests {
         assert_eq!((night_share(0.0), night_share(0.12), night_share(0.5), night_share(0.88), night_share(1.0)), (0.0, 0.0, 0.5, 1.0, 1.0));
         // Halfway across, half the pixels are the night's.
         let m = at(1800);
-        let (day, night) = (paint(&Moment { lens: 0.0, ..m }, 100, 38), paint(&Moment { lens: 1.0, ..m }, 100, 38));
-        let mid = paint(&Moment { lens: 0.5, clock: None, ..m }, 100, 38);
-        let (day, night) = (Art { px: paint(&Moment { lens: 0.0, clock: None, ..m }, 100, 38).px, ..day }, Art { px: paint(&Moment { lens: 1.0, clock: None, ..m }, 100, 38).px, ..night });
+        let (day, night) = (paint(&Moment { lens: 0.0, ..m }, 100, 38, 0), paint(&Moment { lens: 1.0, ..m }, 100, 38, 0));
+        let mid = paint(&Moment { lens: 0.5, clock: None, ..m }, 100, 38, 0);
+        let (day, night) = (Art { px: paint(&Moment { lens: 0.0, clock: None, ..m }, 100, 38, 0).px, ..day }, Art { px: paint(&Moment { lens: 1.0, clock: None, ..m }, 100, 38, 0).px, ..night });
         let from_night = mid.px.iter().zip(&day.px).zip(&night.px).filter(|((p, d), n)| p != d && p == n).count();
         let from_day = mid.px.iter().zip(&day.px).zip(&night.px).filter(|((p, d), n)| p == d && p != n).count();
         assert!(mid.px.iter().zip(&day.px).zip(&night.px).all(|((p, d), n)| p == d || p == n));
