@@ -1,4 +1,4 @@
-//! Notices (`Mode::Notice`): a phone paired, money in, a prayer's time,
+//! Notices (`Mode::Notice`): a phone paired, money in,
 //! a focus session done: an icon disc, a title and a line, and an inline
 //! action pill.
 //!
@@ -116,7 +116,6 @@ fn inline_done(st: &AppState, n: &Notice, a: InlineAction) -> bool {
         InlineAction::StartFocus => st.pomodoro.is_active(),
         // The hidden text is in place once Show took it.
         InlineAction::ShowAmount => n.reveal.is_none(),
-        InlineAction::StopAdzan => !st.prayer.adzan,
         // Done once clicked: the app puts the check in the notice's icon.
         InlineAction::WhatsNew | InlineAction::AllowPhone | InlineAction::CopyShared => n.icon == Icon::Check,
         // Hide and Open take the notice away at once.

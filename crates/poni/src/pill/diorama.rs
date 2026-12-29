@@ -34,8 +34,8 @@
 //! a second more.
 //!
 //! The sun rises at six and sets at six, the house's own day, unless the
-//! Prayer times add-on has a place: then it rises and sets when it does
-//! there (terbit and maghrib).
+//! Sun & weather add-on has a place: then it rises and sets when it does
+//! there.
 
 use crate::gfx::{Image, ImageData};
 use crate::island::Geom;
@@ -151,7 +151,7 @@ thread_local! {
     static HELD: Cell<Option<Held>> = const { Cell::new(None) };
     /// Where it was left by hand, against the sun.
     static LEFT: Cell<Option<Left>> = const { Cell::new(None) };
-    /// The Prayer times place's sunrise and sunset, worked out once a
+    /// The weather place's sunrise and sunset, worked out once a
     /// quarter of an hour: the whole theme's look asks for them every frame.
     static SUN: Cell<Option<(SunKey, (f32, f32))>> = const { Cell::new(None) };
     /// Another theme has drawn since the picture last showed: when it shows
@@ -235,46 +235,44 @@ fn badge(st: &AppState) -> Option<Badge> {
     }
 }
 
-/// What the Prayer place's sun times were worked out for: the place, whose
-/// schedule it follows, the quarter of an hour and this computer's clock
-/// against UTC.
+/// What the weather place's sun times were worked out for: the place, the
+/// quarter of an hour and this computer's clock against UTC.
 #[derive(Clone, Copy, PartialEq)]
 struct SunKey {
     lat: u64,
     lng: u64,
-    follow: poni_core::settings::PrayerFollow,
     quarter: i64,
     ahead: i64,
 }
 
 /// When the sun rises and sets, in minutes of this computer's day: at the
-/// Prayer times add-on's place when it has one, else six to six.
+/// Sun & weather add-on's place when it has one, else six to six.
 fn sun(st: &AppState) -> (f32, f32) {
-    let Some(place) = st.prayer.place.as_ref().filter(|_| st.prayer_on()) else { return HOUSE_DAY };
+    let Some(place) = st.settings.weather.place.as_ref().filter(|_| st.weather_on()) else { return HOUSE_DAY };
     // This computer's clock against UTC, to the minute.
     let local = st.local.hour as i64 * 3600 + st.local.minute as i64 * 60 + st.local.second as i64;
     let ahead = (((local - st.unix.rem_euclid(86_400)) as f64 / 60.0).round() as i64 * 60 + 43_200).rem_euclid(86_400) - 43_200;
-    let key = SunKey { lat: place.lat.to_bits(), lng: place.lng.to_bits(), follow: st.settings.prayer.follow, quarter: st.prayer_now().div_euclid(900), ahead };
+    let key = SunKey { lat: place.lat.to_bits(), lng: place.lng.to_bits(), quarter: st.weather_now().div_euclid(900), ahead };
     if let Some((_, times)) = SUN.with(|s| s.get()).filter(|(k, _)| *k == key) {
         return times;
     }
-    let times = st.prayer_site().and_then(|site| sun_at(&site, st.prayer_now(), ahead)).unwrap_or(HOUSE_DAY);
+    let times = sun_at(place.lat, place.lng, st.weather_now(), ahead).unwrap_or(HOUSE_DAY);
     SUN.with(|s| s.set(Some((key, times))));
     times
 }
 
-/// Sunrise and sunset (the schedule's terbit and maghrib) at `site` on its
-/// own date at `now` (UTC seconds), as minutes of the day on a clock
-/// `ahead` seconds east of UTC: the place's sun on the clock the picture's
-/// time comes from. `None` where the day has no sunrise or sunset, or one
-/// the picture can't show (the sun up or down for less than two hours).
-fn sun_at(site: &poni_core::prayer::Site, now: i64, ahead: i64) -> Option<(f32, f32)> {
-    let t = poni_core::prayer::day_times(site, site.local_day(now))?;
+/// Sunrise and sunset at a place on this computer's date at `now` (UTC
+/// seconds), as minutes of the day on a clock `ahead` seconds east of UTC:
+/// the place's sun on the clock the picture's time comes from. `None` where
+/// the day has no sunrise or sunset, or one the picture can't show (the sun
+/// up or down for less than two hours).
+fn sun_at(lat: f64, lng: f64, now: i64, ahead: i64) -> Option<(f32, f32)> {
+    let start = (now + ahead).div_euclid(86_400) * 86_400 - ahead;
+    let day = poni_core::sky::day(lat, lng, start);
     let minute = |utc: i64| ((utc + ahead).div_euclid(60).rem_euclid(1440)) as f32;
-    let (rise, set) = (minute(t.terbit), minute(t.maghrib));
+    let (rise, set) = (minute(day.rise?), minute(day.set?));
     (set - rise >= 120.0 && set - rise <= 1320.0).then_some((rise, set))
 }
-
 /// The moment the pill shows, the ball where the time has it.
 fn moment(st: &AppState) -> Moment {
     let (sunrise, sunset) = sun(st);
@@ -564,22 +562,19 @@ mod tests {
     }
 
     #[test]
-    fn with_a_prayer_place_the_sun_keeps_its_hours_there() {
-        use poni_core::prayer::{Clock as Zone, Method, Site, KEMENAG_ISYA_ANGLE, KEMENAG_SUBUH_ANGLE};
+    fn with_a_weather_place_the_sun_keeps_its_hours_there() {
         // Jakarta on 10 November 2026, 12:00 WIB (05:00 UTC), on a
         // computer keeping WIB: up about 05:26, down about 17:49.
-        let jakarta = Site { lat: -6.2, lng: 106.816, clock: Zone::Fixed(420), h0: -1.0, subuh_angle: KEMENAG_SUBUH_ANGLE, isya_angle: KEMENAG_ISYA_ANGLE, method: Method::Kemenag, hanafi: false };
         let noon_utc = poni_core::datetime::days_from_civil(2026, 11, 10) * 86_400 + 5 * 3600;
-        let (rise, set) = sun_at(&jakarta, noon_utc, 7 * 3600).expect("Jakarta has a sunrise");
+        let (rise, set) = sun_at(-6.2, 106.8, noon_utc, 7 * 3600).expect("Jakarta has a sunrise");
         assert!((320.0..=335.0).contains(&rise), "sunrise at minute {rise}");
         assert!((1062.0..=1076.0).contains(&set), "sunset at minute {set}");
-        // The same place seen from a computer an hour ahead (WITA): an hour later on its clock.
-        let (rise_wita, set_wita) = sun_at(&jakarta, noon_utc, 8 * 3600).unwrap();
-        assert_eq!((rise_wita, set_wita), (rise + 60.0, set + 60.0));
+        // The same place seen from a computer an hour ahead: an hour later on its clock.
+        let (rise_wita, set_wita) = sun_at(-6.2, 106.8, noon_utc, 8 * 3600).unwrap();
+        assert!((rise_wita - rise - 60.0).abs() <= 1.0 && (set_wita - set - 60.0).abs() <= 1.0);
         // Without the add-on, the house's own day.
         assert_eq!(sun(&state(12, 0)), HOUSE_DAY);
     }
-
     #[test]
     fn the_badge_is_the_bolt_or_the_low_battery() {
         let mut st = state(10, 8);

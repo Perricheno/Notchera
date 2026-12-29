@@ -17,7 +17,7 @@ use crate::settings_host::{self, SettingsWindow};
 use crate::settings_window::Section;
 use crate::state::{
     AppState, FpsAccess, HudKind, InlineAction, Locate, LyricsState, LyricsStatus, Notice, NoticeAction, NotifyAccess, PhoneAsk,
-    PhoneDrop, PhoneTransfer, PrayerState, HELD_MAX_S, NOTICE_S,
+    PhoneDrop, PhoneTransfer, WeatherState, HELD_MAX_S, NOTICE_S,
 };
 use crate::tray::{self, Tray};
 use crate::ui::{wid, CursorKind, Hit, Input, KeyInput, MouseButton, Ui};
@@ -28,8 +28,7 @@ use poni_core::addons::Status as AddonStatus;
 use poni_core::frametime::{ambient_divisor, MotionStats};
 use poni_core::geom::{palette, Color, Point, Rect};
 use poni_core::phonedrop::{Event as PhoneEvent, QrMatrix};
-use poni_core::prayer::{Due, PlaceList, Prayer, PrayerMoment};
-use poni_core::settings::{IdleStyle, PrayerSound, Settings, Theme};
+use poni_core::settings::{IdleStyle, Settings, Theme, WeatherPlace};
 use poni_core::settings::MonitorChoice;
 use poni_core::store::{load_json, parse_json, save_json_atomic, LoadOutcome, Store};
 use std::cell::{Cell, RefCell};
@@ -418,8 +417,7 @@ pub struct App {
     services: Option<Services>,
     /// The Glass theme's screen copy, light/dark choice and glass.
     glass: crate::glass::Glass,
-    /// Prayer times' adzan, while it plays.
-    adzan: services::adzan::AdzanPlayer,
+
     /// Caffeine's reminder before last call: its minute and the day it showed.
     last_call: crate::last_call::Reminder,
     /// The self-test runs (for the whole run: `selftest` itself is taken out
@@ -703,7 +701,6 @@ impl App {
             rx,
             services: None,
             glass: crate::glass::Glass::new(services::apps_use_light_theme()),
-            adzan: Default::default(),
             last_call: Default::default(),
             in_selftest: selftest.is_some(),
             glass_moving: false,
@@ -797,6 +794,14 @@ impl App {
         }
         if !fake {
             self.services = Some(Services::start(&self.sink, self.hwnd, self.helper, &self.st.settings));
+            self.st.region = services::weather::region();
+            // Files of the add-on that Sun & weather replaced.
+            let old = paths::addons_dir().join(poni_core::settings::OLD_ADDON);
+            if old.is_dir() {
+                if let Err(e) = std::fs::remove_dir_all(&old) {
+                    pwarn!("weather: could not delete an old add-on's files ({e})");
+                }
+            }
             self.sync_top_watch();
             if self.st.settings.system_history_on() {
                 self.start_sysmon();
@@ -1271,10 +1276,7 @@ impl App {
                         // release can't click the pill a second time.
                         self.input.pressed_id = None;
                         self.run_inline_action(a);
-                    } else if self.input.pressed_id == Some(wid(activities::PRAYER_OK_ID)) {
-                        // The prayer countdown's OK, the same way.
-                        self.input.pressed_id = None;
-                        self.prayer_countdown_ok();
+
                     } else if self.input.pressed_id == Some(wid(pill::diorama::BALL_ID)) {
                         // Diorama's glass ball: in hand until the button comes
                         // up, sliding with the pointer; the island neither
@@ -1866,9 +1868,7 @@ impl App {
                     // pointer so the pill can be clicked (a click on the rest
                     // of the notice still opens its page). The dwell stays
                     // armed: the next movement restarts it.
-                } else if self.input.mouse.and_then(|p| self.hit_at(p)).is_some_and(|h| h.id == wid(activities::PRAYER_OK_ID)) {
-                    // So does the prayer countdown under a pointer resting on
-                    // its OK (resting on the rest of it still opens).
+
                 } else if self.input.mouse.and_then(|p| self.hit_at(p)).is_some_and(|h| h.id == wid(pill::diorama::BALL_ID)) {
                     // And Diorama's resting pill under a pointer resting on its
                     // glass ball, which is there to be slid.
@@ -2113,16 +2113,9 @@ impl App {
             }
         }
         self.st.pomodoro.cfg = self.st.settings.pomodoro.clone();
-        // Prayer times: off stops it at once; a new place, or following the location again.
-        let prayer_id = poni_core::addons::PRAYER_TIMES.id;
-        if before.addon_on(prayer_id) && !self.st.settings.addon_on(prayer_id) {
-            self.prayer_off();
-        }
-        if before.prayer.place != self.st.settings.prayer.place {
-            self.resolve_prayer_place();
-        }
-        if !before.prayer.follow_location && self.st.settings.prayer.follow_location && self.st.prayer_on() {
-            self.locate();
+        // Sun & weather: following the location again asks for it now.
+        if !before.weather.follow_location && self.st.settings.weather.follow_location {
+            self.st.weather.located_at = None;
         }
         // The Downloader: off stops its downloads before its tools are deleted.
         // Meeting recorder off: a recording stops and is saved.
@@ -2503,13 +2496,6 @@ impl App {
                 if self.st.settings.addon_on(id) || status == AddonStatus::Off {
                     self.st.addons.insert(id, status);
                 }
-                if id == poni_core::addons::PRAYER_TIMES.id {
-                    if status == AddonStatus::Ready && self.st.settings.addon_on(id) && self.st.prayer.places.is_none() {
-                        self.prayer_ready();
-                    } else if status == AddonStatus::Off {
-                        self.prayer_off();
-                    }
-                }
                 // Japanese readings arrived for the song that asked for them:
                 // read it again (its lyrics come from the cache).
                 if id == poni_core::addons::JAPANESE_READINGS.id && status == AddonStatus::Ready && self.st.lyrics.wants_ja_readings {
@@ -2539,11 +2525,16 @@ impl App {
                 self.request_frame();
             }
             AppEvent::Located(found) => self.on_located(found),
-            AppEvent::Cities { file, got } => pages::prayer::cities_came(&mut self.st, file, got),
+            AppEvent::Forecast { lat, lng, got } => self.on_forecast((lat, lng), got.map(|f| *f)),
+            AppEvent::Places { query, got } => {
+                if self.st.weather.picking {
+                    self.st.weather.found = Some((query, got));
+                }
+            }
+            AppEvent::PlaceName { lat, lng, city } => self.on_place_name((lat, lng), city),
             AppEvent::Notify(ev) => self.on_notify(ev),
             AppEvent::Mail(generation, report) => self.on_mail(generation, report),
             AppEvent::Usage(ev) => self.on_usage(ev),
-            AppEvent::AdzanEnded => self.adzan_ended(),
             AppEvent::Download { id, line } => self.download_line(id, line),
             AppEvent::DownloadEnded { id, ok } => self.download_ended(id, ok),
             AppEvent::Log(s) => pinfo!("{s}"),
@@ -3433,18 +3424,18 @@ impl App {
         if let Some(ended) = self.st.pomodoro.tick(now) {
             pages::focus::on_phase_ended(&mut self.st, ended);
         }
-        self.prayer_tick();
+        self.weather_tick();
         // Caffeine's reminder before last call waits for the island the same
-        // way, behind a prayer's notice, which doesn't wait. The self-test's
+        // way. The self-test's
         // clock jumps between pictures: it shows none.
         let here = !self.fullscreen_hidden && !self.locked && !self.display_off && !self.expanded && !peeks;
         if !self.in_selftest && self.last_call.tick(&mut self.st, here) {
             self.request_frame();
         }
         self.script_tick();
-        // Prayer times, System, AI usage or Downloader switched off: its tab is gone.
+        // Sun & weather, System, AI usage or Downloader switched off: its tab is gone.
         let gone = match self.st.page {
-            PageKind::Prayer => !self.st.prayer_on(),
+            PageKind::Weather => !self.st.weather_on(),
             PageKind::System => !self.st.system_on(),
             PageKind::Health => !self.st.health_on(),
             PageKind::Meeting => !self.st.meeting_on(),
@@ -3979,7 +3970,7 @@ impl App {
             consider(t);
         }
         if let Mode::Expanded(p) = self.mode {
-            // A page's own changes rest while nobody is at the PC (the Prayer
+            // A page's own changes rest while nobody is at the PC (the weather
             // page's countdown ticks every second); the lock and display
             // events ask for a frame, which picks them up again.
             let away = self.locked || self.display_off;
@@ -4100,10 +4091,6 @@ impl App {
             }
             return;
         }
-        if a == InlineAction::StopAdzan {
-            self.adzan.stop();
-            self.st.prayer.adzan = false;
-        }
         if a == InlineAction::Hide {
             // Gone at once, the way a notice leaves when its time is up.
             if let Some(n) = self.st.notice.as_mut() {
@@ -4140,7 +4127,7 @@ impl App {
         }
         match a {
             InlineAction::StartFocus => st.pomodoro.start(st.now),
-            InlineAction::ShowAmount | InlineAction::StopAdzan | InlineAction::Hide | InlineAction::WhatsNew | InlineAction::Open | InlineAction::AllowPhone | InlineAction::CopyShared => {}
+            InlineAction::ShowAmount | InlineAction::Hide | InlineAction::WhatsNew | InlineAction::Open | InlineAction::AllowPhone | InlineAction::CopyShared => {}
         }
         let until = st.now + INLINE_DONE_S;
         if let Some(n) = st.notice.as_mut() {
@@ -4150,184 +4137,161 @@ impl App {
         pinfo!("notice: inline action {a:?} done");
     }
 
-    // ------------------------------------------------------------ prayer times
+    // ------------------------------------------------------------ sun & weather
 
-    /// Prayer times' files are in place: read its places, settle the place,
-    /// and ask where the PC is when following the location.
-    fn prayer_ready(&mut self) {
-        let a = &poni_core::addons::PRAYER_TIMES;
-        let path = paths::addons_dir().join(a.id).join(a.tag).join("places.json");
-        match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| PlaceList::parse(&t)) {
-            Ok(list) => {
-                pinfo!("prayer: {} places", list.places.len());
-                self.st.prayer.places = Some(std::sync::Arc::new(list));
+    /// Each frame (and each minute): the kept forecast is read once, the PC's
+    /// location is asked every 3 hours while followed, the forecast fetched
+    /// every 30 minutes, and the pop-ups that were asked for shown. Fetching
+    /// happens only while the page is open, or for an option that needs it
+    /// while someone is at the PC.
+    fn weather_tick(&mut self) {
+        if !self.st.weather_on() {
+            if self.st.weather.cache_read {
+                self.st.weather = WeatherState::default();
             }
-            Err(e) => {
-                pwarn!("prayer: can't read the places ({e})");
-                return;
+            return;
+        }
+        // The self-test's scenes bring their own weather and go nowhere.
+        if self.selftest.is_some() {
+            return;
+        }
+        if !self.st.weather.cache_read {
+            self.st.weather.cache_read = true;
+            if let Some(c) = services::weather::load_cache() {
+                self.st.weather.forecast_for = Some((c.lat, c.lng));
+                self.st.weather.forecast = Some(c.forecast);
             }
         }
-        self.resolve_prayer_place();
-        if self.st.settings.prayer.follow_location {
+        let now = self.st.unix;
+        let page = self.expanded && self.st.page == PageKind::Weather;
+        let away = self.locked || self.display_off || self.st.power.saver;
+        let s = &self.st.settings.weather;
+        let needed = page || ((s.notify_rain || s.closed_temp) && !away);
+        if needed && s.follow_location && self.st.weather.located_at.is_none_or(|t| now - t >= 3 * 3600) {
             self.locate();
         }
+        let Some(place) = self.st.settings.weather.place.clone() else { return };
+        let at = (poni_core::weather::coarse(place.lat), poni_core::weather::coarse(place.lng));
+        let w = &self.st.weather;
+        let fetched = w.forecast.as_ref().filter(|_| w.forecast_for == Some(at)).map(|f| f.fetched_at);
+        if needed && !w.loading && now >= poni_core::weather::next_fetch_at(fetched, w.last_try, w.failures) {
+            self.st.weather.loading = true;
+            self.st.weather.last_try = Some(now);
+            services::weather::forecast(at.0, at.1, now, self.sink.clone());
+        }
+        self.weather_popups(now, &place);
     }
 
-    /// Prayer times switched off: nothing plays, nothing is kept.
-    fn prayer_off(&mut self) {
-        self.adzan.stop();
-        self.st.prayer = PrayerState::default();
-    }
-
-    /// The place the times are for: the chosen one, or until there is one,
-    /// the one the PC's time zone suggests. A place from the world list is
-    /// kept as it is once settled; at start it comes from the lines settings
-    /// keep of it (nothing online).
-    fn resolve_prayer_place(&mut self) {
-        let Some(list) = self.st.prayer.places.clone() else { return };
-        let chosen = match self.st.settings.prayer.place.as_deref() {
-            Some(id) if self.st.prayer.place.as_ref().is_some_and(|p| p.id == id) => self.st.prayer.place.clone(),
-            Some(id) => poni_core::prayer::find(&list, self.st.settings.prayer.world_place.as_deref(), id),
-            None => None,
-        };
-        let suggested = chosen.is_none();
-        let place = chosen.or_else(|| poni_core::prayer::suggested_place_id(self.utc_offset_min()).and_then(|id| list.find(id)).cloned());
-        let changed = place.as_ref().map(|p| &p.id) != self.st.prayer.place.as_ref().map(|p| &p.id);
-        self.st.prayer.place = place;
-        self.st.prayer.suggested = suggested;
-        if changed {
-            pinfo!("prayer: times for {}", self.st.prayer.place.as_ref().map_or("no place", |p| p.id.as_str()));
-            // A new place: prayer times that passed there don't ring now.
-            self.st.prayer.handled_until = Some(self.st.prayer_now());
+    /// "Sunset" as it happens, and rain or snow about to start. Both off
+    /// unless asked for.
+    fn weather_popups(&mut self, now: i64, place: &WeatherPlace) {
+        let offset = pages::weather::offset_s(&self.st);
+        if self.st.settings.weather.notify_sun {
+            let due = self.st.weather.sun_due;
+            if due.is_none_or(|(at, _)| now >= at) {
+                // A moment missed by much (asleep, locked) passes silently.
+                if let Some((at, Some(event))) = due.filter(|d| now - d.0 < 600) {
+                    let when = pages::weather::clock(&self.st, at, offset);
+                    let subtitle = format!("{when} \u{b7} {}", place.name);
+                    self.weather_notice(event.name(), subtitle);
+                }
+                self.st.weather.sun_due = Some(match poni_core::sky::next_event(place.lat, place.lng, now) {
+                    Some((event, at)) => (at, Some(event)),
+                    None => (now + poni_core::sky::DAY_S, None),
+                });
+            }
+        } else {
+            self.st.weather.sun_due = None;
+        }
+        if self.st.settings.weather.notify_rain && now >= self.st.weather.rain_quiet_until {
+            if let Some((fall, at)) = self.st.forecast().and_then(|f| f.starting(now)) {
+                let title = match fall {
+                    poni_core::weather::Fall::Rain => "Rain starting soon",
+                    poni_core::weather::Fall::Snow => "Snow starting soon",
+                };
+                let when = pages::weather::clock(&self.st, at, offset);
+                let subtitle = format!("Around {when} \u{b7} {}", place.name);
+                self.st.weather.rain_quiet_until = now + 3 * 3600;
+                self.weather_notice(title, subtitle);
+            }
         }
     }
 
-    /// The PC's UTC offset in minutes, from its clock.
-    fn utc_offset_min(&self) -> i32 {
-        let l = &self.st.local;
-        let local = poni_core::datetime::days_from_civil(l.year, l.month, l.day) * 86_400 + l.hour as i64 * 3600 + l.minute as i64 * 60 + l.second as i64;
-        (((local - self.st.unix) as f64 / 900.0).round() * 15.0) as i32
+    fn weather_notice(&mut self, title: &str, subtitle: String) {
+        self.st.notify(Icon::Sun, self.st.accent, title, subtitle, 12.0, Some(NoticeAction::OpenPage(PageKind::Weather)));
+        self.request_frame();
+    }
+
+    fn on_forecast(&mut self, at: (f64, f64), got: std::result::Result<poni_core::weather::Forecast, String>) {
+        if !self.st.weather_on() {
+            return;
+        }
+        self.st.weather.loading = false;
+        let Some(place) = self.st.settings.weather.place.clone() else { return };
+        // An answer for a place left in the meantime is dropped.
+        if at != (poni_core::weather::coarse(place.lat), poni_core::weather::coarse(place.lng)) {
+            return;
+        }
+        match got {
+            Ok(forecast) => {
+                self.st.weather.failures = 0;
+                let offset = Some(forecast.offset_s / 60);
+                let cached = services::weather::Cached { lat: at.0, lng: at.1, forecast };
+                services::weather::save_cache(&cached);
+                self.st.weather.forecast_for = Some(at);
+                self.st.weather.forecast = Some(cached.forecast);
+                if place.offset_min != offset {
+                    self.st.settings.weather.place = Some(WeatherPlace { offset_min: offset, ..place });
+                    self.st.cmd(Command::SaveSettings);
+                }
+            }
+            Err(_) => self.st.weather.failures = self.st.weather.failures.saturating_add(1),
+        }
     }
 
     /// Ask Windows where the PC is (the answer: `AppEvent::Located`).
     fn locate(&mut self) {
-        if self.st.prayer.locate == Locate::Asking || self.selftest.is_some() {
+        if self.st.weather.locate == Locate::Asking || self.selftest.is_some() {
             return;
         }
-        self.st.prayer.locate = Locate::Asking;
-        self.st.prayer.located_at = Some(self.st.unix);
+        self.st.weather.locate = Locate::Asking;
+        self.st.weather.located_at = Some(self.st.unix);
         services::location::locate(self.sink.clone());
     }
 
-    /// The nearest listed place becomes the place, while following the
-    /// location (`pages::prayer::located`). The point is never saved.
+    /// The location becomes the place, while following it. Only the rounded
+    /// point is kept; the nearest city's name is looked up for it.
     fn on_located(&mut self, found: services::location::Located) {
         use services::location::Located;
         match found {
-            Located::Denied => self.st.prayer.locate = Locate::Denied,
-            Located::Unknown => self.st.prayer.locate = Locate::Unknown,
-            // Kemenag's places, or the world's cities around it (looked up online).
-            Located::At(lat, lng) => pages::prayer::located(&mut self.st, lat, lng),
-        }
-    }
-
-    /// Each frame (and each minute): the prayer times that just came, and
-    /// asking where the PC is again every 3 hours while following it.
-    fn prayer_tick(&mut self) {
-        if !self.st.prayer_on() {
-            return;
-        }
-        if self.st.settings.prayer.follow_location && self.st.prayer.located_at.is_none_or(|t| self.st.unix - t >= 3 * 3600) {
-            self.locate();
-        }
-        let Some(site) = self.st.prayer_site() else { return };
-        let now = self.st.prayer_now();
-        let Some(from) = self.st.prayer.handled_until else {
-            self.st.prayer.handled_until = Some(now);
-            return;
-        };
-        if now <= from {
-            return;
-        }
-        self.st.prayer.handled_until = Some(now);
-        for m in poni_core::prayer::prayers_between(&site, from, now) {
-            match poni_core::prayer::due(m.at, now) {
-                Due::Ring => self.prayer_moment(m, true),
-                Due::Quiet => self.prayer_moment(m, false),
-                Due::Skip => {}
-            }
-        }
-    }
-
-    /// A prayer's time came: the island says so and plays the chosen sound.
-    /// Quiet when it's late (after a sleep) or a full-screen app hides the island.
-    fn prayer_moment(&mut self, m: PrayerMoment, ring: bool) {
-        let Some(site) = self.st.prayer_site() else { return };
-        let place = self.st.prayer.place.as_ref().map_or(String::new(), |p| p.label.clone());
-        let quiet = !ring || self.fullscreen_hidden;
-        let sound = if quiet { PrayerSound::Silent } else { self.st.settings.prayer.sound };
-        let mut adzan = false;
-        match sound {
-            // The recording isn't Subuh's adzan (no "ash-shalatu khairum minan naum"): Subuh gets the tone.
-            PrayerSound::Adzan if m.prayer != Prayer::Subuh => {
-                adzan = self.play_adzan();
-                if !adzan {
-                    self.st.cmd(Command::Play(crate::commands::Sound::Chime));
+            Located::Denied => self.st.weather.locate = Locate::Denied,
+            Located::Unknown => self.st.weather.locate = Locate::Unknown,
+            Located::At(lat, lng) => {
+                self.st.weather.locate = Locate::Found;
+                if !self.st.weather_on() || !self.st.settings.weather.follow_location {
+                    return;
+                }
+                let (lat, lng) = (poni_core::weather::coarse(lat), poni_core::weather::coarse(lng));
+                if self.st.settings.weather.place.as_ref().is_none_or(|p| (p.lat, p.lng) != (lat, lng)) {
+                    let name = pages::weather::MY_LOCATION.to_string();
+                    pages::weather::set_place(&mut self.st, WeatherPlace { name, region: String::new(), lat, lng, offset_min: None });
+                }
+                if self.st.settings.weather.place.as_ref().is_some_and(|p| p.name == pages::weather::MY_LOCATION) {
+                    services::weather::name_place(lat, lng, self.sink.clone());
                 }
             }
-            PrayerSound::Adzan | PrayerSound::Tone => self.st.cmd(Command::Play(crate::commands::Sound::Chime)),
-            PrayerSound::Silent => {}
-        }
-        let title = pages::prayer::moment_title(m.prayer);
-        let subtitle = format!("{} \u{b7} {place}", site.hhmm(m.at));
-        let secs = if adzan { 200.0 } else { 60.0 };
-        self.st.notify(Icon::Moon, self.st.accent, title, subtitle, secs, Some(NoticeAction::OpenPage(PageKind::Prayer)));
-        if adzan {
-            self.st.set_notice_inline(InlineAction::StopAdzan);
-        }
-        pinfo!("prayer: {} at {}{}", m.prayer.name(), site.hhmm(m.at), if quiet { ", quietly" } else { "" });
-    }
-
-    /// Start the adzan; music that plays pauses (and stays paused).
-    fn play_adzan(&mut self) -> bool {
-        let a = &poni_core::addons::PRAYER_TIMES;
-        let path = paths::addons_dir().join(a.id).join(a.tag).join("adzan.m4a");
-        match self.adzan.play(&path, &self.sink) {
-            Ok(()) => {
-                self.st.prayer.adzan = true;
-                if self.st.settings.prayer.pause_music && self.st.media.as_ref().is_some_and(|m| m.is_playing()) {
-                    self.st.media_cmd(MediaCmd::PlayPause);
-                }
-                true
-            }
-            Err(e) => {
-                pwarn!("prayer: the adzan didn't play ({e}); the tone instead");
-                false
-            }
         }
     }
 
-    /// OK on the countdown before a prayer: the closed island goes back to
-    /// what it would show (the song and its sung line) until the prayer's
-    /// time. Its moment still comes then: `prayer_tick` doesn't look at the
-    /// countdown.
-    fn prayer_countdown_ok(&mut self) {
-        self.refresh_time();
-        if let (Some(m), Some(site)) = (self.st.prayer_countdown_ok(), self.st.prayer_site()) {
-            pinfo!("prayer: countdown put away until {} at {}", m.prayer.name(), site.hhmm(m.at));
+    fn on_place_name(&mut self, at: (f64, f64), city: Option<poni_core::places::City>) {
+        let Some(city) = city else { return };
+        let Some(place) = self.st.settings.weather.place.as_mut() else { return };
+        if (place.lat, place.lng) == at && place.name == pages::weather::MY_LOCATION {
+            place.name = city.name;
+            place.region = city.region;
+            self.st.cmd(Command::SaveSettings);
         }
     }
-
-    fn adzan_ended(&mut self) {
-        self.adzan.stop();
-        self.st.prayer.adzan = false;
-        // The notice leaves soon after the adzan.
-        let soon = self.st.now + 4.0;
-        if let Some(n) = self.st.notice.as_mut().filter(|n| n.inline == Some(InlineAction::StopAdzan)) {
-            n.until = n.until.min(soon);
-        }
-    }
-
     fn set_page(&mut self, p: PageKind) {
         if p != self.st.page {
             self.st.page = p;
@@ -4468,10 +4432,10 @@ impl App {
                 }
                 Command::Phone(c) => self.phone_cmd(c),
                 Command::Usage(c) => self.usage_cmd(c),
-                // The self-test's pictures use the files it seeds (none from the website).
-                Command::GetCities(file) => {
+                // The self-test's pictures use the answers it seeds.
+                Command::SearchPlaces(query) => {
                     if self.selftest.is_none() {
-                        services::cities::fetch(file, self.sink.clone());
+                        services::weather::search(query, self.sink.clone());
                     }
                 }
                 Command::Download(c) => self.download_cmd(c),

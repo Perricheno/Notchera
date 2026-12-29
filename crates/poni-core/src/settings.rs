@@ -161,7 +161,7 @@ pub enum MonitorChoice {
 }
 
 /// Bumped when defaults change in a way existing files should pick up.
-pub const SETTINGS_VERSION: u32 = 5;
+pub const SETTINGS_VERSION: u32 = 6;
 
 fn version_zero() -> u32 {
     0
@@ -237,8 +237,12 @@ pub struct Settings {
     /// Add-ons switched on, by id (`poni_core::addons`). Ids this version
     /// doesn't know are kept, so a newer Poni's choices survive a save.
     pub addons: BTreeMap<String, bool>,
-    /// The Prayer times add-on's choices.
-    pub prayer: PrayerSettings,
+    /// The Sun & weather add-on's choices.
+    pub weather: WeatherSettings,
+    /// The choices of the page Sun & weather replaced, read once from an old
+    /// file (a city picked by hand comes over) and never written again.
+    #[serde(rename = "prayer", skip_serializing)]
+    pub old_prayer: Option<serde_json::Value>,
     /// The Caffeine add-on's choices: bedtime, half-life, the limits, the reminder.
     pub caffeine: crate::caffeine::Prefs,
     /// Show over games: while a full-screen app is in front, the island
@@ -308,74 +312,74 @@ impl RecordSettings {
     }
 }
 
-/// What plays when a prayer's time comes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PrayerSound {
-    /// The adzan recording (Subuh plays the tone: the recording isn't Subuh's adzan).
-    Adzan,
-    /// A short system tone.
-    #[default]
-    Tone,
-    Silent,
-}
-
-/// Whose prayer times and Hijri dates the add-on follows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PrayerFollow {
-    /// Kemenag RI: its times, and the government's Hijri calendar (MABIMS, isbat).
-    #[default]
-    Kemenag,
-    /// Muhammadiyah: Majelis Tarjih's times (Subuh at 18°) for Indonesian
-    /// places, and the Kalender Hijriah Global Tunggal (KHGT) everywhere.
-    Muhammadiyah,
-}
-
-impl PrayerFollow {
-    pub fn calendar(self) -> crate::hijri::Calendar {
-        match self {
-            PrayerFollow::Kemenag => crate::hijri::Calendar::Kemenag,
-            PrayerFollow::Muhammadiyah => crate::hijri::Calendar::Khgt,
-        }
-    }
-}
-
+/// The place the weather is for.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct PrayerSettings {
-    /// The place the times are for: its id in the add-on's place list, or
-    /// "w:lat,lng" for a city abroad. None until one is found or picked.
-    pub place: Option<String>,
-    /// That city abroad as its own few lines (`prayer::World::excerpt`): its
-    /// name, country, point and clock, so its times need nothing online.
-    pub world_place: Option<String>,
-    /// Let Windows' location pick the nearest place, and pick again when the
-    /// PC moves. Picking a place by hand turns this off.
-    pub follow_location: bool,
-    pub sound: PrayerSound,
-    /// Minutes before each prayer the island counts down (0 = no countdown).
-    pub remind_before_min: u32,
-    /// Pause music that is playing when the adzan starts (it stays paused).
-    pub pause_music: bool,
-    /// Kemenag's times and calendar, or Muhammadiyah's.
-    pub follow: PrayerFollow,
+pub struct WeatherPlace {
+    pub name: String,
+    /// "England, United Kingdom".
+    #[serde(default)]
+    pub region: String,
+    pub lat: f64,
+    pub lng: f64,
+    /// Its clock, minutes east of UTC, as the last forecast said. None until
+    /// one came: the PC's own is used.
+    #[serde(default)]
+    pub offset_min: Option<i32>,
 }
 
-impl Default for PrayerSettings {
-    fn default() -> Self {
-        Self {
-            place: None,
-            world_place: None,
-            follow_location: true,
-            sound: PrayerSound::Tone,
-            remind_before_min: 10,
-            pause_music: true,
-            follow: PrayerFollow::Kemenag,
-        }
+impl WeatherPlace {
+    fn sane(&self) -> bool {
+        (-90.0..=90.0).contains(&self.lat) && (-180.0..=180.0).contains(&self.lng)
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WeatherSettings {
+    /// None until one is picked or the location is found.
+    pub place: Option<WeatherPlace>,
+    /// Ask Windows where the PC is, and again when it moves. Off until the
+    /// person presses Use my location; picking a place turns it off.
+    pub follow_location: bool,
+    /// None: what the PC's region reads.
+    pub temp: Option<crate::weather::TempUnit>,
+    pub wind: Option<crate::weather::WindUnit>,
+    /// Pop-ups, both off until asked for.
+    pub notify_rain: bool,
+    pub notify_sun: bool,
+    /// The temperature on the closed island.
+    pub closed_temp: bool,
+}
+
+impl WeatherSettings {
+    /// The units to show in a country (its two-letter code).
+    pub fn units(&self, region: &str) -> crate::weather::Units {
+        let d = crate::weather::Units::for_region(region);
+        crate::weather::Units { temp: self.temp.unwrap_or(d.temp), wind: self.wind.unwrap_or(d.wind) }
+    }
+}
+
+/// The add-on and tab Sun & weather replaced.
+pub const OLD_ADDON: &str = "sholat";
+pub const OLD_TAB: &str = "prayer";
+
+/// A city picked by hand in the old settings: kept there as its own few
+/// lines, the last of them `P name key country region lat lng zone`.
+fn old_place(old: &serde_json::Value) -> Option<WeatherPlace> {
+    if old.get("follow_location")?.as_bool()? {
+        return None;
+    }
+    let line = old.get("world_place")?.as_str()?.lines().find(|l| l.starts_with("P\t"))?;
+    let f: Vec<&str> = line.split('\t').collect();
+    let place = WeatherPlace {
+        name: crate::weather::openmeteo::clean(f.get(1)?),
+        region: crate::weather::openmeteo::clean(f.get(4)?),
+        lat: f.get(5)?.parse().ok()?,
+        lng: f.get(6)?.parse().ok()?,
+        offset_min: None,
+    };
+    (place.sane() && !place.name.is_empty()).then_some(place)
+}
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -412,7 +416,8 @@ impl Default for Settings {
             pomodoro: PomodoroConfig::default(),
             system_history: true,
             addons: BTreeMap::new(),
-            prayer: PrayerSettings::default(),
+            weather: WeatherSettings::default(),
+            old_prayer: None,
             caffeine: crate::caffeine::Prefs::default(),
             game_stats: false,
             game_peek: false,
@@ -533,8 +538,25 @@ impl Settings {
         if self.settings_version < 5 && self.addons.get("notifications") == Some(&false) && !self.hidden_tabs.iter().any(|k| k == "notifications") {
             self.hidden_tabs.push("notifications".into());
         }
-        self.settings_version = self.settings_version.max(SETTINGS_VERSION);
-        // Step aside is no longer offered: the island stays over maximized windows.
+        // v6: Sun & weather took over the Prayer page: whoever had it on gets
+        // the new page in its place, with a city picked by hand; a followed
+        // location is asked for again, and the old choices are dropped.
+        if self.addons.remove(OLD_ADDON) == Some(true) && !self.addons.contains_key(crate::addons::WEATHER.id) {
+            self.set_addon(crate::addons::WEATHER.id, true);
+        }
+        let new_key = crate::addons::WEATHER.id;
+        for k in self.tab_order.iter_mut().chain(&mut self.hidden_tabs).chain([&mut self.start_page]) {
+            if k == OLD_TAB {
+                *k = new_key.into();
+            }
+        }
+        if let Some(old) = self.old_prayer.take() {
+            if self.weather.place.is_none() {
+                self.weather.place = old_place(&old);
+            }
+        }
+        self.weather.place = self.weather.place.take().filter(WeatherPlace::sane);
+        self.settings_version = self.settings_version.max(SETTINGS_VERSION);        // Step aside is no longer offered: the island stays over maximized windows.
         self.step_aside = false;
         // Show over games needs the island on top of full-screen apps.
         if self.game_stats {
@@ -554,7 +576,6 @@ impl Settings {
         p.short_break_min = p.short_break_min.clamp(1, 60);
         p.long_break_min = p.long_break_min.clamp(1, 120);
         p.long_every = p.long_every.min(12);
-        self.prayer.remind_before_min = self.prayer.remind_before_min.min(60);
         self
     }
 }
@@ -574,12 +595,12 @@ mod tests {
     #[test]
     fn addons_are_off_until_switched_on_and_unknown_ones_survive() {
         let mut s = Settings::default();
-        assert!(!s.addon_on("sholat"));
-        s.set_addon("sholat", true);
-        assert!(s.addon_on("sholat"));
+        assert!(!s.addon_on("ja"));
+        s.set_addon("ja", true);
+        assert!(s.addon_on("ja"));
         // A newer Poni's add-on stays in the file when this one saves it.
-        let s: Settings = serde_json::from_str(r#"{"addons":{"sholat":true,"future":true}}"#).unwrap();
-        assert!(s.addon_on("sholat"));
+        let s: Settings = serde_json::from_str(r#"{"addons":{"ja":true,"future":true}}"#).unwrap();
+        assert!(s.addon_on("ja"));
         let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert!(back.addon_on("future"));
         // Files from before add-ons have none on.
@@ -602,19 +623,31 @@ mod tests {
     }
 
     #[test]
-    fn prayer_defaults_follow_location_with_a_tone_ten_minutes_before() {
-        let p = Settings::default().prayer;
-        assert_eq!((p.place, p.follow_location, p.sound, p.remind_before_min, p.pause_music), (None, true, PrayerSound::Tone, 10, true));
-        let s: Settings = serde_json::from_str(r#"{"prayer":{"place":"jakarta","sound":"adzan","remind_before_min":600}}"#).unwrap();
-        let s = s.sanitized();
-        assert_eq!((s.prayer.place.as_deref(), s.prayer.sound, s.prayer.remind_before_min), (Some("jakarta"), PrayerSound::Adzan, 60));
-        assert!(s.prayer.follow_location);
-        assert_eq!(s.prayer.follow, PrayerFollow::Kemenag, "settings from before the choice follow Kemenag");
-        let m: Settings = serde_json::from_str(r#"{"prayer":{"follow":"muhammadiyah"}}"#).unwrap();
-        assert_eq!(m.prayer.follow, PrayerFollow::Muhammadiyah);
-        assert!(serde_json::to_string(&m).unwrap().contains(r#""follow":"muhammadiyah""#));
+    fn the_prayer_page_becomes_sun_and_weather() {
+        // An old file with everything the old page saved, a city picked by hand.
+        let old = r#"{"settings_version":5,"addons":{"sholat":true,"system":true},"tab_order":["prayer","media"],"start_page":"prayer",
+            "prayer":{"place":"w:55.952,-3.196","world_place":"Z\t0\t0\t\nC\tGB\tUnited Kingdom\tmwl\ts\nP\tEdinburgh\t\tGB\tScotland\t55.952\t-3.196\t0\n",
+            "follow_location":false,"sound":"adzan","remind_before_min":10,"follow":"kemenag"}}"#;
+        let s = serde_json::from_str::<Settings>(old).unwrap().sanitized();
+        assert!(s.addon_on("weather") && s.addon_on("system") && !s.addons.contains_key("sholat"));
+        assert_eq!((s.tab_order.clone(), s.start_page.as_str()), (vec!["weather".to_string(), "media".to_string()], "weather"));
+        let place = s.weather.place.clone().unwrap();
+        assert_eq!((place.name.as_str(), place.region.as_str(), place.lat, place.lng), ("Edinburgh", "Scotland", 55.952, -3.196));
+        assert!(!s.weather.follow_location && !s.weather.notify_rain && !s.weather.notify_sun && !s.weather.closed_temp);
+        // Nothing of the old page is written again.
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(!json.contains("prayer") && !json.contains("sholat"), "{json}");
+        assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), s);
+        // A followed location isn't carried to a new service: the page asks.
+        let followed = r#"{"settings_version":5,"addons":{"sholat":true},"prayer":{"place":"astana","follow_location":true}}"#;
+        let s = serde_json::from_str::<Settings>(followed).unwrap().sanitized();
+        assert!(s.addon_on("weather") && s.weather.place.is_none() && !s.weather.follow_location);
+        // One switched off stays off, and odd leftovers still load.
+        for file in [r#"{"addons":{"sholat":false},"prayer":{"world_place":7}}"#, r#"{"prayer":"nonsense"}"#, "{}"] {
+            let s = serde_json::from_str::<Settings>(file).unwrap().sanitized();
+            assert!(!s.addon_on("weather") && s.weather == WeatherSettings::default(), "{file}");
+        }
     }
-
     #[test]
     fn theme_defaults_to_classic() {
         // Files written before themes existed keep the black island.
@@ -852,9 +885,9 @@ mod tests {
     fn notifications_switched_off_as_an_add_on_stays_off() {
         // Until 0.2.24 Notifications was an add-on, off by default. One switched
         // off by hand stays off, as a hidden tab.
-        let s = serde_json::from_str::<Settings>(r#"{"settings_version":4,"addons":{"notifications":false,"sholat":true}}"#).unwrap().sanitized();
+        let s = serde_json::from_str::<Settings>(r#"{"settings_version":4,"addons":{"notifications":false,"ja":true}}"#).unwrap().sanitized();
         assert_eq!(s.hidden_tabs, ["notifications"]);
-        assert!(s.addon_on("sholat"));
+        assert!(s.addon_on("ja"));
         // Switched on, or never touched: on, like everyone's now.
         for file in [r#"{"settings_version":4,"addons":{"notifications":true}}"#, r#"{"settings_version":4}"#] {
             let s = serde_json::from_str::<Settings>(file).unwrap().sanitized();

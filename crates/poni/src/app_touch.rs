@@ -295,8 +295,7 @@ impl App {
                 menu(deferred);
             } else if let Some(a) = inline {
                 self.run_inline_action(a);
-            } else if hit == Some(wid(activities::PRAYER_OK_ID)) {
-                self.prayer_countdown_ok();
+
             } else {
                 self.open_from_press();
             }

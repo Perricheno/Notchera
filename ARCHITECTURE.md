@@ -11,7 +11,7 @@ the `PONI_` prefix. The binary is `notchera.exe`.
 
 | Crate | What |
 |---|---|
-| `crates/poni-core` | Pure logic and models: geometry and colour, springs, lyrics parsing, romaji, Pomodoro, tasks, shelf, screen time, settings, the JSON store, the phone drop web server, add-ons with their sizes and SHA-256, prayer times. No OS calls beyond `std` file and socket I/O, so its tests run on any system. |
+| `crates/poni-core` | Pure logic and models: geometry and colour, springs, lyrics parsing, romaji, Pomodoro, tasks, shelf, screen time, settings, the JSON store, the phone drop web server, add-ons with their sizes and SHA-256, the sun and moon, the weather and its provider. No OS calls beyond `std` file and socket I/O, so its tests run on any system. |
 | `crates/studio-usage` | The AI usage readers, one per service behind one contract. Pure. |
 | `crates/studio-diorama` | The Diorama theme's pixel-art picture. Pure, no dependencies. |
 | `crates/poni` | The app: Win32, Direct2D and WinRT through the `windows` crate. A Mac port lives in `src/mac/`; releases are Windows only. |
@@ -110,5 +110,5 @@ cargo wcheck / cargo wbuild                                 # Windows build from
 ```
 
 `tools/make_ja_dict.py` rebuilds the Japanese reading dictionary,
-`tools/make_world_places.py` the prayer picker's city files (`site/places/`),
+`tools/make_world_places.py` the city files that name a location (`site/places/`),
 `tools/make_notices.py` the third-party notices.

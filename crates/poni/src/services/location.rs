@@ -1,10 +1,10 @@
-//! Where the PC is, for the Prayer times add-on: Windows' own location
+//! Where the PC is, for the Sun & weather add-on: Windows' own location
 //! service (`Windows.Devices.Geolocation`), asked on a short-lived worker
 //! thread. Windows decides how (Wi-Fi, GPS where there is one) and whether
 //! Notchera may ask (Settings › Privacy & security › Location).
 //!
-//! The point only picks the nearest place in the add-on's list (the app
-//! does that as soon as it arrives); it is never stored or sent anywhere.
+//! The app rounds the point to about 10 km as soon as it arrives; only that
+//! is kept, and sent for the forecast (services::weather).
 
 use crate::events::{AppEvent, EventSink};
 use crate::services::http::MtaGuard;

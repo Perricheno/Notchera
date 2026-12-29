@@ -166,9 +166,8 @@ pub enum Command {
     /// Show over games: ask Windows once for the right to read frames.
     AllowFps,
     Phone(PhoneCmd),
-    /// Get one of Prayer times' online city files ("ed", "near/55_-5"; the
-    /// answer: `AppEvent::Cities`).
-    GetCities(String),
+    /// Search for a place by name (the answer: `AppEvent::Places`).
+    SearchPlaces(String),
     /// Notifications.
     Notify(NotifyCmd),
     /// The mail account and one-time codes.

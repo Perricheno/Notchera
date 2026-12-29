@@ -11,7 +11,6 @@ use crate::gfx::{Canvas, TextStyle, Weight};
 use crate::island::Geom;
 use crate::state::AppState;
 use crate::ui::Ui;
-use poni_core::datetime::fmt_clock;
 use poni_core::geom::{palette, Color, Rect};
 use poni_core::settings::IdleStyle;
 use poni_core::svgpath::Seg;
@@ -101,16 +100,16 @@ fn battery_state(st: &AppState) -> Option<(u8, bool)> {
 fn clock_width(st: &AppState) -> f32 {
     let h24 = st.settings.use_24h;
     if battery_state(st).is_none() {
-        return if h24 { CLOCK_W } else { CLOCK_12H_W };
+        return if h24 { CLOCK_W } else { CLOCK_12H_W } + st.idle_temperature_w();
     }
     let time = if h24 { TIME_SLOT } else { TIME_12H_SLOT };
-    (SIDE + time + MID_GAP + PCT_SLOT + PCT_GAP + BATTERY_W + SIDE).round()
+    (SIDE + time + st.idle_temperature_w() + MID_GAP + PCT_SLOT + PCT_GAP + BATTERY_W + SIDE).round()
 }
 
 /// "13:27" at the left end, "99%" and the battery at the right one (ref2).
 /// Without a battery the time sits alone in the middle.
 fn draw_clock(ui: &mut Ui, st: &AppState, body: Rect) {
-    let time = fmt_clock(&st.local, st.settings.use_24h);
+    let time = st.idle_clock();
     let ts = TextStyle::headline().tabular().color(Color::white(1.0));
     let Some((percent, charging)) = battery_state(st) else {
         ui.c.text(&time, body, &ts.center());

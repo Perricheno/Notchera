@@ -40,10 +40,7 @@
 //! their own times), whenever CI runs it; PONI_SELFTEST_DIORAMA=night holds
 //! them at 21:30 instead: every scene in the night look.
 //!
-//! PONI_SELFTEST_PRAYER_AT=HH:MM shows the Prayer page at that time of the
-//! day (the other Prayer scenes stay 8 minutes before Ashar).
-//!
-//! PONI_SELFTEST_ADDONS=download also downloads the Prayer times add-on's
+//! PONI_SELFTEST_ADDONS=download also downloads the add-ons'
 //! files from their release while the scenes run and checks each one
 //! (`addon-download`; Windows CI only, it needs github.com).
 
@@ -59,22 +56,23 @@ use crate::pages::{self, PageKind};
 use crate::paths;
 use crate::png;
 use crate::state::{
-    AppState, CityFile, FpsAccess, GameState, Hud, HudKind, InlineAction, Locate, LyricsState, LyricsStatus, MediaSession, Notice, NoticeAction,
-    PhoneAsk, PhoneDrop, PhoneTransfer, PowerState, PrayerState, SysStats, VolumeState,
+    AppState, FpsAccess, GameState, Hud, HudKind, LyricsState, LyricsStatus, MediaSession, Notice, NoticeAction,
+    PhoneAsk, PhoneDrop, PhoneTransfer, PowerState, SysStats, VolumeState,
 };
 use crate::ui::{wid, wid_n};
-use poni_core::addons::{Status as AddonStatus, AI_USAGE, CAFFEINE, DOWNLOADER, HEALTH, JAPANESE_READINGS, MEETING_NOTES, PRAYER_TIMES, SCRIPT_READER, SYSTEM};
+use poni_core::addons::{Status as AddonStatus, AI_USAGE, CAFFEINE, DOWNLOADER, HEALTH, JAPANESE_READINGS, MEETING_NOTES, SCRIPT_READER, SYSTEM, WEATHER};
 use poni_core::notifications::NotificationSettings;
 use poni_core::datetime::{days_from_civil, LocalDateTime};
 use poni_core::geom::{palette, Color, Point, Rect};
 use poni_core::health::{HealthDay, HealthSnapshot, HealthSource};
 use poni_core::lrc::{parse_lrc, Lyrics};
 use poni_core::phonedrop::QrMatrix;
-use poni_core::prayer::{PlaceList, World};
 use poni_core::pomodoro::{Phase as PomoPhase, RunState};
 use poni_core::power::{PowerReading, PsuReading, Rail};
-use poni_core::settings::{IdleStyle, PrayerFollow, Theme};
+use poni_core::settings::{IdleStyle, Theme, WeatherPlace, WeatherSettings};
 use poni_core::shelf::ShelfItem;
+use poni_core::weather::openmeteo::Found;
+use poni_core::weather::{Current, Daily, Forecast, Hour};
 use poni_core::frames::FrameRate;
 use poni_core::sysmon::{
     AppUse, BatteryReading, CoreKind, CoreLoad, CpuReading, DiskActivity, Drive, GpuReading, MemoryReading, Module, Monitor, NetReading, Reading,
@@ -839,90 +837,107 @@ fn seed_ai(st: &mut AppState, scene: Scene, now: f64) {
     }
 }
 
-/// Prayer times for its scenes: on, in Kota Jakarta (Edinburgh, picked by
-/// hand, for `PrayerWorld`), its clock 8 minutes before today's Ashar (the
-/// real lists arrive with the add-on's download; these few places are
-/// copied from them).
-fn seed_prayer(st: &mut AppState, scene: Scene, until: f64) {
+/// Sun & weather for its scenes: on, at a made-up reading of a public city,
+/// on a clock moved to the scene's own moment.
+fn seed_weather(st: &mut AppState, scene: Scene) {
     let on = matches!(
         scene,
-        Scene::Page(PageKind::Prayer)
-            | Scene::PrayerPicker
-            | Scene::PrayerCountdown
-            | Scene::PrayerNotice
-            | Scene::PrayerPickerWorld
-            | Scene::PrayerWorld
-            | Scene::PrayerOk
-            | Scene::PrayerMuhammadiyah
-            | Scene::PrayerPickerFollow
+        Scene::Page(PageKind::Weather)
+            | Scene::WeatherNight
+            | Scene::WeatherSnow
+            | Scene::WeatherRain
+            | Scene::WeatherNoPlace
+            | Scene::WeatherOffline
+            | Scene::WeatherPolar
+            | Scene::WeatherPicker
+            | Scene::WeatherIdle
     );
+    st.weather = Default::default();
+    st.settings.weather = WeatherSettings::default();
+    st.region.clear();
     if !on {
-        st.prayer = PrayerState::default();
+        // The Add-ons page's scenes say how it stands.
+        if scene.page() != Some(PageKind::Addons) {
+            st.addons.insert(WEATHER.id, AddonStatus::Off);
+        }
         return;
     }
-    st.addons.insert(PRAYER_TIMES.id, AddonStatus::Ready);
-    if st.prayer.places.is_none() {
-        let list = PlaceList::parse(SAMPLE_PLACES).expect("sample places");
-        st.prayer.places = Some(std::sync::Arc::new(list));
+    st.addons.insert(WEATHER.id, AddonStatus::Ready);
+    if scene == Scene::WeatherNoPlace {
+        return;
     }
-    let world = World::parse(poni_core::prayer::world::SAMPLE.into()).expect("sample world places");
-    let list = st.prayer.places.clone().expect("places");
-    st.prayer.place = if scene == Scene::PrayerWorld { world.place(0) } else { list.find("jakarta").cloned() };
-    st.settings.prayer.world_place = st.prayer.place.as_ref().and_then(|p| p.world_lines.clone());
-    // The website's "ed" file, as if it had come.
-    st.prayer.cities = [("ed".to_string(), CityFile::Here(std::sync::Arc::new(world)))].into();
-    st.prayer.found = None;
-    st.settings.prayer.follow_location = scene != Scene::PrayerWorld;
-    st.prayer.suggested = false;
-    st.prayer.locate = Locate::Found { km: 2.0 };
-    st.prayer.located_at = Some(st.unix);
-    st.settings.prayer.follow = if scene == Scene::PrayerMuhammadiyah { PrayerFollow::Muhammadiyah } else { PrayerFollow::Kemenag };
-    st.prayer.picking = matches!(scene, Scene::PrayerPicker | Scene::PrayerPickerWorld | Scene::PrayerPickerFollow);
-    st.prayer.query = match scene {
-        Scene::PrayerPicker => "band".into(),
-        Scene::PrayerPickerWorld => "edin".into(),
-        _ => String::new(),
+    let at = |y: i32, mo: u8, d: u8, h: i64, m: i64, offset: i64| days_from_civil(y, mo, d) * 86_400 + h * 3600 + m * 60 - offset;
+    // Name, region, latitude, longitude, the place's offset, its moment, the
+    // weather code, the temperature.
+    let (name, region, lat, lng, off, now, code, temp) = match scene {
+        Scene::WeatherNight => ("Astana", "Kazakhstan", 51.1, 71.4, 18_000, at(2026, 12, 29, 23, 40, 18_000), 0, -21.0),
+        Scene::WeatherSnow => ("Astana", "Kazakhstan", 51.1, 71.4, 18_000, at(2026, 12, 29, 11, 0, 18_000), 73, -12.0),
+        Scene::WeatherRain => ("London", "England", 51.5, -0.1, 3600, at(2027, 4, 14, 18, 55, 3600), 63, 11.0),
+        Scene::WeatherPolar => ("Troms\u{f8}", "Norway", 69.6, 19.0, 3600, at(2026, 12, 29, 12, 0, 3600), 3, -4.0),
+        _ => ("London", "England", 51.5, -0.1, 3600, at(2027, 6, 15, 14, 30, 3600), 1, 23.0),
     };
-    let site = st.prayer_site().expect("the place's site");
-    let today = site.local_day(st.unix);
-    let ashar = poni_core::prayer::day_times(&site, today).expect("today's times").ashar;
-    // PONI_SELFTEST_PRAYER_AT=HH:MM: the Prayer page at that time of
-    // Jakarta's day instead (pictures of the night side: the moon on the arc).
-    let at = std::env::var("PONI_SELFTEST_PRAYER_AT").ok().filter(|_| scene == Scene::Page(PageKind::Prayer)).and_then(|v| {
-        let (h, m) = v.trim().split_once(':')?;
-        Some(h.parse::<i64>().ok()? * 3600 + m.parse::<i64>().ok()? * 60)
-    });
-    st.prayer.clock_shift = match at {
-        Some(secs) => site.midnight(today) + secs - st.unix,
-        None => ashar - 8 * 60 - st.unix,
-    };
-    st.prayer.handled_until = Some(st.prayer_now());
-    st.prayer.adzan = scene == Scene::PrayerNotice;
-    if scene == Scene::PrayerNotice {
-        let place = st.prayer.place.as_ref().map_or(String::new(), |p| p.label.clone());
-        st.notice = Some(Notice {
-            icon: Icon::Moon,
-            color: st.accent,
-            title: crate::pages::prayer::moment_title(poni_core::prayer::Prayer::Ashar),
-            title_dim: String::new(),
-            subtitle: format!("{} \u{b7} {place}", site.hhmm(ashar)),
-            until,
-            action: Some(NoticeAction::OpenPage(PageKind::Prayer)),
-            inline: Some(InlineAction::StopAdzan),
-            reveal: None,
-        });
+    st.region = if off == 18_000 { "KZ".into() } else { "GB".into() };
+    st.weather.clock_shift = now - st.unix;
+    st.settings.weather.place = Some(WeatherPlace { name: name.into(), region: region.into(), lat, lng, offset_min: Some((off / 60) as i32) });
+    st.settings.weather.closed_temp = scene == Scene::WeatherIdle;
+    st.weather.picking = scene == Scene::WeatherPicker;
+    if st.weather.picking {
+        st.weather.query = "Lond".into();
+        st.weather.typed = (st.weather.query.clone(), 0.0);
+        st.weather.asked = st.weather.query.clone();
+        let found = |name: &str, region: &str| Found { name: name.into(), region: region.into(), lat: 0.0, lng: 0.0 };
+        let list = vec![
+            found("London", "England, United Kingdom"),
+            found("London", "Ontario, Canada"),
+            found("Londrina", "Paran\u{e1}, Brazil"),
+            found("London", "Kentucky, United States"),
+            found("Londonderry", "Northern Ireland, United Kingdom"),
+        ];
+        st.weather.found = Some((st.weather.query.clone(), Ok(list)));
     }
+    let midnight = (now + off).div_euclid(86_400) * 86_400 - off;
+    let hour = now - (now + off).rem_euclid(3600);
+    let wet = matches!(code, 51.. );
+    let hours = (0..26i64)
+        .map(|i| Hour {
+            at: hour + i * 3600,
+            temp: temp + 3.0 * ((i as f32) * 0.3).sin(),
+            code: match (code, i) {
+                (_, 0..=2) => code,
+                (63, 3..=5) => 80,
+                (73, 3..=6) => 71,
+                (_, 3..=7) => 2,
+                (_, 8..=12) => 3,
+                (_, 13..=18) => 0,
+                _ => 2,
+            },
+            chance: Some(if wet { [90, 85, 70, 55, 30, 15, 0][(i as usize).min(6)] } else { [0, 0, 5, 20, 10, 0, 0][(i as usize) % 7] }),
+        })
+        .collect();
+    let days = (0..7i64)
+        .map(|i| Daily {
+            at: midnight + i * 86_400,
+            code: if i == 0 { code } else { [2, 3, 61, 0, 71, 1, 45][(i as usize) % 7] },
+            high: temp + [2.0, 3.0, 0.0, 4.0, -2.0, 1.0, 2.0][i as usize],
+            low: temp - [6.0, 4.0, 5.0, 3.0, 9.0, 6.0, 5.0][i as usize],
+            chance: Some([80, 10, 70, 0, 45, 5, 20][i as usize] * u8::from(i != 0 || wet)),
+        })
+        .collect();
+    let offline = scene == Scene::WeatherOffline;
+    let forecast = Forecast {
+        fetched_at: now - if offline { 3 * 3600 } else { 600 },
+        offset_s: off as i32,
+        now: Current { temp, feels: Some(temp - 3.0), code, humidity: Some(if wet { 91.0 } else { 58.0 }), wind: Some(4.6), uv: Some(if off == 18_000 { 0.0 } else { 5.0 }) },
+        hours,
+        days,
+        quarters: Vec::new(),
+    };
+    st.weather.forecast = Some(forecast);
+    st.weather.forecast_for = Some((lat, lng));
+    st.weather.failures = u32::from(offline);
+    st.weather.cache_read = true;
 }
 
-const SAMPLE_PLACES: &str = r#"{"places":[
-    {"id":"jakarta","label":"Kota Jakarta","kind":"kota","prov":"DKI Jakarta","lat":-6.1833,"lng":106.8333,"tz":"Asia/Jakarta"},
-    {"id":"banda-aceh","label":"Kota Banda Aceh","kind":"kota","prov":"Aceh","lat":5.55,"lng":95.3167,"tz":"Asia/Jakarta"},
-    {"id":"bandar-lampung","label":"Kota Bandar Lampung","kind":"kota","prov":"Lampung","lat":-5.4167,"lng":105.2667,"tz":"Asia/Jakarta"},
-    {"id":"kab-bandung","label":"Kab. Bandung","kind":"kab","prov":"Jawa Barat","lat":-7.0167,"lng":107.5333,"tz":"Asia/Jakarta","h0":-2},
-    {"id":"bandung","label":"Kota Bandung","kind":"kota","prov":"Jawa Barat","lat":-6.9,"lng":107.6167,"tz":"Asia/Jakarta","h0":-2},
-    {"id":"kab-bandung-barat","label":"Kab. Bandung Barat","kind":"kab","prov":"Jawa Barat","lat":-6.85,"lng":107.5167,"tz":"Asia/Jakarta","h0":-2},
-    {"id":"makkah","label":"Makkah","kind":"abroad","prov":"Arab Saudi","lat":21.4225,"lng":39.8261,"tz":"Asia/Riyadh","method":"ummalqura"}
-]}"#;
 
 fn fake_power(plugged: bool) -> PowerState {
     PowerState { has_battery: true, percent: 76, charging: plugged, on_ac: plugged, saver: false }
@@ -984,25 +999,30 @@ enum Scene {
     SettingsStayOnTop,
     /// System page: the graphics card.
     SystemGpu,
-    /// Add-ons: Prayer times downloading.
+    /// Add-ons: one add-on downloading.
     AddonsDownloading,
-    /// Add-ons: Prayer times on, its files in place.
+    /// Add-ons: Sun & weather on, a download's files in place.
     AddonsOn,
     /// Add-ons: switched on without internet.
     AddonsOffline,
     /// Add-ons: a file came back wrong.
     AddonsFailed,
-    /// Prayer times: the place picker, "band" typed.
-    PrayerPicker,
-    /// Prayer times: the collapsed countdown, 8 minutes before Ashar.
-    PrayerCountdown,
-    /// Prayer times: Ashar's time came, the adzan playing.
-    PrayerNotice,
-    /// Prayer times: the place picker, "edin" typed (cities abroad).
-    PrayerPickerWorld,
-    /// Prayer times in Edinburgh, picked by hand (a city abroad, its method beside its name).
-    PrayerWorld,
-    /// Show over games: the readout over a game.
+    /// Sun & weather on a clear winter night: the moon on the curve.
+    WeatherNight,
+    /// ...in falling snow, on a short winter day.
+    WeatherSnow,
+    /// ...in rain, towards sunset.
+    WeatherRain,
+    /// ...before a place was chosen.
+    WeatherNoPlace,
+    /// ...offline, with a forecast three hours old.
+    WeatherOffline,
+    /// ...in a polar night.
+    WeatherPolar,
+    /// ...the place picker with a search's answers.
+    WeatherPicker,
+    /// The closed island with the temperature beside the clock.
+    WeatherIdle,    /// Show over games: the readout over a game.
     GameStats,
     /// ...before the one-time OK: the frame rate waits, the rest shows.
     GameStatsAllow,
@@ -1068,9 +1088,6 @@ enum Scene {
     AddonsDownloader,
     /// The closed island while a download runs: its pill.
     DownloadActivity,
-    /// Prayer times: the countdown 8 minutes before Ashar over a song with
-    /// synced lyrics, its OK pressed (`Phase::PressOk`): the song's line again.
-    PrayerOk,
     /// Notifications (the Store copy): a WhatsApp message on the closed island...
     MessageNotice,
     /// ...with "Message text" switched off: it waits for Show.
@@ -1094,12 +1111,6 @@ enum Scene {
     /// Settings in the Store copy: Notifications' chip beside the island's
     /// own pages, on as everyone's starts, and its bell in the header's row.
     SettingsTabsStore,
-    /// Prayer times in Jakarta following Muhammadiyah: Majelis Tarjih's
-    /// times, the KHGT date, "Muhammadiyah" beside the place.
-    PrayerMuhammadiyah,
-    /// Prayer times: the place picker with nothing typed, the row choosing
-    /// Kemenag's or Muhammadiyah's times and dates at its bottom.
-    PrayerPickerFollow,
     /// A song playing on the closed island, which a real press, a move
     /// sideways and the release drag to the right (`Phase::Drag`): it
     /// stays closed there, and a click on it there still opens it.
@@ -1215,7 +1226,6 @@ fn under_wine() -> bool {
 fn first_phase(i: usize) -> Phase {
     match SCENES.get(i) {
         Some(Scene::TabClick | Scene::GearClick) => Phase::Click { i },
-        Some(Scene::PrayerOk) => Phase::PressOk { i, since: 0.0 },
         Some(Scene::IslandDrag) => Phase::Drag { i, since: 0.0 },
         _ => Phase::Settle { i, since: 0.0, steps: 0, stable: 0 },
     }
@@ -1300,14 +1310,16 @@ const SCENES: [Scene; 120] = [
     Scene::AddonsOn,
     Scene::AddonsOffline,
     Scene::AddonsFailed,
-    // Prayer times on, its clock 8 minutes before today's Ashar in Jakarta.
-    Scene::Page(PageKind::Prayer),
-    Scene::PrayerPicker,
-    Scene::PrayerCountdown,
-    Scene::PrayerNotice,
-    Scene::PrayerPickerWorld,
-    Scene::PrayerWorld,
-    Scene::GameStats,
+    // Sun & weather: a clear summer day in London, then the other skies.
+    Scene::Page(PageKind::Weather),
+    Scene::WeatherNight,
+    Scene::WeatherSnow,
+    Scene::WeatherRain,
+    Scene::WeatherPolar,
+    Scene::WeatherOffline,
+    Scene::WeatherNoPlace,
+    Scene::WeatherPicker,
+    Scene::WeatherIdle,    Scene::GameStats,
     Scene::GameStatsAllow,
     Scene::SystemGames,
     Scene::SystemGamesAllow,
@@ -1357,8 +1369,6 @@ const SCENES: [Scene; 120] = [
     Scene::DownloadsEmpty,
     Scene::AddonsDownloader,
     Scene::DownloadActivity,
-    // The prayer countdown's OK, pressed: the closed island sings again.
-    Scene::PrayerOk,
     // Notifications (the Store copy): a message on the closed island (shown,
     // and waiting for Show), then its page once Windows allows it, before
     // Windows was asked, and with no package.
@@ -1386,10 +1396,6 @@ const SCENES: [Scene; 120] = [
     // The island dragged along the top edge, closed, then open at the edge.
     Scene::IslandDrag,
     Scene::IslandOpenAtEdge,
-    // Prayer times following Muhammadiyah (its times and the KHGT date), and
-    // the place picker before anything is typed: the Kemenag / Muhammadiyah row.
-    Scene::PrayerMuhammadiyah,
-    Scene::PrayerPickerFollow,
     // The Caffeine add-on on made-up days, each on a clock held at its own
     // time (`caffeine::picture`): a day at 15:42 with its last call passed,
     // Add a drink's kinds and a 2-shot es kopi susu, an empty morning and
@@ -1458,11 +1464,6 @@ impl Scene {
             Scene::AddonsOn => "page-addons-on".into(),
             Scene::AddonsOffline => "page-addons-offline".into(),
             Scene::AddonsFailed => "page-addons-failed".into(),
-            Scene::PrayerPicker => "page-prayer-picker".into(),
-            Scene::PrayerCountdown => "prayer-countdown".into(),
-            Scene::PrayerNotice => "prayer-notice".into(),
-            Scene::PrayerPickerWorld => "page-prayer-picker-world".into(),
-            Scene::PrayerWorld => "page-prayer-world".into(),
             Scene::GameStats => "game-stats".into(),
             Scene::GameStatsAllow => "game-stats-allow".into(),
             Scene::SystemGames => "page-system-games".into(),
@@ -1493,7 +1494,14 @@ impl Scene {
             Scene::DownloadsEmpty => "page-downloads-empty".into(),
             Scene::AddonsDownloader => "page-addons-downloader".into(),
             Scene::DownloadActivity => "download-activity".into(),
-            Scene::PrayerOk => "prayer-countdown-ok".into(),
+            Scene::WeatherNight => "page-weather-night".into(),
+            Scene::WeatherSnow => "page-weather-snow".into(),
+            Scene::WeatherRain => "page-weather-rain".into(),
+            Scene::WeatherNoPlace => "page-weather-no-place".into(),
+            Scene::WeatherOffline => "page-weather-offline".into(),
+            Scene::WeatherPolar => "page-weather-polar".into(),
+            Scene::WeatherPicker => "page-weather-picker".into(),
+            Scene::WeatherIdle => "idle-weather".into(),
             Scene::MessageNotice => "message-notice".into(),
             Scene::MessageHidden => "message-hidden-notice".into(),
             Scene::NotifyAsk => "page-notifications-ask".into(),
@@ -1502,8 +1510,6 @@ impl Scene {
             Scene::Ai(p) => p.name().into(),
             Scene::AiNotice => "ai-notice".into(),
             Scene::AiNoticeOut => "ai-notice-out".into(),
-            Scene::PrayerMuhammadiyah => "page-prayer-muhammadiyah".into(),
-            Scene::PrayerPickerFollow => "page-prayer-picker-follow".into(),
             Scene::IslandDrag => "island-dragged".into(),
             Scene::IslandOpenAtEdge => "island-open-at-edge".into(),
             Scene::CaffeineKinds => "page-caffeine-kinds".into(),
@@ -1547,7 +1553,7 @@ impl Scene {
             | Scene::SystemPowerEstimate => Some(PageKind::System),
             Scene::AddonsDownloading | Scene::AddonsOn | Scene::AddonsOffline | Scene::AddonsFailed => Some(PageKind::Addons),
             Scene::JaOffer | Scene::JaGetting => Some(PageKind::Media),
-            Scene::PrayerPicker | Scene::PrayerPickerWorld | Scene::PrayerWorld | Scene::PrayerMuhammadiyah | Scene::PrayerPickerFollow => Some(PageKind::Prayer),
+            Scene::WeatherNight | Scene::WeatherSnow | Scene::WeatherRain | Scene::WeatherNoPlace | Scene::WeatherOffline | Scene::WeatherPolar | Scene::WeatherPicker => Some(PageKind::Weather),
             Scene::ScriptReading | Scene::ScriptRecorder => Some(PageKind::Script),
             Scene::RecordLive => Some(PageKind::Record),
             Scene::AddonsRecorder | Scene::AddonsDownloader => Some(PageKind::Addons),
@@ -1612,7 +1618,7 @@ impl Scene {
     }
 
     fn media_playing(self) -> bool {
-        matches!(self, Scene::Media | Scene::MediaTimer | Scene::MediaLyric | Scene::AsideLyric | Scene::AsidePeek | Scene::PrayerOk | Scene::IslandDrag) || self.expanded()
+        matches!(self, Scene::Media | Scene::MediaTimer | Scene::MediaLyric | Scene::AsideLyric | Scene::AsidePeek | Scene::IslandDrag) || self.expanded()
     }
 
     /// The island is off the middle of the screen.
@@ -1713,7 +1719,7 @@ static RESTS: [Rest; 15] = [
 
 /// The sun's hours in every Diorama picture, in minutes of the day: six to
 /// six, the house's own day (`pill::diorama`), as no scene that rests has a
-/// place for the Prayer times add-on to take them from.
+/// place for the Sun & weather add-on to take them from.
 const HOUSE_DAY: (f32, f32) = (360.0, 1080.0);
 /// The glass ball's roll from one end of the pane to the other (seconds).
 const ROLL_S: f64 = 1.5;
@@ -2056,9 +2062,6 @@ enum Phase {
     Advanced { since: f64, clicked: bool },
     /// Then the Settings window's `k`-th section as a picture.
     Window { k: usize },
-    /// Scene `i` shows the prayer countdown; once it rests with its OK
-    /// drawn, press OK (`Scene::PrayerOk`).
-    PressOk { i: usize, since: f64 },
     /// Scene `i` has a song on the closed island; once it rests, drag it
     /// to the right (`Scene::IslandDrag`).
     Drag { i: usize, since: f64 },
@@ -2574,23 +2577,20 @@ impl SelfTest {
                 if !list.contains(&(ai, false)) {
                     list.push((ai, false));
                 }
-                // Prayer times has a section only while its add-on is on: as it is then.
-                let prayer = crate::settings_window::Section::Prayer;
-                if !list.contains(&(prayer, false)) {
-                    list.push((prayer, false));
-                }
-                match list.get(k) {
+                // Sun & weather has a section only while its add-on is on: as it is then.
+                let weather = crate::settings_window::Section::Weather;
+                if !list.contains(&(weather, false)) {
+                    list.push((weather, false));
+                }                match list.get(k) {
                     Some(&(section, light)) => {
                         let ai_was = app.st.settings.clone();
                         if section == ai {
                             app.st.settings.set_addon(poni_core::addons::AI_USAGE.id, true);
                         }
-                        let prayer_was = (app.st.addons.get(PRAYER_TIMES.id).cloned(), app.st.prayer.places.clone());
-                        if section == prayer {
-                            app.st.addons.insert(PRAYER_TIMES.id, AddonStatus::Ready);
-                            app.st.prayer.places.get_or_insert_with(|| std::sync::Arc::new(PlaceList::parse(SAMPLE_PLACES).expect("sample places")));
-                        }
-                        // Mail: the sign-in form with made-up input (dark), and
+                        let weather_was = app.st.addons.get(WEATHER.id).cloned();
+                        if section == weather {
+                            app.st.addons.insert(WEATHER.id, AddonStatus::Ready);
+                        }                        // Mail: the sign-in form with made-up input (dark), and
                         // an account connected (light).
                         if section == crate::settings_window::Section::Mail {
                             app.st.codes = Default::default();
@@ -2621,14 +2621,12 @@ impl SelfTest {
                         if section == ai {
                             app.st.settings = ai_was;
                         }
-                        if section == prayer {
-                            match prayer_was.0 {
-                                Some(a) => app.st.addons.insert(PRAYER_TIMES.id, a),
-                                None => app.st.addons.remove(PRAYER_TIMES.id),
+                        if section == weather {
+                            match weather_was {
+                                Some(a) => app.st.addons.insert(WEATHER.id, a),
+                                None => app.st.addons.remove(WEATHER.id),
                             };
-                            app.st.prayer.places = prayer_was.1;
-                        }
-                        let name = format!("settings-window-{}{}", section.key(), if light { "-light" } else { "" });
+                        }                        let name = format!("settings-window-{}{}", section.key(), if light { "-light" } else { "" });
                         let sized = w > 0 && h > 0 && px.len() == (w as usize) * (h as usize) * 4;
                         // The card is opaque where the sidebar meets the content.
                         let solid = sized && {
@@ -2724,26 +2722,6 @@ impl SelfTest {
                     }
                 }
             }
-            Phase::PressOk { i, since } => {
-                // The countdown first, as a person sees it, then a real press
-                // on its OK: the island stays closed and the countdown goes.
-                self.apply(app, SCENES[i]);
-                let at = app.selftest_hit_center(wid(crate::activities::PRAYER_OK_ID)).filter(|_| app.selftest_settled());
-                if at.is_some() || now - since > self.settle_limit(app) {
-                    let (opened, said) = match at {
-                        Some(p) => {
-                            crate::pinfo!("selftest: pressing the prayer countdown's OK at ({:.0}, {:.0}) DIP", p.x, p.y);
-                            let opened = app.selftest_press(p);
-                            (opened, format!("pressed at ({:.0}, {:.0}) DIP, the island {}", p.x, p.y, if opened { "opened" } else { "stayed closed" }))
-                        }
-                        None => (false, "no OK on the closed island".to_string()),
-                    };
-                    let away = crate::activities::prayer_countdown(&app.st).is_none();
-                    let ok = at.is_some() && !opened && away;
-                    self.checks.push(check("prayer-ok", ok, format!("{said}; the countdown {}", if away { "put away" } else { "still there" })));
-                    self.phase = Phase::Settle { i, since: now, steps: 0, stable: 0 };
-                }
-            }
             Phase::Drag { i, since } => {
                 // In the middle, closed and still, then a real press on it, a
                 // move sideways and the release: it moves and stays closed.
@@ -2805,7 +2783,6 @@ impl SelfTest {
         }
         match SCENES.get(i) {
             Some(Scene::TabClick | Scene::GearClick) => Phase::Click { i },
-            Some(Scene::PrayerOk) => Phase::PressOk { i, since: now },
             Some(Scene::IslandDrag) => Phase::Drag { i, since: now },
             Some(_) => Phase::Settle { i, since: now, steps: 0, stable: 0 },
             // Advanced settings opening the Settings window, then its
@@ -3018,8 +2995,8 @@ impl SelfTest {
             crate::pill::diorama::settle();
         }
         // Diorama's scenes on the run's held clock, in its day or night look
-        // (held too: with a Prayer times place the sun is that place's, at
-        // its real hour).
+        // (held too: with a weather place the sun is that place's, at its
+        // real hour).
         if let Some((at, night)) = self.diorama_clock {
             clock::hold_local(Some(at));
             crate::pill::hold_night(Some(night));
@@ -3084,7 +3061,7 @@ impl SelfTest {
         }
 
         if scene.media_playing() {
-            let pos = if matches!(scene, Scene::MediaLyric | Scene::AsideLyric | Scene::PrayerOk) { self.lyric_pos } else { TRACK_POS_S };
+            let pos = if matches!(scene, Scene::MediaLyric | Scene::AsideLyric) { self.lyric_pos } else { TRACK_POS_S };
             let timeline = Timeline::new(pos, TRACK_LEN_S, now, true);
             match st.media.as_mut() {
                 Some(m) if m.track_key == self.track_key => m.timeline = timeline,
@@ -3159,15 +3136,16 @@ impl SelfTest {
         }
         // Add-ons: what the page shows (settings stay as they are, so the worker downloads nothing).
         let addon = match scene {
-            Scene::AddonsDownloading => AddonStatus::Downloading { done: 1_300_000, total: PRAYER_TIMES.size() },
+            Scene::AddonsDownloading => AddonStatus::Downloading { done: 1_300_000, total: JAPANESE_READINGS.size() },
             Scene::AddonsOn => AddonStatus::Ready,
             Scene::AddonsOffline => AddonStatus::Waiting,
             Scene::AddonsFailed => AddonStatus::Failed,
             _ => AddonStatus::Off,
         };
-        st.addons.insert(PRAYER_TIMES.id, addon);
+        st.addons.insert(WEATHER.id, if scene == Scene::AddonsOn { AddonStatus::Ready } else { AddonStatus::Off });
         let ja = match scene {
             Scene::JaGetting => AddonStatus::Downloading { done: 1_700_000, total: JAPANESE_READINGS.size() },
+            Scene::AddonsDownloading | Scene::AddonsOn | Scene::AddonsOffline | Scene::AddonsFailed => addon,
             _ => AddonStatus::Off,
         };
         st.addons.insert(JAPANESE_READINGS.id, ja);
@@ -3196,7 +3174,7 @@ impl SelfTest {
         // The Downloader: offered in its own scenes, and on there (its tools
         // in place, so the tab shows) except on the Add-ons page, whose row
         // shows it off.
-        // Its setting stays as it is, as for Prayer times above.
+        // Its setting stays as it is, as for Sun & weather above.
         st.downloader_offered = scene.downloader();
         let tab = scene.downloader() && scene != Scene::AddonsDownloader;
         st.addons.insert(DOWNLOADER.id, if tab { AddonStatus::Ready } else { AddonStatus::Off });
@@ -3205,7 +3183,7 @@ impl SelfTest {
         if scene.media_playing() {
             st.lyrics.wants_ja_readings = self.lyrics.wants_ja_readings || matches!(scene, Scene::JaOffer | Scene::JaGetting);
         }
-        seed_prayer(st, scene, until);
+        seed_weather(st, scene);
         // The Script page: empty, or partway through the sample script.
         st.script = poni_core::script::Reader::default();
         if matches!(scene, Scene::ScriptReading | Scene::ScriptRecorder) {
@@ -3695,13 +3673,6 @@ impl SelfTest {
         }
         if scene.moved() {
             checks.push(on_screen_check(app, scene));
-        }
-        if scene == Scene::PrayerOk {
-            // After OK: the song and its sung line until Ashar, as before the countdown.
-            let (mode, _) = app.selftest_mode();
-            let want = Mode::Activity(crate::activities::Activity::Media);
-            checks.push(check("prayer-ok-song", mode == want, format!("{mode:?}, want {want:?}")));
-            checks.push(lyric_line_check(&app.st));
         }
         if matches!(scene, Scene::AsidePeek | Scene::AsideHud) {
             // Stepped aside, and still what just happened shows over the window.

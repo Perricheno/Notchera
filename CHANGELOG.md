@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Sun & weather page** (an add-on): the weather now, the next hours and seven days (Open-Meteo), the sun's path with golden and blue hours, day length and the moon. Optional pop-ups for rain, snow, sunrise and sunset. It takes the place of the earlier times page.
+
 ## 0.1.0
 
 First Notchera release. Notchera starts from Oyenza Studio (MIT) and changes this:
