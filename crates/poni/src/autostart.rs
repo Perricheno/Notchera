@@ -98,8 +98,12 @@ fn take_over_in(path: PCWSTR, exe: &str) -> Result<bool> {
     let mut key = HKEY::default();
     unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, path, 0, KEY_READ | KEY_WRITE, &mut key).ok()? };
     let had = unsafe { RegQueryValueExW(key, OLD_VALUE, None, None, None, None) }.is_ok();
+    // An entry of our own is someone's choice already (the installer's): only
+    // the old one goes then.
+    let ours = unsafe { RegQueryValueExW(key, VALUE, None, None, None, None) }.is_ok();
     let res = if had {
-        write_value(key, exe).and_then(|()| unsafe { RegDeleteValueW(key, OLD_VALUE).ok() })
+        let written = if ours { Ok(()) } else { write_value(key, exe) };
+        written.and_then(|()| unsafe { RegDeleteValueW(key, OLD_VALUE).ok() })
     } else {
         Ok(())
     };

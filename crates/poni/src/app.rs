@@ -190,6 +190,8 @@ fn run(selftest_dir: Option<String>) -> Result<i32> {
     let helper = window::create_helper_window()?;
     pinfo!("windows created");
 
+    // Old data still to come over: defaults must not be written in its place.
+    let bringing = paths::bringing_over(&paths::data_dir());
     let (raw_settings, s_out): (Settings, _) = load_json(&paths::settings_path());
     if let Some(m) = s_out.message() {
         pwarn!("settings: {m}");
@@ -197,7 +199,7 @@ fn run(selftest_dir: Option<String>) -> Result<i32> {
     let settings = raw_settings.clone().sanitized();
     // Write new files, and write migrated / clamped values back so a
     // migration (e.g. the v2 hover delay) happens once and sticks.
-    if s_out == LoadOutcome::Missing || (settings != raw_settings && s_out.writable()) {
+    if !bringing && (s_out == LoadOutcome::Missing || (settings != raw_settings && s_out.writable())) {
         if let Err(e) = save_json_atomic(&paths::settings_path(), &settings) {
             pwarn!("saving settings failed: {e}");
         } else if s_out != LoadOutcome::Missing {
@@ -212,7 +214,7 @@ fn run(selftest_dir: Option<String>) -> Result<i32> {
     let (tx, rx) = mpsc::channel();
     let sink = EventSink::new(tx, SendHwnd::new(hwnd));
     crate::events::set_ui_window(hwnd);
-    let app = App::new(hwnd, helper, sink, rx, settings, store, selftest_dir, s_out.writable(), d_out.writable())?;
+    let app = App::new(hwnd, helper, sink, rx, settings, store, selftest_dir, s_out.writable() && !bringing, d_out.writable() && !bringing)?;
     APP.with(|c| *c.borrow_mut() = Some(app));
     with_app(|app| app.start());
     pinfo!("started; entering message loop");
@@ -810,7 +812,9 @@ impl App {
             if self.st.notifications_on() {
                 self.start_notify(false);
             }
-            services::screentime::start();
+            if !paths::bringing_over(&paths::data_dir()) {
+                services::screentime::start();
+            }
             // Listens only if the person turned the history on.
             services::cliphistory::init();
             self.calendars_start();

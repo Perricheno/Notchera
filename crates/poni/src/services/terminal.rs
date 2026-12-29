@@ -243,7 +243,7 @@ struct Shared {
 /// too much is already waiting.
 fn enqueue(queued: &AtomicUsize, input: &Sender<Vec<u8>>, bytes: Vec<u8>) -> bool {
     let n = bytes.len();
-    let room = queued.fetch_update(Ordering::AcqRel, Ordering::Acquire, |q| q.checked_add(n).filter(|&all| all <= MAX_QUEUED));
+    let room = queued.try_update(Ordering::AcqRel, Ordering::Acquire, |q| q.checked_add(n).filter(|&all| all <= MAX_QUEUED));
     room.is_ok() && input.send(bytes).is_ok()
 }
 

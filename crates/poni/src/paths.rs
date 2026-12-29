@@ -27,27 +27,45 @@ pub fn old_data_dir() -> PathBuf {
     env_dir("APPDATA").join("Poni")
 }
 
-/// Copy the settings, tasks and screen time from `old` into `new`, only when
-/// `new` doesn't exist yet and `old` does. Returns how many files were copied
-/// (None: nothing to do). `old` is only read. The files are gathered beside
-/// `new` first, so a copy that fails part way is tried again next start.
-pub fn copy_old_data(old: &std::path::Path, new: &std::path::Path) -> std::io::Result<Option<usize>> {
-    if new.exists() || !old.is_dir() {
-        return Ok(None);
-    }
-    let staging = new.with_extension("copying");
-    std::fs::create_dir_all(&staging)?;
-    let mut copied = 0;
-    for name in ["settings.json", "data.json", "screentime.json"] {
-        if old.join(name).is_file() {
-            std::fs::copy(old.join(name), staging.join(name))?;
-            copied += 1;
-        }
-    }
-    std::fs::rename(&staging, new)?;
-    Ok(Some(copied))
+/// Left in the new data folder until everything has come over from the old one.
+const BRINGING: &str = "bringing-over";
+
+/// Whether the old data still has to come over: until then nothing may be
+/// written in its place.
+pub fn bringing_over(new: &std::path::Path) -> bool {
+    new.join(BRINGING).exists()
 }
 
+/// Copy the settings, tasks and screen time from `old` into `new`, when `new`
+/// doesn't exist yet or an earlier try didn't finish. A file `new` already has
+/// is left alone. Returns how many were copied (None: nothing to do). `old` is
+/// only read.
+pub fn copy_old_data(old: &std::path::Path, new: &std::path::Path) -> std::io::Result<Option<usize>> {
+    if !old.is_dir() || (new.exists() && !bringing_over(new)) {
+        return Ok(None);
+    }
+    std::fs::create_dir_all(new)?;
+    std::fs::write(new.join(BRINGING), b"")?;
+    let mut copied = 0;
+    let mut failed = Ok(());
+    for name in ["settings.json", "data.json", "screentime.json"] {
+        if !old.join(name).is_file() || new.join(name).exists() {
+            continue;
+        }
+        // Whole or not at all.
+        let part = new.join(format!("{name}.copying"));
+        match std::fs::copy(old.join(name), &part).and_then(|_| std::fs::rename(&part, new.join(name))) {
+            Ok(()) => copied += 1,
+            Err(e) => {
+                let _ = std::fs::remove_file(&part);
+                failed = failed.and(Err(e));
+            }
+        }
+    }
+    failed?;
+    std::fs::remove_file(new.join(BRINGING))?;
+    Ok(Some(copied))
+}
 pub fn cache_dir() -> PathBuf {
     home_override().map(|h| h.join("cache")).unwrap_or_else(|| env_dir("LOCALAPPDATA").join("Notchera"))
 }
@@ -165,6 +183,21 @@ mod tests {
         std::fs::write(new.join("data.json"), "mine now").unwrap();
         assert_eq!(copy_old_data(&old, &new).unwrap(), None, "only the first time");
         assert_eq!(std::fs::read_to_string(new.join("data.json")).unwrap(), "mine now");
+
+        // A file that can't be read: the rest comes over, and the next start
+        // tries again even though the new folder is there by then.
+        std::fs::remove_dir_all(&new).unwrap();
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let _held = std::fs::OpenOptions::new().read(true).share_mode(0).open(old.join("data.json")).unwrap();
+            assert!(copy_old_data(&old, &new).is_err());
+        }
+        assert!(new.join("settings.json").is_file() && new.join("screentime.json").is_file());
+        std::fs::write(new.join("settings.json"), "changed since").unwrap();
+        assert_eq!(copy_old_data(&old, &new).unwrap(), Some(1), "only what is missing");
+        assert_eq!(std::fs::read_to_string(new.join("data.json")).unwrap(), "data.json");
+        assert_eq!(std::fs::read_to_string(new.join("settings.json")).unwrap(), "changed since");
+        assert_eq!(copy_old_data(&old, &new).unwrap(), None, "done");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

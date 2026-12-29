@@ -115,6 +115,9 @@ begin
   { Unticking "Start with Windows" on a reinstall turns it off, even if the app's menu turned it on. }
   if (CurStep = ssPostInstall) and not WizardIsTaskSelected('autostart') then
     RegDeleteValue(HKEY_CURRENT_USER, RunKey, '{#AppName}');
+  { The old name's entry goes too, or the app's first start would take it over against the choice made here. }
+  if CurStep = ssPostInstall then
+    RegDeleteValue(HKEY_CURRENT_USER, RunKey, 'Poni');
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
