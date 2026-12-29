@@ -23,6 +23,8 @@ pub enum Report {
     Photo(Result<Option<Image>, &'static str>),
     /// The file picker closed with nothing.
     Cancelled,
+    /// The card's picture was written where the person said, or wasn't.
+    Saved(bool),
     /// The Windows account's name and picture, as far as Windows told them.
     Windows { name: Option<String>, photo: Result<Option<Image>, &'static str> },
 }
@@ -113,6 +115,42 @@ fn pick_file() -> Option<PathBuf> {
             dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Pictures"), pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.heic") }])?;
             dialog.SetOptions(dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)?;
             dialog.SetTitle(w!("Choose your photo"))?;
+            dialog.Show(None)?;
+            let name = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let path = name.to_string().map(PathBuf::from).unwrap_or_default();
+            CoTaskMemFree(Some(name.0.cast_const().cast()));
+            Ok(path)
+        })()
+        .ok();
+        if com.is_ok() {
+            CoUninitialize();
+        }
+        picked.filter(|p| !p.as_os_str().is_empty())
+    }
+}
+
+/// Windows' own Save as, then the card's picture is written there.
+pub fn save_picture(png: Vec<u8>, sink: EventSink) {
+    spawn(sink, move || match ask_where() {
+        Some(path) => Report::Saved(std::fs::write(path, &png).is_ok()),
+        None => Report::Cancelled,
+    });
+}
+
+fn ask_where() -> Option<PathBuf> {
+    use windows::core::w;
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::{FileSaveDialog, IFileSaveDialog, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, SIGDN_FILESYSPATH};
+    unsafe {
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let picked = (|| -> windows::core::Result<PathBuf> {
+            let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
+            dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("PNG picture"), pszSpec: w!("*.png") }])?;
+            dialog.SetDefaultExtension(w!("png"))?;
+            dialog.SetFileName(w!("My card.png"))?;
+            dialog.SetOptions(dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT)?;
+            dialog.SetTitle(w!("Save your card"))?;
             dialog.Show(None)?;
             let name = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
             let path = name.to_string().map(PathBuf::from).unwrap_or_default();

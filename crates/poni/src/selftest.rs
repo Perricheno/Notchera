@@ -857,20 +857,81 @@ fn seed_ai(st: &mut AppState, scene: Scene, now: f64) {
     }
 }
 
-/// The Profile page's scenes: a made-up person with a drawn photo, or
-/// nobody yet.
+/// The Profile page's scenes: a made-up person with a drawn photo, a sparse
+/// card, or nobody yet.
 fn seed_profile(st: &mut AppState, scene: Scene) {
-    use crate::pages::profile::{Photo, ProfileState};
+    use crate::pages::profile::{Large, Photo, ProfileState};
     st.profile = ProfileState::default();
     st.settings.profile = Default::default();
+    st.settings.expanded_width = match scene {
+        Scene::ProfileNarrow => 480.0,
+        Scene::ProfileWide => 900.0,
+        _ => poni_core::settings::Settings::default().expanded_width,
+    };
     st.profile.photo = Photo::None;
-    if matches!(scene, Scene::Page(PageKind::Profile) | Scene::ProfileLarge | Scene::ProfileEdit | Scene::ProfileLong) {
-        sample_profile(st, scene == Scene::ProfileLong);
+    st.profile.wifi_pass = Some("made;up:pass".into());
+    match scene {
+        Scene::ProfileSparse => st.settings.profile.name = "Sam".into(),
+        Scene::ProfileEmpty => {}
+        _ if scene.page() == Some(PageKind::Profile) => sample_profile(st, matches!(scene, Scene::ProfileLong | Scene::ProfileNarrow)),
+        _ => {}
     }
     st.profile.editing = scene == Scene::ProfileEdit;
-    st.profile.large = scene == Scene::ProfileLarge;
+    st.profile.wifi = scene == Scene::ProfileWifiSmall;
+    st.profile.large = match scene {
+        Scene::ProfileLarge => Some(Large::Chosen),
+        Scene::ProfileContact => Some(Large::Contact),
+        Scene::ProfileWifi => Some(Large::Wifi),
+        _ => None,
+    };
 }
 
+/// The page drawn on a canvas of its own at `scale`, `width` DIPs wide.
+fn profile_page_at(st: &mut AppState, scale: f32, width: f32) -> Option<crate::gfx::Image> {
+    let was = st.settings.expanded_width;
+    st.settings.expanded_width = width + 36.0;
+    let height = crate::pages::profile::height(st);
+    let img = crate::app::offscreen(scale, width + 36.0, height + 36.0, |c| {
+        let all = Rect::new(0.0, 0.0, width + 36.0, height + 36.0);
+        c.fill_rect(all, Color::black(1.0));
+        let (mut input, mut hits) = (crate::ui::Input::default(), Vec::new());
+        let mut ui = crate::ui::Ui::new(c, &mut input, &mut hits, st.now);
+        crate::pages::profile::draw(&mut ui, st, Rect::new(18.0, 18.0, width, height));
+    });
+    st.settings.expanded_width = was;
+    img
+}
+
+/// The card's picture and the page at 100 %: written beside the screenshots,
+/// and the picture's code read back module by module.
+fn profile_pictures(st: &mut AppState, dir: &std::path::Path) -> Vec<Check> {
+    use crate::pages::profile::{card_payload, qr_pixels, CARD_QR, CARD_SCALE, CARD_W};
+    seed_profile(st, Scene::Page(PageKind::Profile));
+    let mut out = Vec::new();
+    let card = crate::app::profile_picture(st);
+    let same = card.as_ref().zip(card_payload(st).and_then(|p| poni_core::phonedrop::QrMatrix::encode(&p))).is_some_and(|((png, img), qr)| {
+        let side = (CARD_QR.w * CARD_SCALE) as u32;
+        let want = qr_pixels(&qr, side);
+        let (x, y) = ((CARD_QR.x * CARD_SCALE) as u32, (CARD_QR.y * CARD_SCALE) as u32);
+        // Dark or light the same as the code's own bitmap, all over: what a
+        // phone reads. (Edges of a module may be resampled.)
+        let at = |row: u32, col: u32| (img.pixels[(((y + row) * img.width + x + col) * 4) as usize] < 128, want[((row * side + col) * 4) as usize] < 128);
+        let wrong = (20..side - 20).flat_map(|row| (20..side - 20).map(move |col| (row, col))).filter(|&(row, col)| at(row, col).0 != at(row, col).1).count();
+        let matches = wrong * 200 < (side * side) as usize;
+        fs::write(dir.join("profile-card-picture.png"), png).is_ok() && matches && img.width == (CARD_W * CARD_SCALE) as u32
+    });
+    out.push(check("profile-card", same, "the picture is 3x and its code reads as the code's bitmap"));
+    for (name, scene, width) in [("profile-100", Scene::Page(PageKind::Profile), 584.0), ("profile-100-narrow", Scene::ProfileNarrow, 444.0)] {
+        seed_profile(st, scene);
+        let wrote = profile_page_at(st, 1.0, width).is_some_and(|img| {
+            let png = crate::png::encode_rgba(img.width, img.height, &crate::png::pbgra_to_rgba(&img.pixels));
+            fs::write(dir.join(format!("{name}.png")), png).is_ok()
+        });
+        out.push(check(name, wrote, "drawn at 100 %"));
+    }
+    seed_profile(st, Scene::IdleClock);
+    out
+}
 fn sample_profile(st: &mut AppState, long: bool) {
     let p = &mut st.settings.profile;
     (p.name, p.line1, p.line2) = if long {
@@ -878,12 +939,13 @@ fn sample_profile(st: &mut AppState, long: bool) {
     } else {
         ("Alex Morgan".into(), "Product designer".into(), "London".into())
     };
-    let mut links = vec![("telegram", "@sample_user"), ("whatsapp", "+44 20 7946 0958"), ("instagram", "sample.user"), ("website", "example.com/alex")];
+    let mut links = vec![("telegram", "@sample_user"), ("whatsapp", "+44 20 7946 0958"), ("instagram", "sample.user"), ("website", "example.com/alex"), ("phone", "+44 20 7946 0958"), ("email", "alex@example.com")];
     if long {
-        links.extend([("phone", "+44 20 7946 0958"), ("email", "alex@example.com"), ("github", "sample-user"), ("tiktok", "sample"), ("youtube", "sample"), ("vk", "sample")]);
+        links.extend([("github", "sample-user"), ("tiktok", "sample"), ("youtube", "sample"), ("vk", "sample")]);
     }
     p.links = links.into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     p.selected = "telegram".into();
+    p.wifi_name = "Studio guest".into();
     // A drawn head and shoulders, nobody's photo.
     let side = 96u32;
     let pixels = (0..side * side)
@@ -1229,6 +1291,15 @@ enum Scene {
     ProfileEmpty,
     /// Profile with long lines and every network.
     ProfileLong,
+    /// Profile: only a name.
+    ProfileSparse,
+    /// Profile: long, on the narrowest and widest islands.
+    ProfileNarrow,
+    ProfileWide,
+    /// Profile: the contact card's and the Wi-Fi's codes.
+    ProfileContact,
+    ProfileWifi,
+    ProfileWifiSmall,
 }
 
 /// A later release than this build, as the update file describes one.
@@ -1413,7 +1484,7 @@ const SAMPLE_SCRIPT: &str = "Hi everyone, this one takes two minutes. Today I'll
 Drop any file on the island and it waits on the Shelf. Press the phone button, scan the code, and the file is on your phone. \
 No cable, no account, nothing to install on the phone.\n\nThat's it. Thanks for watching.";
 
-const SCENES: [Scene; 148] = [
+const SCENES: [Scene; 154] = [
     Scene::IdleClock,
     Scene::IdleEyes,
     Scene::Media,
@@ -1595,6 +1666,12 @@ const SCENES: [Scene; 148] = [
     Scene::ProfileEdit,
     Scene::ProfileEmpty,
     Scene::ProfileLong,
+    Scene::ProfileSparse,
+    Scene::ProfileNarrow,
+    Scene::ProfileWide,
+    Scene::ProfileContact,
+    Scene::ProfileWifi,
+    Scene::ProfileWifiSmall,
     // The list last: the Settings window's pictures keep what it seeds.
     Scene::Clipboard(ClipPicture::Off),
     Scene::Clipboard(ClipPicture::Empty),
@@ -1729,6 +1806,12 @@ impl Scene {
             Scene::ProfileEdit => "page-profile-edit".into(),
             Scene::ProfileEmpty => "page-profile-empty".into(),
             Scene::ProfileLong => "page-profile-long".into(),
+            Scene::ProfileSparse => "page-profile-sparse".into(),
+            Scene::ProfileNarrow => "page-profile-narrow".into(),
+            Scene::ProfileWide => "page-profile-wide".into(),
+            Scene::ProfileContact => "page-profile-contact".into(),
+            Scene::ProfileWifi => "page-profile-wifi".into(),
+            Scene::ProfileWifiSmall => "page-profile-wifi-small".into(),
         }
     }
 
@@ -1737,7 +1820,7 @@ impl Scene {
             Scene::Page(p) => Some(p),
             Scene::VoicePageListening | Scene::VoiceKeyAsk | Scene::VoiceKeyRefused | Scene::VoiceKeyTaken => Some(PageKind::Voice),
             Scene::VoiceAddons => Some(PageKind::Addons),
-            Scene::ProfileLarge | Scene::ProfileEdit | Scene::ProfileEmpty | Scene::ProfileLong => Some(PageKind::Profile),
+            Scene::ProfileLarge | Scene::ProfileEdit | Scene::ProfileEmpty | Scene::ProfileLong | Scene::ProfileSparse | Scene::ProfileNarrow | Scene::ProfileWide | Scene::ProfileContact | Scene::ProfileWifi | Scene::ProfileWifiSmall => Some(PageKind::Profile),
             Scene::HealthEmpty | Scene::HealthStale => Some(PageKind::Health),
             Scene::MeetingRecording | Scene::MeetingSaved => Some(PageKind::Meeting),
             Scene::TodayDay | Scene::TodayPicked => Some(PageKind::Today),
@@ -2829,6 +2912,7 @@ impl SelfTest {
                             app.st.phone_folder = crate::services::phone_folder::Model::scene(light);
                         }
                         if section == crate::settings_window::Section::Profile {
+                            self.checks.extend(profile_pictures(&mut app.st, &self.dir));
                             sample_profile(&mut app.st, false);
                         }
                         let (w, h, px) = app.selftest_settings_shot(section, light);

@@ -435,6 +435,8 @@ pub fn content_height(p: PageKind, st: &AppState) -> f32 {
 pub fn next_wake(page: PageKind, st: &AppState) -> Option<f64> {
     match page {
         PageKind::Tasks => tasks::next_wake(st),
+        #[cfg(windows)]
+        PageKind::Profile => profile::next_wake(st),
         PageKind::Today => today::next_wake(st),
         #[cfg(windows)]
         PageKind::Meeting => meeting::next_wake(st),

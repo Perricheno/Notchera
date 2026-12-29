@@ -138,17 +138,18 @@ pub enum Icon {
     ChevronDown,
     /// The Profile tab: a head and shoulders.
     Person,
-    /// The Profile page's networks, as plain line drawings: a paper plane, a
-    /// globe, a card with a face, an envelope, code brackets, a video camera,
-    /// two people.
+    /// The Profile page's networks and actions, as plain line drawings: a
+    /// paper plane, a globe, an envelope, code brackets, a video camera, a
+    /// photo camera, two people, a pencil, a picture.
     Send,
     Globe,
-    Contact,
     Envelope,
     Brackets,
     Video,
     PhotoCamera,
     People,
+    Pencil,
+    Picture,
 }
 
 /// A service's mark, for its card on the AI tab and its notices.
@@ -198,10 +199,11 @@ pub fn parts(icon: Icon) -> &'static [Part] {
         Person => p![line("M16 8a4 4 0 1 1-8 0a4 4 0 1 1 8 0Z"), line("M4 20c1.2-3.6 4.2-5.5 8-5.5s6.8 1.9 8 5.5")],
         Send => p![line("M21 3L3 10.5l7 2.5l2.5 7L21 3Z"), line("M10 13l4-4")],
         Globe => p![line("M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0Z"), line("M3 12h18"), line("M12 3c5 5 5 13 0 18c-5-5-5-13 0-18Z")],
-        Contact => p![line("M3 5h18v14H3Z"), line("M11 10a2 2 0 1 1-4 0a2 2 0 1 1 4 0Z"), line("M6 16c.6-2 5.4-2 6 0"), line("M15 10h3"), line("M15 14h3")],
         Envelope => p![line("M3 6h18v12H3Z"), line("M3 7l9 6.5L21 7")],
         Brackets => p![line("M8 7l-5 5l5 5"), line("M16 7l5 5l-5 5")],
         PhotoCamera => p![line("M3 8h4l2-3h6l2 3h4v11H3Z"), line("M15.5 13a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0Z")],
+        Pencil => p![line("M4 20l1-4L16 5l3 3L8 19Z"), line("M14 7l3 3")],
+        Picture => p![line("M3 5h18v14H3Z"), line("M3 16l5-5l5 5l3-3l5 5")],
         Video => p![line("M3 7h12v10H3Z"), line("M15 11l6-3.5v9L15 13")],
         People => p![line("M12.5 8.5a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0Z"), line("M2.5 19c1-3 3.5-4.5 6.5-4.5s5.5 1.5 6.5 4.5"), line("M16 5.5a3.5 3.5 0 0 1 0 6.5"), line("M18 14.8c1.8.7 3 2.1 3.6 4.2")],
         Play => p![f(PH_PLAY)],
@@ -393,7 +395,7 @@ mod tests {
         Icon::Lock,
         Icon::Terminal, Icon::Wifi, Icon::Airplane, Icon::Sun, Icon::Speaker, Icon::SpeakerMute, Icon::MicOff,
         Icon::Power, Icon::Hourglass, Icon::ChevronLeft, Icon::ChevronRight, Icon::ChevronUp, Icon::ChevronDown,
-        Icon::Person, Icon::Send, Icon::Globe, Icon::Contact, Icon::Envelope, Icon::Brackets, Icon::Video, Icon::PhotoCamera, Icon::People,
+        Icon::Person, Icon::Send, Icon::Globe, Icon::Envelope, Icon::Brackets, Icon::Video, Icon::PhotoCamera, Icon::People, Icon::Pencil, Icon::Picture,
     ];
 
     #[test]

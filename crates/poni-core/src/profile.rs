@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// The longest name, extra line and typed link, in characters.
+/// A Wi-Fi name and password, as the standard caps them.
+pub const WIFI_NAME_MAX: usize = 32;
+pub const WIFI_PASS_MAX: usize = 63;
 pub const NAME_MAX: usize = 60;
 pub const LINE_MAX: usize = 60;
 pub const INPUT_MAX: usize = 200;
@@ -22,6 +25,9 @@ pub struct Profile {
     pub links: BTreeMap<String, String>,
     /// The network whose code shows.
     pub selected: String,
+    /// The guest Wi-Fi's name. Its password is never here: the app keeps it
+    /// sealed in a file of its own.
+    pub wifi_name: String,
 }
 
 /// Where a person can be found. `Contact` is the phone number, encoded as a
@@ -304,10 +310,50 @@ fn contact(s: &str, profile: &Profile) -> Result<Code, &'static str> {
     Ok(Code { payload: card, handle: phone.clone(), copy: phone })
 }
 
+/// The QR text a phone joins a Wi-Fi network from. An empty password means an
+/// open network.
+pub fn wifi_code(name: &str, password: &str) -> Result<String, &'static str> {
+    if name.trim().is_empty() {
+        return Err("Type the network's name");
+    }
+    if name.len() > WIFI_NAME_MAX {
+        return Err("A network name has at most 32 bytes");
+    }
+    if name.chars().chain(password.chars()).any(char::is_control) {
+        return Err("That has characters a network can't have");
+    }
+    let count = password.chars().count();
+    if count > 0 && !(8..=WIFI_PASS_MAX).contains(&count) {
+        return Err("A Wi-Fi password has 8 to 63 characters");
+    }
+    let escape = |s: &str| {
+        s.chars().fold(String::new(), |mut out, c| {
+            if "\\;,:\"".contains(c) {
+                out.push('\\');
+            }
+            out.push(c);
+            out
+        })
+    };
+    Ok(match count {
+        0 => format!("WIFI:T:nopass;S:{};;", escape(name)),
+        _ => format!("WIFI:T:WPA;S:{};P:{};;", escape(name), escape(password)),
+    })
+}
+
 impl Profile {
+    /// Name, lines and contacts as plain text ("Copy all"). Never the Wi-Fi.
+    pub fn as_text(&self) -> String {
+        let mut out: Vec<String> = [&self.name, &self.line1, &self.line2].into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        for (net, c) in filled(self) {
+            let title = if net == Network::Contact { "Phone" } else { net.title() };
+            out.push(format!("{title}: {}", c.copy));
+        }
+        out.join("\r\n")
+    }
     /// Nothing filled in: the page shows what it is for.
     pub fn is_empty(&self) -> bool {
-        self.name.trim().is_empty() && self.line1.trim().is_empty() && self.line2.trim().is_empty() && self.links.values().all(|v| v.trim().is_empty())
+        self.name.trim().is_empty() && self.wifi_name.trim().is_empty() && self.line1.trim().is_empty() && self.line2.trim().is_empty() && self.links.values().all(|v| v.trim().is_empty())
     }
 
     /// A hand-edited file's text, cut to what the page draws.
@@ -315,6 +361,7 @@ impl Profile {
         self.name = clean(&self.name, NAME_MAX);
         self.line1 = clean(&self.line1, LINE_MAX);
         self.line2 = clean(&self.line2, LINE_MAX);
+        self.wifi_name = clean(&self.wifi_name, WIFI_NAME_MAX);
         for v in self.links.values_mut() {
             *v = clean(v, INPUT_MAX);
         }
@@ -395,6 +442,26 @@ mod tests {
         p.links.insert("website".into(), format!("example.com/{}", "a".repeat(180)));
         let c = code(Network::Contact, "+442079460958", &p).unwrap();
         assert!(crate::phonedrop::QrMatrix::encode(&c.payload).is_some());
+    }
+
+    #[test]
+    fn the_wifi_code_escapes_its_separators() {
+        assert_eq!(wifi_code("Guest", "sample-pass").as_deref(), Ok("WIFI:T:WPA;S:Guest;P:sample-pass;;"));
+        assert_eq!(wifi_code(r#"a;b,c:d"e\f"#, r"pa;ss\word").as_deref(), Ok(r#"WIFI:T:WPA;S:a\;b\,c\:d\"e\\f;P:pa\;ss\\word;;"#));
+        assert_eq!(wifi_code("Open cafe", "").as_deref(), Ok("WIFI:T:nopass;S:Open cafe;;"));
+        assert!(wifi_code("", "sample-pass").is_err());
+        assert!(wifi_code("Guest", "short").is_err());
+        assert!(wifi_code("Guest", &"x".repeat(64)).is_err());
+        assert!(wifi_code(&"n".repeat(33), "").is_err());
+        assert!(wifi_code("Gu\nest", "").is_err());
+    }
+
+    #[test]
+    fn copy_all_has_the_contacts_and_never_the_wifi() {
+        let mut p = Profile { name: "Sample".into(), line2: "London".into(), wifi_name: "SecretNet".into(), ..Profile::default() };
+        p.links.insert("phone".into(), "+44 20 7946 0958".into());
+        p.links.insert("telegram".into(), "sample".into());
+        assert_eq!(p.as_text(), "Sample\r\nLondon\r\nTelegram: https://t.me/sample\r\nPhone: +442079460958");
     }
 
     #[test]

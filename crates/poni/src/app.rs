@@ -1461,7 +1461,13 @@ impl App {
                         VK_HOME => Some(KeyInput::Home),
                         VK_END => Some(KeyInput::End),
                         VK_V if unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0 => {
-                            if let Some(text) = services::clipboard::read_text(self.hwnd) {
+                            // A password leaves the clipboard history.
+                            let text = if pages::profile::is_password_field(self.input.focused) {
+                                services::clipboard::paste_secret(self.hwnd, |t| Some(t.to_string()).filter(|t| !t.is_empty()).ok_or(())).ok()
+                            } else {
+                                services::clipboard::read_text(self.hwnd)
+                            };
+                            if let Some(text) = text {
                                 for c in text.chars().filter(|c| !c.is_control()) {
                                     self.input.keys.push(KeyInput::Char(c));
                                 }
@@ -1860,7 +1866,7 @@ impl App {
                         VK_END => vec![KeyInput::End],
                         VK_V if ctrl => {
                             let typed = |t: &str| t.chars().filter(|c| !c.is_control()).map(KeyInput::Char).collect::<Vec<_>>();
-                            if w.view.input.focused == Some(wid(crate::settings_window::PASSWORD_ID)) {
+                            if w.view.input.focused == Some(wid(crate::settings_window::PASSWORD_ID)) || pages::profile::is_password_field(w.view.input.focused) {
                                 services::clipboard::paste_secret(hwnd, |t| Some(typed(t)).filter(|k| !k.is_empty()).ok_or(())).unwrap_or_default()
                             } else {
                                 services::clipboard::read_text(hwnd).map_or_else(Vec::new, |t| typed(&t))
@@ -3658,6 +3664,15 @@ impl App {
             self.capture_rect = px_rect(canvas_r, scale, 0, sw, sh);
             self.gfx.request_capture(self.capture_rect);
         }
+        // The guest Wi-Fi's code closes with its page and with the island; the
+        // password goes with it, unless the Settings window may show the form.
+        #[cfg(windows)]
+        if !(self.expanded && self.st.page == PageKind::Profile) {
+            self.st.profile.hide_wifi();
+            if self.settings_win.is_none() {
+                self.st.profile.forget_wifi();
+            }
+        }
         let mut hits = std::mem::take(&mut self.hits);
         hits.clear();
 
@@ -4439,7 +4454,32 @@ impl App {
             ProfileCmd::Copy(text) => {
                 services::clipboard::set_text(self.helper, &text);
             }
-        }
+            ProfileCmd::LoadWifi => {
+                self.st.profile.wifi_pass = Some(services::secret::load(&paths::profile_wifi_path()).unwrap_or_default());
+            }
+            ProfileCmd::SaveWifi(password) => {
+                let path = paths::profile_wifi_path();
+                let done = if password.is_empty() { services::secret::delete(&path) } else { std::fs::create_dir_all(paths::cache_dir()).and_then(|()| services::secret::save(&path, &password)) };
+                if let Err(e) = done {
+                    pwarn!("profile: the Wi-Fi password couldn't be kept ({})", e.kind());
+                    self.st.profile.note = Some("The Wi-Fi password couldn't be kept");
+                }
+            }
+            ProfileCmd::CopyCard => {
+                use pages::profile::Tick;
+                let done = profile_picture(&mut self.st).is_some_and(|(png, img)| services::cliphistory::copy_picture(self.helper, png, &img));
+                self.st.profile.show_tick(if done { Tick::Card } else { Tick::CardFailed }, self.st.now);
+            }
+            ProfileCmd::SaveCard => match profile_picture(&mut self.st) {
+                Some((png, _)) => {
+                    services::profile::save_picture(png, self.sink.clone());
+                    self.st.profile.tick = None;
+                    if self.st.page == PageKind::Profile {
+                        self.collapse();
+                    }
+                }
+                None => self.st.profile.show_tick(pages::profile::Tick::CardFailed, self.st.now),
+            },        }
         self.request_frame();
     }
 
@@ -4449,6 +4489,12 @@ impl App {
         let photo = match report {
             Report::Photo(photo) => photo,
             Report::Cancelled => return,
+            Report::Saved(done) => {
+                if !done {
+                    self.st.profile.show_tick(pages::profile::Tick::CardFailed, self.st.now);
+                }
+                return self.request_frame();
+            }
             Report::Windows { name, photo } => {
                 if let Some(name) = name {
                     self.st.settings.profile.name = name;
@@ -4477,7 +4523,8 @@ impl App {
     fn set_page(&mut self, p: PageKind) {
         if p != self.st.page {
             self.st.profile.editing = false;
-            self.st.profile.large = false;
+            self.st.profile.large = None;
+            self.st.profile.tick = None;
             self.st.page = p;
             // Settings is never where the island opens next time.
             if p != PageKind::Settings {
@@ -5199,6 +5246,29 @@ fn theme_accent(theme: Theme) -> Color {
     } else {
         services::system_accent().unwrap_or(palette::BLUE)
     }
+}
+
+/// `draw` on a canvas of its own, `w`Г—`h` DIPs at `scale`: the pixels
+/// (premultiplied BGRA). No window, no graphics device.
+pub(crate) fn offscreen(scale: f32, w: f32, h: f32, draw: impl FnOnce(&mut Canvas)) -> Option<crate::gfx::Image> {
+    let mut gfx = Gfx::new(96.0 * scale, HWND::default()).ok()?.software_only();
+    let (pw, ph) = ((w * scale).round() as i32, (h * scale).round() as i32);
+    let all = RECT { left: 0, top: 0, right: pw, bottom: ph };
+    gfx.set_surface(pw, ph).ok()?;
+    gfx.request_capture(all);
+    let mut canvas = gfx.begin(all).ok()?;
+    draw(&mut canvas);
+    gfx.end().ok()?;
+    let pixels = gfx.take_capture();
+    (pixels.len() == (pw * ph * 4) as usize).then(|| crate::gfx::ImageData::new(pw as u32, ph as u32, pixels))
+}
+
+/// The Profile page's card as a picture: its PNG and its pixels.
+pub(crate) fn profile_picture(st: &mut AppState) -> Option<(Vec<u8>, crate::gfx::Image)> {
+    use pages::profile::{draw_card, CARD_H, CARD_SCALE, CARD_W};
+    let img = offscreen(CARD_SCALE, CARD_W, CARD_H, |c| draw_card(c, st))?;
+    let png = crate::png::encode_rgba(img.width, img.height, &crate::png::pbgra_to_rgba(&img.pixels));
+    Some((png, img))
 }
 
 /// The island's current content: a page (expanded) or the collapsed activity.

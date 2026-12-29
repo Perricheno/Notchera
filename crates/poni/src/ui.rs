@@ -150,7 +150,7 @@ pub struct TextInputResp {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum InputLook {
     Box,
-    Row { accent: Color, icon: Option<Icon> },
+    Row { accent: Color, icon: Option<Icon>, secret: bool },
     /// A box showing dots: a password.
     Secret,
 }
@@ -438,11 +438,16 @@ impl<'a, 'g> Ui<'a, 'g> {
         self.text_input_styled(id, r, buf, placeholder, max_chars, InputLook::Secret)
     }
 
+    /// A [`Ui::text_input_row`] whose text shows as dots.
+    pub fn secret_input_row(&mut self, id: WidgetId, r: Rect, buf: &mut String, placeholder: &str, max_chars: usize, accent: Color, icon: Option<Icon>) -> TextInputResp {
+        self.text_input_styled(id, r, buf, placeholder, max_chars, InputLook::Row { accent, icon, secret: true })
+    }
+
     /// A list-row style field: no box until hovered/focused, a leading icon in
     /// the same column as list checkboxes (centred at x+18, text at x+36), and
     /// an accent focus ring.
     pub fn text_input_row(&mut self, id: WidgetId, r: Rect, buf: &mut String, placeholder: &str, max_chars: usize, accent: Color, icon: Option<Icon>) -> TextInputResp {
-        self.text_input_styled(id, r, buf, placeholder, max_chars, InputLook::Row { accent, icon })
+        self.text_input_styled(id, r, buf, placeholder, max_chars, InputLook::Row { accent, icon, secret: false })
     }
 
     fn text_input_styled(&mut self, id: WidgetId, r: Rect, buf: &mut String, placeholder: &str, max_chars: usize, look: InputLook) -> TextInputResp {
@@ -499,7 +504,7 @@ impl<'a, 'g> Ui<'a, 'g> {
             }
         }
         // Draw.
-        let dots = matches!(look, InputLook::Secret).then(|| "\u{2022}".repeat(buf.chars().count()));
+        let dots = matches!(look, InputLook::Secret | InputLook::Row { secret: true, .. }).then(|| "\u{2022}".repeat(buf.chars().count()));
         let drawn = dots.as_deref().unwrap_or(buf);
         let inner = match look {
             InputLook::Box | InputLook::Secret => {
@@ -510,7 +515,7 @@ impl<'a, 'g> Ui<'a, 'g> {
                 }
                 r.inset(10.0, 0.0)
             }
-            InputLook::Row { accent, icon } => {
+            InputLook::Row { accent, icon, .. } => {
                 if focused || resp.hovered {
                     self.c.fill_rrect(r, 9.0, if focused { Color::white(0.10) } else { palette::SURFACE });
                 }

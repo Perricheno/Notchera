@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Profile page:** your own card to show others: a photo, your name and two short lines, and a QR code for Telegram, WhatsApp, Instagram, your website, a contact card, email, GitHub, TikTok, YouTube or VK. Fill it in with Edit on the page or in Settings; drop a picture on the page to use it. It all stays on this PC.
+- **Profile page:** your own card to show others: a photo, your name and two short lines, a QR code for Telegram, WhatsApp, Instagram, your website and more, and your contacts, each copied by a tap. Show your contact card or your guest Wi-Fi as a code (the password is kept encrypted), copy the card as a picture or save it, or copy it all as text. Fill it in with the pencil by your name or in Settings. It all stays on this PC.
 - **Sun & weather page** (an add-on): first light, sunrise, noon, sunset and last light on the day's arc with a countdown to the next, the moon, and a line with the weather; the next hours and seven days a click away (Open-Meteo). Times are on the place's own clock. Optional pop-ups 10 minutes ahead, at sunrise and sunset, and for rain or snow, with a tone or silent. It takes the place of the earlier times page.
 - **Dictation** (an add-on): hold or tap a shortcut in any app and speak; the words are typed for you. Notchera picks a shortcut no other app has, or press your own. Speech is recognized on this PC by a separate helper, `notchera-voice.exe` (GPL-3.0).
 - **iPhone folder**: share one folder with the iPhone's Files app over your private network (SMB 3, encrypted). The iPhone can add files unless you make it read only. It is reachable only through the PC's own Wi-Fi and wired connections; if you turned it on in an earlier test build, clean it up and turn it on again.

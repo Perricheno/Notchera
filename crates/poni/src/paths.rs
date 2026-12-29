@@ -94,6 +94,11 @@ pub fn voice_history_path() -> PathBuf {
     cache_dir().join("voice-history.bin")
 }
 
+/// The Profile page's guest Wi-Fi password, sealed (`services::secret`).
+pub fn profile_wifi_path() -> PathBuf {
+    cache_dir().join("profile-wifi.bin")
+}
+
 #[cfg_attr(test, allow(dead_code))]
 pub fn mail_account_path() -> PathBuf {
     cache_dir().join("mail-account.bin")

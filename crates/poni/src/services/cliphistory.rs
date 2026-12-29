@@ -1045,6 +1045,12 @@ fn dib_of(img: &ImageData) -> Vec<u8> {
     out
 }
 
+/// Puts a picture on the clipboard, as PNG and as a bitmap. It is the person's
+/// own copy, so the history may keep it.
+pub fn copy_picture(hwnd: HWND, png: Vec<u8>, img: &ImageData) -> bool {
+    write_clipboard(hwnd, &[(format_id(w!("PNG")), png), (u32::from(CF_DIB.0), dib_of(img))]).is_ok()
+}
+
 fn write_clipboard(hwnd: HWND, formats: &[(u32, Vec<u8>)]) -> Result<(), String> {
     let _open = OpenGuard::open(hwnd).ok_or("the clipboard stayed busy")?;
     unsafe {
