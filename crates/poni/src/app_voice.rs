@@ -197,7 +197,7 @@ impl App {
     fn voice_notice(&mut self, title: String, subtitle: &str) {
         let now = clock::mono();
         self.st.notice = Some(Notice {
-            icon: Icon::Mic,
+            icon: Icon::Dictation,
             color: self.st.accent,
             title,
             title_dim: String::new(),

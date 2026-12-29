@@ -44,12 +44,14 @@ pub struct Chord {
 }
 
 const VK_TAB: u16 = 0x09;
+const VK_RETURN: u16 = 0x0D;
 const VK_PAUSE: u16 = 0x13;
 const VK_ESCAPE: u16 = 0x1B;
 const VK_SPACE: u16 = 0x20;
 const VK_DELETE: u16 = 0x2E;
 const VK_F1: u16 = 0x70;
 const VK_F4: u16 = 0x73;
+const VK_F9: u16 = 0x78;
 const VK_F24: u16 = 0x87;
 const VK_SCROLL: u16 = 0x91;
 
@@ -62,12 +64,14 @@ impl Chord {
     /// the first that nothing else has is used. None is a Windows shortcut, a
     /// character on an AltGr layout, or the quick-entry key of Claude
     /// (Ctrl+Alt+Space), ChatGPT (Alt+Space) or 1Password (Ctrl+Shift+Space).
+    /// Letting go of Alt+Shift or Ctrl+Shift can switch the keyboard layout,
+    /// so the ones holding neither pair come first.
     pub const AUTO: [Chord; 5] = [
+        Chord::new(true, true, false, VK_RETURN),
+        Chord::new(true, true, false, VK_F9),
+        Chord::new(false, false, false, VK_F9),
         Chord::new(false, true, true, VK_SPACE),
         Chord::new(true, true, true, VK_SPACE),
-        Chord::new(false, true, true, b'D' as u16),
-        Chord::new(true, false, true, 0x78),
-        Chord::new(false, true, true, 0x78),
     ];
 
     /// The key's name, for the keys that can be part of a shortcut.
@@ -569,8 +573,10 @@ mod tests {
         for c in Chord::AUTO {
             assert_eq!(c.refusal(), None, "{}", c.label());
         }
+        // No Alt+Shift or Ctrl+Shift pair to switch the layout with.
+        assert!(Chord::AUTO[..3].iter().all(|c| !(c.shift && (c.alt || c.ctrl))));
         let labels: Vec<String> = Chord::AUTO.iter().map(|c| c.label()).collect();
-        assert_eq!(labels, ["Alt+Shift+Space", "Ctrl+Alt+Shift+Space", "Alt+Shift+D", "Ctrl+Shift+F9", "Alt+Shift+F9"]);
+        assert_eq!(labels, ["Ctrl+Alt+Enter", "Ctrl+Alt+F9", "F9", "Alt+Shift+Space", "Ctrl+Alt+Shift+Space"]);
     }
 
     #[test]

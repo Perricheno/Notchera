@@ -89,6 +89,8 @@ pub enum Icon {
     /// The Record page's inputs (system sound is `Volume`).
     Camera,
     Mic,
+    /// Dictation: a voice becoming text, a sound wave before a text cursor.
+    Dictation,
     /// The Notifications tab: a bell.
     Bell,
     /// Another app's message in a notice: a speech bubble.
@@ -234,6 +236,7 @@ pub fn parts(icon: Icon) -> &'static [Part] {
         Area => p![f(PH_AREA)],
         Camera => p![f(PH_CAMERA)],
         Mic => p![f(PH_MIC)],
+        Dictation => p![f("M1.38 9.75a1.12 1.12 0 0 1 2.25 0v4.5a1.12 1.12 0 0 1-2.25 0Z M5.63 6a1.12 1.12 0 0 1 2.25 0v12a1.12 1.12 0 0 1-2.25 0Z M9.88 8.62a1.12 1.12 0 0 1 2.25 0v6.76a1.12 1.12 0 0 1-2.25 0Z M14.25 3h8.25v2.25h-3v13.5h3V21h-8.25v-2.25h3V5.25h-3Z")],
         Download => p![f(PH_DOWNLOAD)],
         Bell => p![f(PH_BELL)],
         Message => p![f(PH_MESSAGE)],
@@ -357,7 +360,7 @@ mod tests {
         Icon::Unlink, Icon::Gear,
         Icon::Gauge, Icon::App, Icon::Windows, Icon::Addons, Icon::Moon, Icon::Stop, Icon::Script, Icon::Record, Icon::Download,
         
-        Icon::Recorder, Icon::Screen, Icon::AppWindow, Icon::Area, Icon::Camera, Icon::Mic, Icon::Bell, Icon::Message,
+        Icon::Recorder, Icon::Screen, Icon::AppWindow, Icon::Area, Icon::Camera, Icon::Mic, Icon::Dictation, Icon::Bell, Icon::Message,
         Icon::Ai, Icon::OpenAi, Icon::Claude, Icon::OpenCode, Icon::Gemini, Icon::Antigravity, Icon::Cursor, Icon::Copilot, Icon::Kimi, Icon::Zai,
         Icon::MiniMax, Icon::OpenRouter,
         Icon::Lock,

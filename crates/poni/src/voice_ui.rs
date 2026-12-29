@@ -206,7 +206,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect) {
             let disc = Point::new(left + 13.0, cy);
             let tint = if warn { palette::ORANGE } else { palette::GREEN };
             ui.c.fill_circle(disc, 13.0, tint.with_alpha(0.22));
-            ui.c.icon(if warn { Icon::Mic } else { Icon::Check }, Rect::from_center(disc, 15.0, 15.0), tint);
+            ui.c.icon(if warn { Icon::Dictation } else { Icon::Check }, Rect::from_center(disc, 15.0, 15.0), tint);
             let mut end = right;
             let has_text = !st.voice.text.is_empty();
             if has_text {

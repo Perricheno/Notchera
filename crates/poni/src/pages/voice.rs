@@ -76,7 +76,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     let ready = st.voice.pack_ready && !st.voice.no_helper;
     let dim = if ready || st.voice.busy() { 1.0 } else { 0.45 };
     let mut clicked = false;
-    let icon = if listening { None } else { Some(Icon::Mic) };
+    let icon = if listening { None } else { Some(Icon::Dictation) };
     let resp = ui.pill(wid("voice.main"), main, label, icon, fill);
     if dim < 1.0 {
         ui.c.fill_rrect(main, main.h / 2.0, Color::black(0.55));
