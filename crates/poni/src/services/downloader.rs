@@ -245,15 +245,10 @@ fn spawn(exe: &str, args: &[String], temp: &Path, run: &Run) -> io::Result<(Pipe
         // below normal priority (so is what it starts), and suspended until
         // it is in the job.
         .creation_flags((CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS | CREATE_SUSPENDED).0);
-    let mut child = cmd.spawn()?;
+    let child = run.job.spawn(&mut cmd)?;
     // `cmd` held the pipe's writing end: with it gone, the output ends once
     // yt-dlp and what inherited it from yt-dlp have closed theirs.
     drop(cmd);
-    // SAFETY: the process handle stays open as long as `child`.
-    if let Err(e) = unsafe { AssignProcessToJobObject(run.job.0, HANDLE(child.as_raw_handle())) } {
-        let _ = child.kill();
-        return Err(e.into());
-    }
     if run.stopped.load(Ordering::SeqCst) {
         // Stopped while it started: it ends before running.
         run.job.end();
@@ -304,7 +299,7 @@ fn spawn(exe: &str, args: &[String], temp: &Path, run: &Run) -> io::Result<(Pipe
 /// so it is found in a snapshot of the system's threads (a new process has
 /// only that one).
 #[cfg(windows)]
-fn resume(pid: u32) -> io::Result<()> {
+pub(super) fn resume(pid: u32) -> io::Result<()> {
     // SAFETY: plain calls on handles opened and closed here.
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)?;
@@ -478,7 +473,7 @@ fn tidy(folder: &Path, video: &str, id: u64, runs: &Runs) {
 /// when its last handle closes (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), even if
 /// Poni itself is ended. What yt-dlp starts joins it on its own.
 #[cfg(windows)]
-struct Job(HANDLE);
+pub(super) struct Job(HANDLE);
 
 // SAFETY: a kernel handle, usable from any thread; closed once, in Drop.
 #[cfg(windows)]
@@ -488,7 +483,7 @@ unsafe impl Sync for Job {}
 
 #[cfg(windows)]
 impl Job {
-    fn new() -> windows::core::Result<Self> {
+    pub(super) fn new() -> windows::core::Result<Self> {
         // SAFETY: plain calls; the Job owns the handle from here on.
         unsafe {
             let job = Job(CreateJobObjectW(None, PCWSTR::null())?);
@@ -501,8 +496,19 @@ impl Job {
         }
     }
 
+    /// Start `cmd`, which asks for CREATE_SUSPENDED, in the job: it doesn't
+    /// run before [`resume`].
+    pub(super) fn spawn(&self, cmd: &mut Command) -> io::Result<Child> {
+        let mut child = cmd.spawn()?;
+        // SAFETY: the process handle stays open as long as `child`.
+        if let Err(e) = unsafe { AssignProcessToJobObject(self.0, HANDLE(child.as_raw_handle())) } {
+            let _ = child.kill();
+            return Err(e.into());
+        }
+        Ok(child)
+    }
     /// End every process in the job (none left: nothing happens).
-    fn end(&self) {
+    pub(super) fn end(&self) {
         // SAFETY: our handle, open until Drop.
         unsafe {
             let _ = TerminateJobObject(self.0, 1);

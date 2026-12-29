@@ -172,6 +172,12 @@ pub fn usage_days_path() -> PathBuf {
     data_dir().join("usage-days.json")
 }
 
+/// Today's commits, pushes and pulls (`services::code_today`): numbers and
+/// commit hashes of one day, so a restart doesn't lose them.
+pub fn code_today_path() -> PathBuf {
+    cache_dir().join("code-today.json")
+}
+
 /// A key typed into the AI tab for one service (`usage-<name>.bin`), sealed with DPAPI: never roams, and removing the
 /// key or uninstalling deletes it.
 pub fn usage_key_path(name: &str) -> PathBuf {

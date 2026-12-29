@@ -196,6 +196,9 @@ pub enum AppEvent {
     Usage(crate::services::usage::UsageEvent),
     /// Who is working now, and which watcher says so (`services::agent_activity`).
     Agents(u32, poni_core::agent_activity::Marks),
+    /// Commits, pushes, pulls and lines of today, and which watcher says so
+    /// (`services::code_today`).
+    Code(u32, Box<crate::services::code_today::Report>),
 
     /// Start with Windows is on (true) or off, read for the Settings page.
     Autostart(bool),

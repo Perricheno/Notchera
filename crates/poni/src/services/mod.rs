@@ -12,11 +12,14 @@ pub mod calendars;
 pub mod clipboard;
 pub mod clipboard_store;
 pub mod cliphistory;
+pub mod folders;
 pub mod frames;
 pub mod fullscreen;
+pub mod code_today;
 pub mod downloader;
 #[cfg(test)]
 mod downloader_live;
+pub mod git;
 pub mod http;
 pub mod imaging;
 pub mod iphone;

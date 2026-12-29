@@ -2652,6 +2652,7 @@ impl App {
             AppEvent::Profile(report) => self.on_profile(report),
             AppEvent::Usage(ev) => self.on_usage(ev),
             // (One from a watcher already ended says nothing.)
+            AppEvent::Code(..) => {}
             AppEvent::Agents(from, marks) => {
                 if from == self.agent_generation && self.agent_watch.is_some() {
                     self.st.agents.set(marks, now);

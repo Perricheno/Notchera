@@ -15,8 +15,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
 
-/// Rows of one push: several branches go up at once, each with its own row.
-const ONE_PUSH_S: i64 = 1;
 /// Pictures waiting for the island before those of one kind and project are
 /// shown as one. Fewer than that all get their own.
 const MOST_WAITING: usize = 4;
@@ -232,8 +230,9 @@ impl Day {
         if self.pushes.iter().any(|p| p.refs.iter().any(|r| r.1 == id)) {
             return None;
         }
-        // The same branch twice is two pushes, however quick.
-        let same = self.pushes.iter().position(|p| (p.at - e.at).abs() <= ONE_PUSH_S && p.refs.iter().all(|r| r.0 != branch));
+        // Branches that go up together have a row each, with one and the same
+        // time. The same branch twice is two pushes, however quick.
+        let same = self.pushes.iter().position(|p| p.at == e.at && p.refs.iter().all(|r| r.0 != branch));
         let push = same.unwrap_or_else(|| {
             self.pushes.push(Push { at: e.at, refs: Vec::new() });
             self.pushes.len() - 1
@@ -624,9 +623,9 @@ mod tests {
             _ => None,
         };
         assert_eq!(p(&mut d, "origin/a", 1, 2, 5), Some(0));
-        assert_eq!(p(&mut d, "origin/b", 0, 2, 6), Some(0));
+        assert_eq!(p(&mut d, "origin/b", 0, 2, 5), Some(0));
         assert_eq!(p(&mut d, "origin/a", 1, 2, 5), None, "read again");
-        assert_eq!(p(&mut d, "origin/a", 2, 3, 6), Some(1), "the same branch again");
+        assert_eq!(p(&mut d, "origin/a", 2, 3, 5), Some(1), "the same branch again");
         assert_eq!(p(&mut d, "origin/b", 2, 3, 60), Some(2));
         assert_eq!(d.remote("origin/a", &row(3, 4, 70, "fetch: fast-forward")), None);
         assert_eq!(d.totals().pushes, 3);
