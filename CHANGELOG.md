@@ -12,6 +12,7 @@
 - **Every tab can be hidden** in Settings, add-ons' tabs too; a hidden tab's add-on keeps working.
 - **AI usage** also works from the Claude desktop app's sign-in.
 - **AI usage shows what you used**, not only what is left: Claude Code and Codex side by side with their limits, today's tokens, sessions, last model and project, and an estimate at API list prices, over a map of your active days. Counted on this PC from the tools' own logs; only the counts are kept.
+- **Who is working now** (with AI usage, on Windows): Claude's and Codex's marks on the closed island while they work, with a dot when Claude waits for you and a tick when a turn is done. A click opens the AI tab; a switch in Settings, AI, turns it off.
 
 ## 0.1.0
 

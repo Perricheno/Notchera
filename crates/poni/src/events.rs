@@ -194,6 +194,8 @@ pub enum AppEvent {
     /// The AI tab's readings, typed keys and
     /// heads-up notices (`services::usage`).
     Usage(crate::services::usage::UsageEvent),
+    /// Who is working now, and which watcher says so (`services::agent_activity`).
+    Agents(u32, poni_core::agent_activity::Marks),
 
     /// Start with Windows is on (true) or off, read for the Settings page.
     Autostart(bool),

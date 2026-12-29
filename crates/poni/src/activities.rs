@@ -233,6 +233,8 @@ pub fn geom(m: &Mode, st: &AppState) -> Geom {
         _ => None,
     };
     let g = card.or_else(|| crate::pill::geom(m, st)).unwrap_or_else(|| classic_geom(m, st));
+    #[cfg(windows)]
+    let g = crate::agent_mark::widen(m, st, g);
     closed_sized(m, st, g)
 }
 
@@ -413,6 +415,10 @@ pub fn next_wake(m: &Mode, st: &AppState) -> Option<f64> {
     if let Some(t) = crate::pill::next_wake(m, st) {
         consider(t);
     }
+    #[cfg(windows)]
+    if let Some(t) = crate::agent_mark::next_wake(m, st) {
+        consider(t);
+    }
     next
 }
 
@@ -420,6 +426,15 @@ const BLINK_PERIOD: f64 = 5.5;
 const BLINK_LEN: f64 = 0.14;
 
 pub fn draw(ui: &mut Ui, st: &mut AppState, m: &Mode, body: Rect) {
+    // Who is working now sits beside whatever else rests here.
+    #[cfg(windows)]
+    let (whole, body) = (body, crate::agent_mark::beside(m, st, body));
+    draw_mode(ui, st, m, body);
+    #[cfg(windows)]
+    crate::agent_mark::draw(ui, st, m, whole);
+}
+
+fn draw_mode(ui: &mut Ui, st: &mut AppState, m: &Mode, body: Rect) {
     // The Caffeine page's chart goes once the island has been closed a moment.
     crate::pages::caffeine::put_away(ui, st);
     // A one-time code's card looks the same in every theme.

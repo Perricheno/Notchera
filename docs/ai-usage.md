@@ -4,7 +4,7 @@
 
 ## When it reads
 
-- **Nothing at rest.** Nothing is read until the AI tab opens or you switch on heads-up notices. From then on, one worker thread does the reading, and it sleeps whenever nothing needs it.
+- **Nothing at rest**, except for [who is working now](#who-is-working-now). For the cards, nothing is read until the AI tab opens or you switch on heads-up notices. From then on, one worker thread does the reading, and it sleeps whenever nothing needs it.
 - **While the tab is open:** this computer's files right away (at most once every 15 seconds if you keep opening it), then every minute; each service's server at most as often as the table below says.
 - **With heads-up notices on** (**Tell me before I run out**, off until you switch it on): while the tab is closed, the files every 5 minutes and each server at most every 10 minutes, so the island can say when a limit is nearly used up (80% by default), when it runs out, when it's back after its reset, and when a balance drops under $1.
 - **It rests** while the computer is locked or the screen is off. The notices also rest on battery saver.
@@ -13,6 +13,16 @@
 - **A program is never run for the notices.** Starting one costs far more than a request, so Antigravity's numbers are read only while the tab is open, at most every 15 minutes, and when you press **Refresh**. With the tab closed, the notices use the last numbers.
 
 - **Claude Code's and Codex's logs** are counted on a thread of their own, for [what you used](#what-you-used): as the tab opens, then every 15 seconds while it is on screen, and once a day with the notices on. After the first look, only what the logs gained is read.
+
+## Who is working now
+
+On Windows, while Claude Code or Codex works, its mark is on the closed island, both when both work, with a small number when several sessions do. It turns while they work, stops with a yellow dot when Claude waits for you, and has a green tick for a few seconds when a turn is done. A click on it opens the AI tab. It is on with the add-on; **Who is working now** in Settings, AI, switches it off.
+
+- **Reads:** Claude Code's session logs (`~/.claude/projects/`) and its list of running sessions (`~/.claude/sessions/<number>.json`), Codex's session logs (`~/.codex/sessions/`), and which `claude.exe` and `codex.exe` processes run. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are followed. The Claude app's Claude Code sessions write the same logs, so they count. Those logs hold your conversations: only the kind and time of each event is kept, nothing goes into Notchera's log, and nothing is sent. The tools' settings aren't changed.
+- **When:** Windows says when a log changes, and only what was added is read. A log Codex keeps open changes without notice, so while Codex runs, its 8 newest logs are checked every 3 seconds. All of it stops while the PC is locked or the screen is off.
+- **Working** means a turn is under way, not that the app is open. A subagent counts as its own session. Quiet is not the end: a turn stays on for 15 minutes without a new event, or an hour while a tool runs, and goes at once when its program closes.
+- **Waiting for you** shows only when the tool says so: Claude Code in its list of sessions or by asking a question, Codex by asking a question. Codex doesn't write down that it waits for an approval, so then it shows as working.
+- **Not seen:** sessions in WSL, on another computer or in the cloud.
 
 ## What every reader keeps to
 

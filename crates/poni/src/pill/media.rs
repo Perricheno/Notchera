@@ -128,6 +128,9 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect) -> bool {
     let accent = st.media_accent();
 
     // The glow lies under everything else.
+    #[cfg(windows)]
+    glow(ui, crate::agent_mark::around(st, body), accent, level);
+    #[cfg(not(windows))]
     glow(ui, body, accent, level);
     let art = Rect::new(body.x + ART_INSET, cy - ART / 2.0, ART, ART);
     draw_art(ui, st, art, lerp(PAUSED_ART, 1.0, level));
