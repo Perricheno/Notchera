@@ -548,6 +548,8 @@ pub struct App {
     outgoing: Option<(Mode, f64, Geom, f32)>,
     /// A page switch in progress: (from page, start time, slide direction).
     page_anim: Option<(PageKind, f64, f32)>,
+    /// What the last frame's drawing took, without showing it (the self-test).
+    draw_ms: f64,
     /// Where the hover (dwell) timer was last armed; None when it isn't.
     hover_arm: Option<Point>,
     /// The pointer left the open island: close it on the next frame.
@@ -773,6 +775,7 @@ impl App {
             tray_retries: 0,
             outgoing: None,
             page_anim: None,
+            draw_ms: 0.0,
             hover_arm: None,
             collapse_due: false,
             left_at: f64::NEG_INFINITY,
@@ -1717,11 +1720,15 @@ impl App {
     /// Something in the Settings window glides: the frame clock keeps
     /// ticking at the display's rate until it has arrived.
     fn settings_moving(&self) -> bool {
-        self.settings_win.as_ref().is_some_and(|w| w.view.moving)
+        self.settings_win.as_ref().is_some_and(|w| w.view.moving) || self.settings_touch_busy()
     }
 
     fn handle_settings_window(&mut self, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, deferred: &mut Vec<Deferred>) -> Option<LRESULT> {
-        let w = self.settings_win.as_mut().filter(|w| w.hwnd == hwnd)?;
+        self.settings_win.as_ref().filter(|w| w.hwnd == hwnd)?;
+        if let Some(handled) = self.settings_touch(msg, wp, lp, deferred) {
+            return handled;
+        }
+        let w = self.settings_win.as_mut()?;
         let xy = |lp: LPARAM| ((lp.0 & 0xffff) as u16 as i16 as i32, ((lp.0 >> 16) & 0xffff) as u16 as i16 as i32);
         match msg {
             WM_NCHITTEST => {
@@ -3444,6 +3451,10 @@ impl App {
             } else {
                 Geom::new(g.w + HOVER_LIFT.0, g.h + HOVER_LIFT.1, g.r + HOVER_LIFT.2)
             }
+        } else if let (Mode::Expanded(page), Some(s)) = (m, self.st.ui.swipe) {
+            // Mid-swipe the island is between the two pages' heights.
+            let h = if s.page == *page { s.height(g.w) } else { g.h };
+            Geom::new(g.w, h, g.r)
         } else {
             g
         }
@@ -3527,6 +3538,7 @@ impl App {
             self.refresh_time();
             self.tick();
             self.run_commands(deferred);
+            self.settings_touch_step(self.clock.period() as f32, deferred);
             self.paint_settings_if_dirty(deferred);
             self.clock.set_active(self.settings_moving());
             self.motion = None;
@@ -3606,7 +3618,7 @@ impl App {
             dt = dt.min(period);
         }
         let dt = dt.clamp(0.0, 0.05) as f32;
-        let springing = self.spring_swipe(dt);
+        let fingering = self.touch_step(dt, now);
         // Today's tiles need the readings only while the page shows.
         self.set_stats(self.mode == Mode::Expanded(PageKind::Today));
         self.set_sysmon(self.mode == Mode::Expanded(PageKind::System));
@@ -3619,6 +3631,7 @@ impl App {
         self.sync_spot();
         self.place_island();
         self.note_motion(retarget, rendered_at, period, dt as f64);
+        self.note_touch_motion(fingering, rendered_at, period, dt as f64);
 
         let scale = self.gfx.scale();
         let (sw, sh) = (self.surface.w, self.surface.h);
@@ -3648,7 +3661,7 @@ impl App {
         // Content is masked to the island silhouette only while the outline
         // or the content moves. At rest every layout fits inside the body,
         // and skipping the mask layer keeps ambient frames cheap.
-        let morphing = !self.island.settled() || self.outgoing.is_some();
+        let morphing = !self.island.settled() || self.outgoing.is_some() || self.st.ui.swipe.is_some();
         let mode = self.mode;
         let transition = self.page_anim.and_then(|(from, t0, dir)| {
             let t = ((now - t0) / PAGE_SWITCH) as f32;
@@ -3669,6 +3682,7 @@ impl App {
         };
         let mut wheel_left = 0.0;
         let draw_from = clock::mono();
+        let drawing = std::time::Instant::now();
         let mut drawn_at = draw_from;
         // Glass: copy the screen under the window while the GPU draws (the
         // self-test brings its own backdrop), then draw this frame's glass
@@ -3805,6 +3819,7 @@ impl App {
                     pwarn!("EndDraw failed: {e}");
                 }
                 drawn_at = clock::mono();
+                self.draw_ms = drawing.elapsed().as_secs_f64() * 1000.0;
                 out
             }
             Err(e) => {
@@ -3834,6 +3849,8 @@ impl App {
                 }
             }
         }
+        // Nothing here scrolls: a glide has nowhere to go.
+        self.input.pan_done |= self.input.gliding && self.input.pan != 0.0;
         self.input.end_frame();
         let lifted = self.forget_lifted_finger();
 
@@ -3873,6 +3890,7 @@ impl App {
             None => {}
         }
         self.run_commands(deferred);
+        self.settings_touch_step(dt, deferred);
         self.paint_settings_if_dirty(deferred);
 
         // Decide whether to keep the frame clock running. Real motion runs
@@ -3891,7 +3909,7 @@ impl App {
             || !self.st.cmds.is_empty()
             || self.outgoing.is_some()
             || self.page_anim.is_some()
-            || springing
+            || fingering
             || lifted
             || self.settings_moving();
         // The display mode's rate, not the measured period: a divisor that
@@ -4809,6 +4827,11 @@ impl App {
         self.monitor.dpi = dpi;
         self.set_dpi(dpi);
         self.request_frame();
+    }
+
+    /// Self-test: a finger's scroll and swipe (`app_touch.rs`).
+    pub fn selftest_touch(&mut self) -> Vec<(&'static str, bool, String)> {
+        self.selftest_touch_run()
     }
 
     pub fn selftest_set_expanded(&mut self, on: bool) {

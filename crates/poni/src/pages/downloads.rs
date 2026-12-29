@@ -176,7 +176,7 @@ fn list(ui: &mut Ui, st: &mut AppState, r: Rect) {
     // keeps switching pages).
     let max_scroll = (jobs.len() as f32 * ROW_H - view.h).max(0.0);
     if max_scroll > 0.0 {
-        s.scroll -= ui.wheel_in(view) * ROW_H;
+        s.scroll = ui.scroll(view, s.scroll, max_scroll, ROW_H);
     }
     s.scroll = s.scroll.clamp(0.0, max_scroll);
     // After an idle gap (the frame clock was parked) step as if one frame passed.
@@ -184,7 +184,7 @@ fn list(ui: &mut Ui, st: &mut AppState, r: Rect) {
     let dt = if now > s.drawn { (now - s.drawn).min(1.0 / 30.0) as f32 } else { 0.0 };
     s.drawn = now;
     let (scroll, moving) = super::tasks::glide(s.shown_scroll.clamp(0.0, max_scroll), s.scroll, dt);
-    s.shown_scroll = scroll;
+    s.shown_scroll = if ui.dragging_in(view) { s.scroll } else { scroll };
     if moving {
         ui.request_anim();
     }

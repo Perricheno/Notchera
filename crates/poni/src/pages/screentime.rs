@@ -198,7 +198,7 @@ fn draw_apps(ui: &mut Ui, st: &mut AppState, page: &mut Page, view: &View, r: Re
     ui.c.text("Most used", Rect::new(r.x, r.y, r.w, 18.0), &TextStyle::footnote().weight(Weight::Semibold).color(palette::TEXT_DIM));
     let list = Rect::new(r.x, r.y + 22.0, r.w, r.h - 22.0 - PILL_REGULAR - 8.0);
     let max = (apps.len() as f32 * ROW_H - list.h).max(0.0);
-    page.scroll = (page.scroll - ui.wheel_in(list) * ROW_H).clamp(0.0, max);
+    page.scroll = ui.scroll(list, page.scroll, max, ROW_H);
     if apps.is_empty() {
         ui.c.text("Nothing yet today", list, &TextStyle::footnote().color(palette::TEXT_FAINT).center());
     }

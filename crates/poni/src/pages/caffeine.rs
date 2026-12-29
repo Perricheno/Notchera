@@ -966,7 +966,7 @@ fn list(ui: &mut Ui, st: &mut AppState, lay: &Layout, c: &Chart, pick: Option<u3
     } else {
         let s = &mut st.ui.caffeine;
         let max = (day.len() as f32 * ROW_H - r.h).max(0.0);
-        s.scroll = (s.scroll - ui.wheel_in(r) * ROW_H).clamp(0.0, max);
+        s.scroll = ui.scroll(r, s.scroll, max, ROW_H);
         if std::mem::take(&mut s.reveal) {
             if let Some(i) = day.iter().position(|d| Some(d.id) == pick) {
                 let top = i as f32 * ROW_H;

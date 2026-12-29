@@ -54,11 +54,12 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect, page: PageKind, transiti
     // the bottom corners out of the card for a few frames: the card's
     // outline masks them while it runs. At rest every page stays inside its
     // padding, so the mask (a layer) costs nothing then.
-    if tr.is_some() {
+    let sliding = tr.is_some() || st.ui.swipe.is_some();
+    if sliding {
         ui.c.push_outline_mask(&super::shape::segments(body, st.settings.corner_radius));
     }
     pages::draw_pages(ui, st, body, header, page, tr);
-    if tr.is_some() {
+    if sliding {
         ui.c.pop_shape_mask();
     }
     // Hover labels sit on top of the page, outside the content clip.

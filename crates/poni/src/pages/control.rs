@@ -212,7 +212,7 @@ fn draw_page(ui: &mut Ui, st: &mut AppState, view: Rect, page: &mut Page) {
 
     let brightness = s.brightness != Value::Absent;
     let content = content_height(brightness);
-    page.scroll -= ui.wheel_in(view) * WHEEL_STEP;
+    page.scroll = ui.scroll(view, page.scroll, content - view.h, WHEEL_STEP);
     page.scroll = clamp_scroll(page.scroll, content, view.h);
 
     ui.c.clip(view);

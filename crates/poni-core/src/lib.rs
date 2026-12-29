@@ -19,6 +19,7 @@ pub mod callink;
 pub mod datetime;
 pub mod downloads;
 pub mod frames;
+pub mod fling;
 pub mod frametime;
 pub mod geom;
 pub mod glass;

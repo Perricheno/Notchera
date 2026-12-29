@@ -1121,6 +1121,8 @@ struct Scroll {
     at: f32,
     to: f32,
     content_h: f32,
+    /// The furthest it scrolls, as last drawn.
+    max: f32,
     /// A trackpad's points since the last frame.
     pending: f32,
 }
@@ -1213,6 +1215,16 @@ impl View {
     pub fn scroll_by(&mut self, p: Point, points: f32) {
         self.input.mouse = Some(p);
         self.scroll.pending += points;
+    }
+
+    /// How much further the content goes under a finger moving by `dy`
+    /// (DIPs, + = down).
+    pub fn room(&self, dy: f32) -> f32 {
+        if dy < 0.0 {
+            (self.scroll.max - self.scroll.to).max(0.0)
+        } else {
+            self.scroll.to.max(0.0)
+        }
     }
 
     /// Draw the window on `c` for `st`, light or dark.
@@ -1446,6 +1458,7 @@ fn draw(ui: &mut Ui, st: &mut AppState, section: Section, frame: Frame, light: b
         m.jump(skey, sc.to);
     }
     sc.to = sc.to.clamp(0.0, max_scroll);
+    sc.max = max_scroll;
     sc.at = m.slide(skey, sc.to, SCROLLING);
     if sc.at != sc.to {
         // The whole content moves, and the edge it scrolls under.

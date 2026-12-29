@@ -280,7 +280,7 @@ fn focus(ui: &mut Ui) {
 pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     let now = ui.now;
     // Opened by its tab: ready to type in.
-    if std::mem::take(&mut st.ui.focus_terminal) {
+    if !ui.preview && std::mem::take(&mut st.ui.focus_terminal) {
         focus(ui);
     }
     if NOTE.get().is_some_and(|n| now >= n.1) {
@@ -300,6 +300,10 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     let (cw, ch) = ((w20 / 20.0).max(1.0), line.max(FONT));
     let cols = (((view.w - 2.0 * PAD) / cw).floor() as u16).max(20);
     let rows = (((view.h - 2.0 * PAD) / ch).floor() as u16).max(5);
+    // Only glimpsed beside a swiping finger: no shell for that.
+    if ui.preview {
+        return;
+    }
     term::ensure_started(rows, cols, now);
     let g = Grid { origin: Point::new(view.x + PAD, view.y + PAD), cw, ch, rows, cols, scale: ui.c.scale() };
 

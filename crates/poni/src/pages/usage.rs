@@ -1074,8 +1074,7 @@ fn inside(view: Rect, r: Rect) -> bool {
 fn scroll_to(ui: &mut Ui, s: &mut UsageUi, view: Rect, content_h: f32, target: Option<(f32, f32)>, dt: f32, moving: &mut bool) -> f32 {
     let max = (content_h - view.h).max(0.0);
     if max > 0.0 {
-        let notches = ui.wheel_in(view);
-        s.scroll -= notches * WHEEL_STEP;
+        s.scroll = ui.scroll(view, s.scroll, max, WHEEL_STEP);
     }
     if let Some((top, h)) = target {
         if top < s.scroll {
@@ -1085,7 +1084,7 @@ fn scroll_to(ui: &mut Ui, s: &mut UsageUi, view: Rect, content_h: f32, target: O
         }
     }
     s.scroll = s.scroll.clamp(0.0, max);
-    s.shown_scroll = if s.still { s.scroll } else { glide(s.shown_scroll.clamp(0.0, max), s.scroll, dt, 0.25, moving) };
+    s.shown_scroll = if s.still || ui.dragging_in(view) { s.scroll } else { glide(s.shown_scroll.clamp(0.0, max), s.scroll, dt, 0.25, moving) };
     s.shown_scroll
 }
 

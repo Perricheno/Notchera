@@ -564,7 +564,7 @@ fn scroll(ui: &mut Ui, st: &mut AppState, k: usize, id: u64, r: Rect, content: f
             }
         }
     }
-    at -= ui.wheel_in(r) * HOUR_W * 2.0;
+    at = ui.scroll(r, at, max, HOUR_W * 2.0);
     let at = at.clamp(0.0, max);
     st.weather.scroll[k] = at;
     at
