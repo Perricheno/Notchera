@@ -493,6 +493,11 @@ pub struct App {
     /// Who is working now: its watcher while it is on, and which one that is.
     agent_watch: Option<services::agent_activity::AgentWatch>,
     agent_generation: u32,
+    /// Code today's watcher and what it was started with (`sync_code`).
+    code_watch: Option<(services::code_today::CodeWatch, services::code_today::Choice)>,
+    code_generation: u32,
+    /// The day it was last told of.
+    code_day: u8,
     /// Show over games: the game's frames, counted while the readout shows.
     frames: Option<services::frames::Frames>,
     /// The process whose frames count (the full-screen app).
@@ -748,6 +753,9 @@ impl App {
             usage_watch: services::usage::Watch::default(),
             agent_watch: None,
             agent_generation: 0,
+            code_watch: None,
+            code_generation: 0,
+            code_day: 0,
             frames: None,
             game_pid: None,
             game_peek_until: 0.0,
@@ -1999,6 +2007,12 @@ impl App {
             }
             TIMER_MINUTE => {
                 self.schedule_minute_timer();
+                // A new day: the counter starts from nothing.
+                let day = clock::local_now().day;
+                if let Some((w, _)) = self.code_watch.as_ref().filter(|_| self.code_day != day) {
+                    w.nudge();
+                    self.code_day = day;
+                }
                 self.calendars_tick();
                 self.iphone_tick();
             }
@@ -2084,6 +2098,7 @@ impl App {
     /// thread starts the first time either wants it (`Services::usage_watch`).
     fn set_usage_watch(&mut self) {
         self.sync_agents();
+        self.sync_code();
         // The self-test's scenes show made-up readings: nothing is read.
         let here = !self.locked && !self.display_off && self.selftest.is_none();
         let w = services::usage::Watch {
@@ -2120,6 +2135,32 @@ impl App {
         self.agent_watch = if on { services::agent_activity::AgentWatch::start(self.agent_generation, self.sink.clone()) } else { None };
         if !on {
             self.st.agents.set(Default::default(), self.st.now);
+        }
+    }
+
+    /// Code today: its watcher runs while one of its two switches is on, and
+    /// starts anew when the projects change. With nobody at the PC it still
+    /// notices commits, whose pictures wait. Every frame; it does something
+    /// only on a change.
+    fn sync_code(&mut self) {
+        // The self-test shows made-up days.
+        if self.selftest.is_some() || self.in_selftest {
+            return;
+        }
+        self.st.code.still = self.animations_off || self.locked || self.display_off;
+        let s = &self.st.settings.code;
+        let want = s.on().then(|| services::code_today::Choice { counter: s.counter, added: s.added.clone(), removed: s.removed.clone() });
+        if self.code_watch.as_ref().map(|w| &w.1) != want.as_ref() && self.services.is_some() {
+            self.code_generation = self.code_generation.wrapping_add(1);
+            // The old one ends before the new one starts.
+            self.code_watch = None;
+            self.code_watch = want.and_then(|c| Some((services::code_today::CodeWatch::start(self.code_generation, c.clone(), self.sink.clone())?, c)));
+            if self.code_watch.is_none() {
+                self.st.code.clear();
+            }
+        }
+        if let Some((w, _)) = &self.code_watch {
+            w.rest(self.locked || self.display_off || self.st.power.saver);
         }
     }
 
@@ -2652,7 +2693,12 @@ impl App {
             AppEvent::Profile(report) => self.on_profile(report),
             AppEvent::Usage(ev) => self.on_usage(ev),
             // (One from a watcher already ended says nothing.)
-            AppEvent::Code(..) => {}
+            AppEvent::Code(from, report) => {
+                if from == self.code_generation && self.code_watch.is_some() {
+                    let news = self.st.settings.code.news;
+                    self.st.code.report(*report, news, now);
+                }
+            }
             AppEvent::Agents(from, marks) => {
                 if from == self.agent_generation && self.agent_watch.is_some() {
                     self.st.agents.set(marks, now);
@@ -3420,7 +3466,7 @@ impl App {
     /// The closed island rests invisible, a strip at the top edge that only
     /// catches the pointer: the Hidden idle look, or stepped aside.
     fn rests_hidden(&self) -> bool {
-        self.mode == Mode::Aside || (self.mode == Mode::Idle && self.st.settings.idle_style == IdleStyle::Hidden && !crate::agent_mark::shows(&self.mode, &self.st))
+        self.mode == Mode::Aside || (self.mode == Mode::Idle && self.st.settings.idle_style == IdleStyle::Hidden && !crate::agent_mark::shows(&self.mode, &self.st) && !crate::code_mark::shows(&self.mode, &self.st))
     }
 
     /// Step aside: where the island rests (what it shows at rest, the clock
@@ -3569,6 +3615,10 @@ impl App {
         if !self.in_selftest && self.last_call.tick(&mut self.st, here) {
             self.request_frame();
         }
+        // A commit's, push's or pull's picture, one after another, whenever
+        // nothing else has the island.
+        let waits = self.st.notice.as_ref().is_none_or(|n| n.stays()) && self.st.hud.is_none() && self.st.voice.phase == crate::voice_ui::Phase::Idle;
+        self.st.code.tick(now, waits && !self.fullscreen_hidden && !self.locked && !self.display_off && !self.expanded);
         self.script_tick();
         // Sun & weather, System, AI usage or Downloader switched off: its tab is gone.
         let gone = match self.st.page {

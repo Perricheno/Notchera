@@ -96,8 +96,9 @@ pub fn geom(m: &Mode, st: &AppState) -> Option<Geom> {
         Mode::Hud(t) => hud::geom(*t, st),
         Mode::Notice => notice::geom(st),
         Mode::Expanded(p) => expanded::geom(*p, st),
-        // Classic's invisible strip, as for the Hidden idle look.
-        Mode::Aside => None,
+        // Classic's invisible strip, as for the Hidden idle look; and a
+        // commit's picture, the same in every theme.
+        Mode::Aside | Mode::Code => None,
     }
 }
 
@@ -115,7 +116,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, m: &Mode, body: Rect) -> bool {
         Mode::Activity(a) => live::draw(ui, st, *a, body),
         Mode::Hud(t) => hud::draw(ui, st, *t, body),
         Mode::Notice => notice::draw(ui, st, body),
-        Mode::Expanded(_) | Mode::Aside => false,
+        Mode::Expanded(_) | Mode::Aside | Mode::Code => false,
     }
 }
 

@@ -152,6 +152,10 @@ pub enum Icon {
     People,
     Pencil,
     Picture,
+    /// Code today: a commit, a push and a pull.
+    Commit,
+    ArrowUp,
+    ArrowDown,
 }
 
 /// A service's mark, for its card on the AI tab and its notices.
@@ -209,6 +213,9 @@ pub fn parts(icon: Icon) -> &'static [Part] {
         Picture => p![line("M3 5h18v14H3Z"), line("M3 16l5-5l5 5l3-3l5 5")],
         Video => p![line("M3 7h12v10H3Z"), line("M15 11l6-3.5v9L15 13")],
         People => p![line("M12.5 8.5a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0Z"), line("M2.5 19c1-3 3.5-4.5 6.5-4.5s5.5 1.5 6.5 4.5"), line("M16 5.5a3.5 3.5 0 0 1 0 6.5"), line("M18 14.8c1.8.7 3 2.1 3.6 4.2")],
+        Commit => p![line("M17.25 12a5.25 5.25 0 1 1-10.5 0a5.25 5.25 0 1 1 10.5 0Z"), line("M1.5 12h5.25"), line("M17.25 12h5.25")],
+        ArrowUp => p![line("M12 20.5V4"), line("M5 11l7-7l7 7")],
+        ArrowDown => p![line("M12 3.5V20"), line("M5 13l7 7l7-7")],
         Play => p![f(PH_PLAY)],
         Pause => p![f(PH_PAUSE)],
         Next => p![f(PH_NEXT)],
@@ -400,7 +407,7 @@ mod tests {
         Icon::Lock,
         Icon::Terminal, Icon::Wifi, Icon::Airplane, Icon::Sun, Icon::Speaker, Icon::SpeakerMute, Icon::MicOff,
         Icon::Power, Icon::Hourglass, Icon::ChevronLeft, Icon::ChevronRight, Icon::ChevronUp, Icon::ChevronDown,
-        Icon::Person, Icon::Send, Icon::Globe, Icon::Envelope, Icon::Brackets, Icon::Video, Icon::PhotoCamera, Icon::People, Icon::Pencil, Icon::Picture,
+        Icon::Person, Icon::Send, Icon::Globe, Icon::Envelope, Icon::Brackets, Icon::Video, Icon::PhotoCamera, Icon::People, Icon::Pencil, Icon::Picture, Icon::Commit, Icon::ArrowUp, Icon::ArrowDown,
     ];
 
     #[test]

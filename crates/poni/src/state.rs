@@ -712,6 +712,9 @@ pub struct AppState {
     /// Who is working now, on the closed island (`agent_mark`).
     #[cfg(windows)]
     pub agents: crate::agent_mark::AgentView,
+    /// Today's commits, pushes, pulls and lines, there too (`code_mark`).
+    #[cfg(windows)]
+    pub code: crate::code_mark::CodeView,
     /// Calendar links: Settings' rows, and the events for the Today page.
     pub calendars: crate::pages::calendars::Calendars,
     /// The iPhone link: Settings' rows, and the readings for the Health page.
@@ -797,6 +800,8 @@ impl AppState {
             usage: UsageState::default(),
             #[cfg(windows)]
             agents: Default::default(),
+            #[cfg(windows)]
+            code: Default::default(),
             calendars: Default::default(),
             iphone: Default::default(),
             cmds: Vec::new(),

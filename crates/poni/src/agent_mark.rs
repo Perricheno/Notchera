@@ -111,6 +111,8 @@ fn place(m: &Mode, st: &AppState) -> Option<Place> {
             Activity::Media | Activity::Timer | Activity::MediaTimer | Activity::Download | Activity::Recording | Activity::Meeting => Some(Place::Strip),
             Activity::Game | Activity::Dictation => None,
         },
+        // Beside a commit's picture: the tools go on working.
+        Mode::Code => Some(Place::Strip),
         _ => None,
     }
 }
@@ -118,6 +120,24 @@ fn place(m: &Mode, st: &AppState) -> Option<Place> {
 /// The marks show in `m`.
 pub fn shows(m: &Mode, st: &AppState) -> bool {
     st.agents.marks.any() && place(m, st).is_some()
+}
+
+/// How wide the marks make the island in `m`.
+pub fn strip_w(m: &Mode, st: &AppState) -> f32 {
+    if shows(m, st) {
+        INSET + st.agents.width()
+    } else {
+        0.0
+    }
+}
+
+/// How much of Diorama's picture their capsule takes, with a gap after it.
+pub fn on_picture_w(st: &AppState) -> f32 {
+    if st.agents.marks.any() {
+        st.agents.width() + 10.0 + 6.0
+    } else {
+        0.0
+    }
 }
 
 /// `g`, the island's size for `m`, with room for the marks.
