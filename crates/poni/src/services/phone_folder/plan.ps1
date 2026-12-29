@@ -11,6 +11,17 @@ function Test-FolderLan([uint32]$index, [string]$ip, $adapters, $profiles, $addr
     return ($hardware.Count -eq 1 -and $network.Count -eq 1 -and $network[0].NetworkCategory -eq 'Private' -and $local.Count -eq 1)
 }
 
+# The adapters the folder's firewall rule is tied to: the PC's own Wi-Fi and
+# wired ones, so never a hotspot's or a VPN's, which are virtual. The caller
+# passes the result of Get-NetAdapter -Physical.
+function Get-FolderAliases($adapters) {
+    foreach ($a in $adapters) {
+        if ($a.HardwareInterface -and !$a.Virtual -and $a.InterfaceType -in 6,71) {
+            [Management.Automation.WildcardPattern]::Escape($a.Name)
+        }
+    }
+}
+
 # Whether a firewall rule's protocol and ports include SMB's (445, 139).
 function Test-FolderPort($protocol, $localPorts) {
     if ($protocol -notin 'TCP','6','Any','256') { return $false }

@@ -191,6 +191,16 @@ mod tests {
         ]
     }
     #[test]
+    fn never_the_hotspot_network() {
+        // Phone drop's hotspot: virtual, private address, no gateway.
+        let mut all = Vec::from(networks(true, false));
+        let hotspot = || Adapter { endpoint: Endpoint { index: 3, ip: "192.168.137.1".parse().unwrap() }, physical: false, private: true, gateway: false, metric: 1 };
+        all.push(hotspot());
+        assert_eq!(select_lan(&all), select_lan(&networks(true, false)));
+        assert_eq!(select_lan(&[hotspot()]), None);
+    }
+
+    #[test]
     fn home_private_vpn_public() {
         assert_eq!(select_lan(&networks(true, false)), Some(HOME));
         assert_eq!(select_lan(&networks(true, true)), Some(HOME));

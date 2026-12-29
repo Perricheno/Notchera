@@ -189,7 +189,9 @@ public static class PhoneRights {
             if ($access.Count -ne 1 -or $access[0].AccountName -ne $login -or ($encrypt -and !$share.EncryptData)) { throw 'share ACL' }
         }
         Firewall = {
-            New-NetFirewallRule -Name $rule -DisplayName 'Notchera iPhone folder' -Description $tag -Direction Inbound -Action Allow -Program System -Protocol TCP -LocalPort 445 -RemoteAddress LocalSubnet -Profile Private -EdgeTraversalPolicy Block | Out-Null
+            $own = [string[]]@(Get-FolderAliases @(Get-NetAdapter -Physical))
+            if (!$own.Count) { throw 'adapter' }
+            New-NetFirewallRule -InterfaceAlias $own -Name $rule -DisplayName 'Notchera iPhone folder' -Description $tag -Direction Inbound -Action Allow -Program System -Protocol TCP -LocalPort 445 -RemoteAddress LocalSubnet -Profile Private -EdgeTraversalPolicy Block | Out-Null
             if (!(Get-NetFirewallRule -PolicyStore ActiveStore -Name $rule)) { throw 'inactive' }
         }
         Activate = {

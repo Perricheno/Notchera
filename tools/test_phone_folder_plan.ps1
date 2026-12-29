@@ -46,6 +46,14 @@ if (Test-FolderLan 3 '10.0.0.2' $adapters $profiles $addresses) { throw 'VPN end
 if (Test-FolderLan 7 '192.168.1.20' @() @() @()) { throw 'no network' }
 '6 fake network cases passed.'
 
+# The firewall rule names the PC's own adapters, never a hotspot's (virtual).
+$wired = [pscustomobject]@{ Name='Ethernet [2]'; HardwareInterface=$true; Virtual=$false; InterfaceType=6 }
+$wifi = [pscustomobject]@{ Name='Wi-Fi'; HardwareInterface=$true; Virtual=$false; InterfaceType=71 }
+$spot = [pscustomobject]@{ Name='Local Area Connection* 10'; HardwareInterface=$false; Virtual=$true; InterfaceType=71 }
+$own = @(Get-FolderAliases @($wifi,$spot,$wired))
+if (($own -join '|') -cne 'Wi-Fi|Ethernet `[2`]') { throw "aliases: $($own -join '|')" }
+'Alias cases passed.'
+
 $pfn = 'Microsoft.Win32WebViewHost_cw5n1h2txyewy'
 foreach ($case in @(
         @('TCP', @('445'), $true), @('TCP', @('Any'), $true), @('Any', @('Any'), $true), @('TCP', @('100-500'), $true),
