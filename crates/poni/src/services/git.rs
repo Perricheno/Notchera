@@ -62,7 +62,8 @@ impl Git {
 
     /// Ask in the folder `dir`; what Git wrote.
     pub fn ask<S: AsRef<OsStr>>(&self, dir: &Path, args: impl IntoIterator<Item = S>, pace: Pace) -> Result<Vec<u8>, Failed> {
-        self.ask_at(dir, args, pace, &mut Duration::ZERO)
+        let mut cost = Duration::ZERO;
+        self.ask_at(dir, args, pace, &mut cost)
     }
 
     /// [`ask`](Self::ask), and add the processor time it took to `cost`.
