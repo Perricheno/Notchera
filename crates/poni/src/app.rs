@@ -51,7 +51,6 @@ const TIMER_HOVER: usize = 1;
 const TIMER_COLLAPSE: usize = 2;
 const TIMER_WAKE: usize = 3;
 const TIMER_SAVE: usize = 4;
-const TIMER_STATS: usize = 5;
 const TIMER_MINUTE: usize = 6;
 pub const TIMER_SELFTEST: usize = 7;
 const TIMER_TRAY: usize = 8;
@@ -482,7 +481,6 @@ pub struct App {
     /// Window classes already logged for covering the island (once each).
     covered_by: HashSet<String>,
     shown: bool,
-    stats_on: bool,
     /// The System page's sampler thread: from the start while its history is
     /// kept (`Settings::system_history_on`: System on, its history kept),
     /// else from the first time the page opens or a game's readout needs it.
@@ -755,7 +753,6 @@ impl App {
             raises_left: 0,
             covered_by: HashSet::new(),
             shown: false,
-            stats_on: false,
             sysmon: None,
             sysmon_on: false,
             sysmon_rest: poni_core::sysmon::Rest::default(),
@@ -1357,7 +1354,7 @@ impl App {
                         // Held still on it, it doesn't open by itself either.
                         self.cancel_hover();
                     }
-                } else if self.text_focus && self.input.pressed_id != self.input.focused && !self.st.voice.capturing {
+                } else if self.text_focus && self.input.pressed_id != self.input.focused && !self.st.voice.capturing && !pages::today::keeps_keys(&self.st, self.input.pressed_id) {
                     self.blur_text();
                 }
                 self.request_frame();
@@ -2015,9 +2012,6 @@ impl App {
                     let _ = KillTimer(self.hwnd, TIMER_SAVE);
                 }
                 self.save_now();
-            }
-            TIMER_STATS => {
-                self.st.stats = services::sysstats::sample();
             }
             TIMER_MINUTE => {
                 self.schedule_minute_timer();
@@ -2716,7 +2710,6 @@ impl App {
                     self.st.shelf_thumbs.insert(path, image);
                 }
             }
-            AppEvent::Stats(s) => self.st.stats = s,
             AppEvent::MeetingEnded(why) => self.meeting_stop(Some(why)),
             AppEvent::System(m) => {
                 // A reading still on its way when the page closed is dropped.
@@ -2927,7 +2920,7 @@ impl App {
             if self.text_focus {
                 self.blur_text();
             }
-            self.set_stats(false);
+            self.st.ui.cal.reset();
             self.set_sysmon(false);
             // Settings closes with the island: it opens again on the page it was opened from.
             if self.st.page == PageKind::Settings {
@@ -3012,8 +3005,8 @@ impl App {
         }
     }
 
-    /// Where calendar events go in (`app_calendars.rs`): the Today page's
-    /// list. `None`: no calendar is linked.
+    /// Where calendar events go in (`app_calendars.rs`): the calendar page's
+    /// days. `None`: no calendar is linked.
     fn calendar_events(&mut self, events: Option<Vec<poni_core::agenda::Event>>) {
         self.st.agenda = events;
     }
@@ -3063,22 +3056,6 @@ impl App {
         match rec.stop() {
             Ok((file, secs)) => self.st.meeting.saved = Some(crate::state::SavedMeeting { file, secs }),
             Err(e) => self.st.meeting.error = Some(e),
-        }
-    }
-
-    fn set_stats(&mut self, on: bool) {
-        // (A film shows made-up readings only.)
-        if on == self.stats_on || self.filming {
-            return;
-        }
-        self.stats_on = on;
-        unsafe {
-            if on {
-                self.st.stats = services::sysstats::sample();
-                SetTimer(self.hwnd, TIMER_STATS, 1000, None);
-            } else {
-                let _ = KillTimer(self.hwnd, TIMER_STATS);
-            }
         }
     }
 
@@ -3527,7 +3504,8 @@ impl App {
             return;
         }
         self.text_focus = true;
-        if self.filming {
+        // (Nor does the self-test: its window must stay one that never takes the focus.)
+        if self.filming || self.in_selftest {
             return;
         }
         unsafe {
@@ -3756,6 +3734,10 @@ impl App {
         if !self.in_selftest && self.last_call.tick(&mut self.st, here) {
             self.request_frame();
         }
+        // Your own events' reminders, the same way.
+        if !self.in_selftest && crate::event_reminder::tick(&mut self.st, here) {
+            self.request_frame();
+        }
         // A commit's, push's or pull's picture, one after another, whenever
         // nothing else has the island.
         let waits = self.st.notice.as_ref().is_none_or(|n| n.stays()) && self.st.hud.is_none() && self.st.voice.phase == crate::voice_ui::Phase::Idle;
@@ -3875,8 +3857,6 @@ impl App {
         }
         let dt = dt.clamp(0.0, 0.05) as f32;
         let fingering = self.touch_step(dt, now);
-        // Today's tiles need the readings only while the page shows.
-        self.set_stats(self.mode == Mode::Expanded(PageKind::Today));
         self.set_sysmon(self.mode == Mode::Expanded(PageKind::System));
         self.set_usage_watch();
         // The Pill theme floats the island below the top edge.
@@ -4313,6 +4293,10 @@ impl App {
         let singing = self.mode == Mode::Activity(activities::Activity::Media);
         let watched = visible && !((pill::on(self.st.settings.theme) || singing) && (self.locked || self.display_off));
         if let Some(t) = activities::next_wake(&self.mode, &self.st).filter(|_| watched) {
+            consider(t);
+        }
+        // Your own events' next reminder, when it is within the day.
+        if let Some(t) = crate::event_reminder::wake(&self.st) {
             consider(t);
         }
         // Caffeine's reminder comes on its minute, the island asleep or not
@@ -4777,7 +4761,7 @@ impl App {
             } else {
                 crate::autostart::report(self.sink.clone(), None);
             }
-            self.set_stats(p == PageKind::Today && self.expanded);
+            self.st.ui.cal.reset();
             self.set_sysmon(p == PageKind::System && self.expanded);
             if self.text_focus {
                 self.blur_text();
@@ -4861,10 +4845,6 @@ impl App {
                     SetTimer(self.hwnd, TIMER_SAVE, 800, None);
                 },
                 Command::SetPage(p) => self.set_page(p),
-                Command::OpenSystem(m) => {
-                    self.st.ui.system_module = m;
-                    self.set_page(PageKind::System);
-                }
                 Command::CheckFps => self.check_fps(),
                 Command::AllowFps => {
                     // The island takes the focus for Windows' prompt (a
@@ -4898,7 +4878,6 @@ impl App {
                         u.install_on_next_start(&mut self.st);
                     }
                 }
-                Command::WantStats(b) => self.set_stats(b),
                 Command::SetAutostart(on) => {
                     self.st.ui.autostart = Some(on);
                     crate::autostart::report(self.sink.clone(), Some(on));

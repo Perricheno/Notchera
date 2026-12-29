@@ -9,7 +9,7 @@
 use super::http::{buffer_bytes, classify, header, wait, FetchError, MtaGuard};
 use super::secret;
 use crate::events::{AppEvent, EventSink};
-use poni_core::agenda::{Event, ASK_DAYS};
+use poni_core::agenda::{self, Event};
 use poni_core::callink::{self, Link};
 use poni_core::datetime::{civil_from_days, days_from_civil};
 use poni_core::ics::{self, Zones};
@@ -79,16 +79,18 @@ pub struct Done {
     pub asked: bool,
     /// The first of the days the events were worked out for.
     pub day: i64,
+    /// The month grid they cover besides (`Calendars::view`).
+    pub view: Option<i64>,
 }
 
 /// Reads these calendars on a thread of their own and sends a [`Done`] for
 /// each. `network` false reads only the copies on disk (start-up, a new day).
-pub fn read(links: Vec<Link>, network: bool, from_day: i64, sink: EventSink) {
+pub fn read(links: Vec<Link>, network: bool, from_day: i64, view: Option<i64>, sink: EventSink) {
     let spawned = std::thread::Builder::new().name("calendars".into()).spawn(move || {
         let _com = MtaGuard::new();
         let zones = WinZones::default();
         for link in links {
-            sink.send(AppEvent::Calendar(one(&link, network, from_day, &zones)));
+            sink.send(AppEvent::Calendar(one(&link, network, from_day, view, &zones)));
         }
     });
     if let Err(e) = spawned {
@@ -96,7 +98,7 @@ pub fn read(links: Vec<Link>, network: bool, from_day: i64, sink: EventSink) {
     }
 }
 
-fn one(link: &Link, network: bool, from_day: i64, zones: &WinZones) -> Done {
+fn one(link: &Link, network: bool, from_day: i64, view: Option<i64>, zones: &WinZones) -> Done {
     let cache: Option<Cache> = secret::load(&cache_path(link.id)).and_then(|t| serde_json::from_str(&t).ok());
     let mut error = None;
     let mut fresh = None;
@@ -135,13 +137,26 @@ fn one(link: &Link, network: bool, from_day: i64, zones: &WinZones) -> Done {
     }
     Done {
         day: from_day,
+        view,
         id: link.id,
-        events: parsed.as_ref().map(|c| c.events(from_day, from_day + i64::from(ASK_DAYS), zones)),
+        events: parsed.as_ref().map(|c| expand(c, from_day, view, zones)),
         name: parsed.and_then(|c| c.name),
         updated: cache.map(|c| c.updated),
         error,
         asked: network,
     }
+}
+
+/// The events of the days to come, and of the month shown when it lies
+/// further off (recurring ones are worked out for these days only).
+fn expand(cal: &ics::Calendar, today: i64, view: Option<i64>, zones: &WinZones) -> Vec<Event> {
+    let ranges = agenda::read_ranges(today, view);
+    let mut out: Vec<Event> = ranges.iter().flat_map(|(a, b)| cal.events(*a, *b, zones)).collect();
+    if ranges.len() > 1 {
+        out.sort_by(|a, b| (&a.start, &a.title, &a.end).cmp(&(&b.start, &b.title, &b.end)));
+        out.dedup_by(|a, b| a.start == b.start && a.title == b.title && a.end == b.end);
+    }
+    out
 }
 
 fn store(id: u32, cache: &Cache) {
@@ -349,7 +364,7 @@ mod tests {
         let cal = ics::parse(&body).expect("readable");
         assert_eq!(cal.name.as_deref(), Some("Local"));
         let day = days_from_civil(2026, 12, 29);
-        assert_eq!(cal.events(day, day + i64::from(ASK_DAYS), &WinZones::default())[0].title, "Sync");
+        assert_eq!(cal.events(day, day + i64::from(poni_core::agenda::ASK_DAYS), &WinZones::default())[0].title, "Sync");
         let copy = Cache { etag, modified: None, updated: 0, body: String::new() };
         assert_eq!(fetch(&url, Some(&copy)), Ok(None));
         assert!(fetch(&url, None).is_err());

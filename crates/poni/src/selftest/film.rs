@@ -628,6 +628,8 @@ fn day(at: &LocalDateTime) -> Vec<poni_core::agenda::Event> {
             place: place.map(Into::into),
             join: join.then(|| "https://meet.google.com/abc-defg-hij".into()),
             link: None,
+            description: None,
+            calendar: 0,
         })
         .collect()
 }
@@ -638,22 +640,20 @@ fn today(f: &mut Film) {
     f.open(PageKind::Today);
     f.cover();
     f.wait(0.3);
-    f.glide(Point::new(150.0, 190.0), 0.45);
-    f.scroll(-3);
-    f.wait(0.6);
-    // The list goes to the date that is clicked: Friday, 6 November.
+    // The day clicked shows on the right: Friday, 6 November. Then back.
     f.glide_to(wid_n("today.date", date_cell(&AT, 8)), 0.5);
+    f.click();
+    f.wait(1.2);
+    f.glide_to(wid("today.today"), 0.5);
     f.click();
     f.wait(1.0);
     f.close();
 }
 
-/// The cell of the weeks' grid, which begins with this week's first day, of
-/// the date `days` from `at`.
+/// The cell of the month grid of `at`'s month of the date `days` from `at`.
 fn date_cell(at: &LocalDateTime, days: i64) -> u64 {
-    // Monday first; `weekday` counts from Sunday.
-    let monday = (i64::from(at.weekday()) + 6) % 7;
-    (monday + days).max(0) as u64
+    let day = poni_core::datetime::days_from_civil(at.year, at.month, at.day);
+    (day + days - poni_core::agenda::month_start(at.year, at.month)).max(0) as u64
 }
 
 fn shelf(f: &mut Film) {

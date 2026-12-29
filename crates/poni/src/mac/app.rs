@@ -972,6 +972,10 @@ impl App {
         if let Some(t) = activities::next_wake(&self.mode, &self.st) {
             consider(t);
         }
+        // Your own events' next reminder, when it is within the day.
+        if let Some(t) = crate::event_reminder::wake(&self.st) {
+            consider(t);
+        }
         // Caffeine's reminder comes on its minute, the island asleep or not
         // (one wake a day at most).
         if let Some(t) = self.last_call.wake(&self.st) {
@@ -2981,10 +2985,6 @@ impl App {
                 }
                 Command::SaveStore => self.set_timer(Timer::Save, 800),
                 Command::SetPage(p) => self.set_page(p),
-                Command::OpenSystem(m) => {
-                    self.st.ui.system_module = m;
-                    self.set_page(PageKind::System);
-                }
                 // The System page's app icons, from Finder (on the main thread). The
                 // first can take a tenth of a second (Finder's icons starting up in
                 // Poni), so none starts while the island moves: the page asks again
@@ -3021,7 +3021,6 @@ impl App {
                         u.install_on_next_start(&mut self.st);
                     }
                 }
-                Command::WantStats(b) => self.set_stats(b),
                 Command::SetAutostart(on) => {
                     if (services::login::status() == Login::On) != on {
                         self.toggle_login();
@@ -3038,6 +3037,8 @@ impl App {
                 Command::Download(c) => self.download_cmd(c),
                 // Notifications is a Windows add-on: a Mac can't read other apps' notifications.
                 Command::Notify(_) | Command::Mail(_) => {}
+                // No linked calendars here yet: the page's Show has nothing to read.
+                Command::Calendar(crate::pages::calendars::CalendarCmd::Copy(text)) => services::clipboard::set_text(&text),
                 Command::Calendar(_) => {}
                 Command::Iphone(_) => {}
                 Command::OpenSettings => self.show_settings(),
@@ -3670,6 +3671,9 @@ impl App {
         if self.last_call.tick(&mut self.st, here) {
             self.request_frame();
         }
+        if crate::event_reminder::tick(&mut self.st, here) {
+            self.request_frame();
+        }
         self.ielts_tick();
         self.notes_tick();
         self.check_recorder_alive(false);
@@ -3744,8 +3748,6 @@ impl App {
             dt = dt.min(period);
         }
         let dt = dt.clamp(0.0, 0.05) as f32;
-        // Today's tiles need the readings only while they show (signed out it has the sign-in card, signed in the day).
-        self.set_stats(self.mode == Mode::Expanded(PageKind::Today) && pages::today::shows_tiles(&self.st));
         self.set_sysmon(self.mode == Mode::Expanded(PageKind::System));
         self.set_oyenza_watch(self.mode == Mode::Expanded(PageKind::Oyenza));
         self.set_today_watch(self.mode == Mode::Expanded(PageKind::Today));
@@ -4842,7 +4844,7 @@ impl App {
             // (a server without the day): one taken here.
             "open-today" => {
                 let s = services::sysstats::sample();
-                let ok = s.valid && s.mem_total > 0 && s.disk_total > 0 && s.uptime_s > 0 && !self.stats_on && !pages::today::shows_tiles(&self.st);
+                let ok = s.valid && s.mem_total > 0 && s.disk_total > 0 && s.uptime_s > 0 && !self.stats_on;
                 let d = format!(
                     "one reading: memory {:.1} of {:.1} GiB, disk {:.0} GiB free of {:.0}, up {} min; Today's readings {} (sign-in card)",
                     gib(s.mem_used),

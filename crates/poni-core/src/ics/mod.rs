@@ -23,6 +23,8 @@ const MAX_ZONES: usize = 200;
 const MAX_DATES: usize = 5_000;
 const MAX_OUT: usize = 2_000;
 const MAX_TEXT: usize = 200;
+/// Notes kept of an event.
+const MAX_NOTES: usize = 1_200;
 
 /// What the file doesn't say about time: the PC's own zone, and zones named
 /// without a definition.
@@ -60,6 +62,7 @@ struct VEvent {
     uid: String,
     title: String,
     place: String,
+    notes: String,
     /// The meeting link and how much the property it came from is trusted.
     join: Option<(u8, String)>,
     link: Option<String>,
@@ -174,8 +177,44 @@ fn unescape(s: &str) -> String {
 /// One line of words for the island: no control or direction-override
 /// characters, not too long.
 fn tidy(s: &str) -> String {
+    clean(s, MAX_TEXT)
+}
+
+fn clean(s: &str, max: usize) -> String {
     let clean: String = s.chars().map(|c| if c.is_control() || c.is_whitespace() { ' ' } else { c }).filter(|c| !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).collect();
-    clean.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_TEXT).collect()
+    clean.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect()
+}
+
+/// An event's notes as plain lines: the markup some calendars write taken out,
+/// no control or direction-override characters, no empty lines.
+fn notes(s: &str) -> String {
+    let mut plain = String::new();
+    let mut tag: Option<String> = None;
+    for c in s.chars().take(20_000) {
+        match (&mut tag, c) {
+            (None, '<') => tag = Some(String::new()),
+            (None, c) => plain.push(c),
+            (Some(t), '>') => {
+                let name = t.trim_start_matches('/').split([' ', '/']).next().unwrap_or("").to_ascii_lowercase();
+                if ["br", "p", "div", "li", "tr", "ul", "ol"].contains(&name.as_str()) {
+                    plain.push('\n');
+                } else if t.starts_with("http") {
+                    // A link written between angle brackets stays.
+                    plain.push_str(t);
+                }
+                tag = None;
+            }
+            (Some(t), c) => t.push(c),
+        }
+    }
+    // A "<" with no ">" after it was never a tag.
+    if let Some(t) = tag {
+        plain.push('<');
+        plain.push_str(&t);
+    }
+    let plain = plain.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&");
+    let lines: Vec<String> = plain.lines().map(|l| clean(l, MAX_NOTES)).filter(|l| !l.is_empty()).collect();
+    lines.join("\n").chars().take(MAX_NOTES).collect()
 }
 
 // ---------------------------------------------------------------- values
@@ -300,7 +339,11 @@ fn event_line(e: &mut VEvent, l: &Line) {
             join(e, 2, &v);
             e.place = tidy(&v);
         }
-        "DESCRIPTION" => join(e, 3, &unescape(l.value)),
+        "DESCRIPTION" => {
+            let v = unescape(l.value);
+            join(e, 3, &v);
+            e.notes = notes(&v);
+        }
         "X-GOOGLE-CONFERENCE" | "X-MICROSOFT-SKYPETEAMSMEETINGURL" => join(e, 0, l.value),
         "URL" => {
             join(e, 1, l.value);
@@ -553,6 +596,8 @@ impl Calendar {
             place,
             join: e.join.as_ref().map(|(_, u)| u.clone()),
             link: e.link.clone(),
+            description: Some(e.notes.clone()).filter(|n| !n.is_empty()),
+            calendar: 0,
         };
         Some((start, event))
     }

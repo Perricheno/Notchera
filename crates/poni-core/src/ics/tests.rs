@@ -235,7 +235,17 @@ fn hostile_files() {
 fn what_the_today_page_makes_of_it() {
     let body = vevent("DTSTART:20261229T100000Z\nDTEND:20261229T110000Z\nX-GOOGLE-CONFERENCE:https://meet.google.com/abc");
     let events = run(&body, "2026-12-29", "2027-02-02", &UTC);
-    let w = crate::agenda::weeks(&events, "2026-12-29", 10 * 60 + 15, None);
-    let focus = w.focus.expect("on now");
-    assert_eq!((focus.title.as_str(), focus.join.as_deref()), ("Sync", Some("https://meet.google.com/abc")));
+    let items = crate::planner::day_items(&events, &[], day("2026-12-29"));
+    assert!(crate::planner::focus(&items, 10 * 60 + 15).is_some_and(|(_, on, _)| on));
+    assert_eq!((items[0].title.as_str(), items[0].join.as_deref()), ("Sync", Some("https://meet.google.com/abc")));
+}
+
+#[test]
+fn notes_are_plain_lines() {
+    let e = |lines: &str| run(&vevent(&format!("DTSTART:20261229T090000Z\n{lines}")), "2026-12-29", "2026-12-30", &UTC)[0].clone();
+    let got = e("DESCRIPTION:<p>Bring the <b>mock-ups</b>.</p><br>\\nRoom &amp\\; coffee\\, 2 < 3");
+    assert_eq!(got.description.as_deref(), Some("Bring the mock-ups.\nRoom & coffee, 2 < 3"));
+    assert_eq!(e("SUMMARY:x").description, None);
+    let long = format!("DESCRIPTION:{}", "a ".repeat(3000));
+    assert_eq!(e(&long).description.map(|d| d.chars().count()), Some(super::MAX_NOTES));
 }
