@@ -1413,7 +1413,7 @@ const SAMPLE_SCRIPT: &str = "Hi everyone, this one takes two minutes. Today I'll
 Drop any file on the island and it waits on the Shelf. Press the phone button, scan the code, and the file is on your phone. \
 No cable, no account, nothing to install on the phone.\n\nThat's it. Thanks for watching.";
 
-const SCENES: [Scene; 148] = [
+const SCENES: [Scene; 154] = [
     Scene::IdleClock,
     Scene::IdleEyes,
     Scene::Media,
@@ -1543,6 +1543,12 @@ const SCENES: [Scene; 148] = [
     // troubles, nothing found, the first look, the Services list and a key
     // being typed there.
     Scene::Ai(AiPicture::Plans),
+    Scene::Ai(AiPicture::Map),
+    Scene::Ai(AiPicture::One),
+    Scene::Ai(AiPicture::Unused),
+    Scene::Ai(AiPicture::Long),
+    Scene::Ai(AiPicture::Narrow),
+    Scene::Ai(AiPicture::Free),
     Scene::Ai(AiPicture::Troubles),
     Scene::Ai(AiPicture::Empty),
     Scene::Ai(AiPicture::Looking),
@@ -3461,6 +3467,7 @@ impl SelfTest {
             st.app_icons.entry(path.to_string()).or_insert_with(|| Some(sample_icon(rgb)));
         }
         seed_ai(st, scene, now);
+        st.settings.expanded_width = if scene == Scene::Ai(AiPicture::Narrow) { 480.0 } else { poni_core::settings::Settings::default().expanded_width };
         seed_clipboard(st, scene);
         if let Some(p) = scene.page() {
             st.page = p;

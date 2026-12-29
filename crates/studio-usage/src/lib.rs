@@ -43,10 +43,12 @@ pub mod copilot;
 pub mod cursor;
 pub mod gemini;
 pub mod kimi;
+pub mod logs;
 pub mod minimax;
 pub mod opencode;
 pub mod openrouter;
 pub mod pace;
+pub mod prices;
 pub mod safe_storage;
 pub mod zai;
 

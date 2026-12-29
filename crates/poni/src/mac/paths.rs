@@ -109,6 +109,12 @@ pub fn oyenza_revoke_path() -> PathBuf {
     data_dir().join("oyenza-revoke.bin")
 }
 
+/// What Claude Code and Codex used on this computer, by day
+/// (`services::usage_log`): counts only, kept after the tools delete their logs.
+pub fn usage_days_path() -> PathBuf {
+    data_dir().join("usage-days.json")
+}
+
 /// A key typed into the AI tab for one service, or the inference.oyenza.com
 /// key (`usage-<name>.bin`), in a file only this Mac account can read
 /// (`services::secret`). With the settings, not the cache: macOS may empty

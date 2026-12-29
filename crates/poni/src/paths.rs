@@ -161,6 +161,12 @@ pub fn addons_dir() -> PathBuf {
     cache_dir().join("addons")
 }
 
+/// What Claude Code and Codex used on this computer, by day
+/// (`services::usage_log`): counts only, kept after the tools delete their logs.
+pub fn usage_days_path() -> PathBuf {
+    data_dir().join("usage-days.json")
+}
+
 /// A key typed into the AI tab for one service (`usage-<name>.bin`), sealed with DPAPI: never roams, and removing the
 /// key or uninstalling deletes it.
 pub fn usage_key_path(name: &str) -> PathBuf {

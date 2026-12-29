@@ -798,6 +798,7 @@ impl App {
     }
 
     fn start(&mut self) {
+        self.st.ui.usage.calm = self.animations_off;
         self.layout_surface();
         let fake = self.selftest.is_some();
         self.st.power = services::power::query();
@@ -1493,6 +1494,7 @@ impl App {
                 if msg == WM_SETTINGCHANGE {
                     self.glass.app_light = services::apps_use_light_theme();
                     self.animations_off = crate::settings_host::animations_off();
+                    self.st.ui.usage.calm = self.animations_off;
                     self.request_frame();
                 }
                 if msg == WM_SETTINGCHANGE && self.st.settings.theme == Theme::Glass {
