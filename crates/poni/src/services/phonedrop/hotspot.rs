@@ -1,7 +1,9 @@
 //! Only a worker with a recovery record may change Mobile hotspot. Keep the
 //! lifecycle independent of WinRT so tests never touch a real radio.
 use serde::{Deserialize, Serialize};
+use std::cell::Cell;
 use std::net::Ipv4Addr;
+use std::time::{Duration, Instant};
 
 mod windows;
 pub(super) use windows::{recover, recovery_path, run};
@@ -27,6 +29,11 @@ struct Record {
     ours: Config,
     original: Option<Config>,
     may_stop: bool,
+    /// Our own Start succeeded in this run and nothing has shown since that
+    /// the hotspot stopped being ours. Never saved: after a crash only the
+    /// configuration can prove ownership.
+    #[serde(skip)]
+    started: Cell<bool>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -34,6 +41,8 @@ struct Link {
     address: Ipv4Addr,
     band: &'static str,
     joined: bool,
+    /// When setting up must be done by (the address may still be settling).
+    until: Instant,
 }
 
 trait Hotspot {
@@ -53,8 +62,35 @@ fn matches(record: &Record, actual: &Config) -> bool {
     record.ours.ssid == actual.ssid && record.ours.key == actual.key
 }
 
+/// Wait until the hotspot is neither starting nor stopping. `read` says
+/// whether it is on, or None while it is changing.
+fn settled(limit: Duration, mut pause: impl FnMut(Duration), mut read: impl FnMut() -> Result<Option<bool>>) -> Result<bool> {
+    let step = Duration::from_millis(100);
+    let mut waited = Duration::ZERO;
+    loop {
+        if let Some(on) = read()? {
+            return Ok(on);
+        }
+        if waited >= limit {
+            return Err(BUSY);
+        }
+        pause(step);
+        waited += step;
+    }
+}
+
+/// Whether the running hotspot is ours. Windows can refuse to say what it is
+/// running; then only our own successful Start counts.
+fn owns(radio: &dyn Hotspot, record: &Record) -> Option<bool> {
+    match radio.current() {
+        Ok(actual) => Some(matches(record, &actual)),
+        Err(_) => record.started.get().then_some(true),
+    }
+}
+
 fn check(radio: &dyn Hotspot, record: &Record) -> Result<Link> {
-    if !radio.on()? || !matches(record, &radio.current()?) {
+    if !radio.on()? || owns(radio, record) != Some(true) {
+        record.started.set(false);
         return Err(CHANGED);
     }
     radio.link()
@@ -64,8 +100,14 @@ fn check(radio: &dyn Hotspot, record: &Record) -> Result<Link> {
 // Neither the mere existence of a file nor the adapter address proves ownership.
 fn undo(radio: &mut impl Hotspot, record: &Record) -> Result<()> {
     if radio.on()? {
-        if !record.may_stop || !matches(record, &radio.current()?) {
+        if !record.may_stop {
             return Err(CHANGED);
+        }
+        match owns(radio, record) {
+            Some(true) => (),
+            Some(false) => return Err(CHANGED),
+            // Can't tell whose it is: leave it on and say so.
+            None => return Err(RESTORE),
         }
         radio.stop()?;
         if radio.on()? {
@@ -99,7 +141,7 @@ fn with_hotspot(
         return Err(NO_BAND);
     }
     let original = if radio.session_supported()? { None } else { Some(radio.current()?) };
-    let mut record = Record { profile, ours, original, may_stop: false };
+    let mut record = Record { profile, ours, original, may_stop: false, started: Cell::new(false) };
     // Persist before the first mutation, including legacy ConfigureAccessPointAsync.
     radio.remember(&record)?;
     if radio.on()? {
@@ -126,6 +168,7 @@ fn with_hotspot(
             radio.remember(&record)?;
             radio.start(Some(&record.ours))?;
         }
+        record.started.set(true);
         let link = check(radio, &record)?;
         serve(radio, &record, link)
     })();
@@ -167,6 +210,8 @@ mod tests {
         stops: usize,
         writes: usize,
         link: Result<Link>,
+        /// Windows answers E_FAIL when asked for the configuration.
+        unreadable: bool,
     }
     impl Default for Fake {
         fn default() -> Self {
@@ -182,7 +227,8 @@ mod tests {
                 starts: 0,
                 stops: 0,
                 writes: 0,
-                link: Ok(Link { address: Ipv4Addr::LOCALHOST, band: "5 GHz", joined: false }),
+                link: Ok(Link { address: Ipv4Addr::LOCALHOST, band: "5 GHz", joined: false, until: Instant::now() }),
+                unreadable: false,
             }
         }
     }
@@ -191,6 +237,9 @@ mod tests {
             Ok(self.on)
         }
         fn current(&self) -> Result<Config> {
+            if self.unreadable {
+                return Err(BUSY);
+            }
             Ok(self.active.clone().unwrap_or_else(|| self.saved.clone()))
         }
         fn session_supported(&self) -> Result<bool> {
@@ -291,8 +340,55 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_configuration_does_not_block_a_session_start_or_stop() {
+        // Unreadable before, after the start and at the end.
+        let mut f = Fake { unreadable: true, ..Fake::default() };
+        assert_eq!(with_hotspot(&mut f, "id".into(), config("new"), |radio, record, _| check(radio, record).map(|_| ())), Ok(()));
+        assert_eq!((f.starts, f.stops, f.writes), (1, 1, 0));
+        assert!(!f.on && f.record.is_none());
+    }
+
+    #[test]
+    fn an_unreadable_configuration_blocks_older_windows_untouched() {
+        let mut f = Fake { unreadable: true, session: false, ..Fake::default() };
+        assert!(with_hotspot(&mut f, "id".into(), config("new"), |_, _, _| panic!()).is_err());
+        assert_eq!((f.starts, f.stops, f.writes), (0, 0, 0));
+    }
+
+    #[test]
+    fn unreadable_is_not_proof_after_a_crash_or_after_ours_went_off() {
+        let record = |started| Record { profile: "id".into(), ours: config("ours"), original: None, may_stop: true, started: Cell::new(started) };
+        let r = record(false);
+        let mut f = Fake { on: true, unreadable: true, record: Some(r.clone()), ..Fake::default() };
+        assert_eq!(undo(&mut f, &r), Err(RESTORE));
+        assert!(f.on && f.stops == 0 && f.record.is_some());
+
+        // Ours was seen off; whatever runs later isn't ours to stop.
+        let r = record(true);
+        f.on = false;
+        assert_eq!(check(&f, &r).err(), Some(CHANGED));
+        f.on = true;
+        assert_eq!(undo(&mut f, &r), Err(RESTORE));
+        assert_eq!(f.stops, 0);
+    }
+
+    #[test]
+    fn a_hotspot_still_stopping_is_waited_for() {
+        let mut left = 3;
+        let off = settled(Duration::from_secs(8), |_| (), || {
+            left -= 1;
+            Ok((left == 0).then_some(false))
+        });
+        assert_eq!(off, Ok(false));
+        let mut waited = Duration::ZERO;
+        assert_eq!(settled(Duration::from_secs(8), |d| waited += d, || Ok(None)), Err(BUSY));
+        assert_eq!(waited, Duration::from_secs(8));
+    }
+
+    #[test]
     fn crash_recovery_matches_credentials_before_stopping() {
-        let r = Record { profile: "id".into(), ours: config("ours"), original: Some(config("home")), may_stop: true };
+        let r =
+            Record { profile: "id".into(), ours: config("ours"), original: Some(config("home")), may_stop: true, started: Cell::new(false) };
         let mut f = Fake { on: true, saved: config("ours"), record: Some(r.clone()), ..Fake::default() };
         f.saved.key = "different".into();
         assert_eq!(undo(&mut f, &r), Err(CHANGED));

@@ -20,7 +20,7 @@ use windows::Win32::NetworkManagement::IpHelper::{
     IP_ADAPTER_UNICAST_ADDRESS_LH,
 };
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
-use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
+use windows::Win32::Networking::WinSock::{IpDadStatePreferred, AF_INET, SOCKADDR_IN};
 use windows::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_ALG_HANDLE, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
 
 /// Tried first so the address stays the same from one session to the next;
@@ -36,11 +36,12 @@ pub struct PhoneDrop {
 
 impl PhoneDrop {
     /// Start serving and return the link for the QR code. `Err` holds a
-    /// sentence for the island.
-    pub fn start(sink: EventSink, offer: Vec<PathBuf>, ip: Ipv4Addr, generation: u64) -> Result<(PhoneDrop, String), String> {
+    /// sentence for the island, with the kind of the failure that caused it.
+    pub fn start(sink: EventSink, offer: Vec<PathBuf>, ip: Ipv4Addr, generation: u64) -> std::io::Result<(PhoneDrop, String)> {
+        use std::io::{Error, ErrorKind};
         let inbox = crate::paths::phone_inbox_dir();
-        std::fs::create_dir_all(&inbox).map_err(|e| format!("Couldn't make the folder {} ({e}).", inbox.display()))?;
-        let secret = random_token().ok_or_else(|| "Windows couldn't make a secret link.".to_string())?;
+        std::fs::create_dir_all(&inbox).map_err(|e| Error::other(format!("Couldn't make the folder {} ({e}).", inbox.display())))?;
+        let secret = random_token().ok_or_else(|| Error::other("Windows couldn't make a secret link."))?;
         let sink = Mutex::new(sink);
         let send: Arc<dyn Fn(poni_core::phonedrop::Event) + Send + Sync> = Arc::new(move |e| {
             if let Ok(s) = sink.lock() {
@@ -48,16 +49,18 @@ impl PhoneDrop {
             }
         });
         let cfg = Config::new(SocketAddr::new(IpAddr::V4(ip), PORT), secret, pc_name(), inbox.clone());
-        let signal = Arc::new(accept::Signal::new().map_err(|e| format!("Can’t create a socket event ({e})."))?);
+        let signal = Arc::new(accept::Signal::new().map_err(|e| Error::other(format!("Can’t create a socket event ({e}).")))?);
         let first = send.clone();
         let server = match Server::start_with_signal(cfg.clone(), move |e| first(e), Some(signal.clone())) {
             Ok(s) => s,
+            // No other port helps while the address itself isn't usable.
+            Err(e) if e.kind() == ErrorKind::AddrNotAvailable => return Err(e),
             Err(e) => {
                 crate::pinfo!("phone drop: port {PORT} unavailable ({e}), using another");
                 let mut cfg = cfg;
                 cfg.bind.set_port(0);
                 let again = send.clone();
-                Server::start_with_signal(cfg, move |e| again(e), Some(signal)).map_err(|e| format!("Couldn't open a network port ({e})."))?
+                Server::start_with_signal(cfg, move |e| again(e), Some(signal)).map_err(|e| Error::new(e.kind(), format!("Couldn't open a network port ({e}).")))?
             }
         };
         server.set_offer(offer);
@@ -164,6 +167,8 @@ pub(super) struct AdapterV4 {
     pub ip: Ipv4Addr,
     pub luid: windows::Win32::NetworkManagement::Ndis::NET_LUID_LH,
     pub metric: u32,
+    /// Past duplicate address detection (a tentative one can't be bound yet).
+    pub preferred: bool,
 }
 /// Every IPv4 address of every adapter that is up.
 pub(super) fn adapter_ipv4s() -> Vec<AdapterV4> {
@@ -194,7 +199,7 @@ pub(super) fn adapter_ipv4s() -> Vec<AdapterV4> {
                     if !sa.is_null() && unsafe { (*sa).sa_family } == AF_INET {
                         let sin = unsafe { &*(sa as *const SOCKADDR_IN) };
                         let raw = unsafe { sin.sin_addr.S_un.S_addr };
-                        out.push(AdapterV4 { if_type: a.IfType, gateway, ip: Ipv4Addr::from(u32::from_be(raw)), luid: a.Luid, metric: a.Ipv4Metric });
+                        out.push(AdapterV4 { if_type: a.IfType, gateway, ip: Ipv4Addr::from(u32::from_be(raw)), luid: a.Luid, metric: a.Ipv4Metric, preferred: ua.DadState == IpDadStatePreferred });
                     }
                     u = ua.Next as *const _;
                 }

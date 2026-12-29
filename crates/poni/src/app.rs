@@ -4660,6 +4660,10 @@ impl App {
     }
 
     fn open_phone(&mut self, fast: bool) {
+        // A second click while Fast mode starts or runs changes nothing.
+        if fast && self.phone.fast_pending() && self.st.phone.as_ref().is_some_and(|p| p.fast) {
+            return;
+        }
         let mut pd = PhoneDrop { fast, ..Default::default() };
         if self.selftest.is_some() {
             pd.error = Some("Phone drop is off in the self-test.".into());
@@ -4837,7 +4841,7 @@ impl App {
     /// loopback, and stop it. Returns (ok, detail).
     pub fn selftest_phone_drop(&mut self) -> (bool, String) {
         match services::phonedrop::PhoneDrop::start(self.sink.clone(), Vec::new(), std::net::Ipv4Addr::LOCALHOST, 0) {
-            Err(e) => (false, e),
+            Err(e) => (false, e.to_string()),
             Ok((svc, url)) => {
                 let r = selftest::fetch_phone_page(&url);
                 svc.stop();
