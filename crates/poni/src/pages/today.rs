@@ -1,398 +1,1037 @@
-//! Today page: the date with five weeks from this Monday on the left. With a
-//! calendar linked (`AppState::agenda`), the grid dots the dates that hold
-//! something and the right shows the schedule from now on: the meeting on now
-//! (or next, within the hour) with Join, the rest of today, then each later
-//! date; it scrolls, and clicking a date starts the list there. Without one,
-//! "Add a calendar link" over the stat tiles (CPU, memory, disk, battery or
-//! uptime). On an
-//! island narrower than [`COMPACT_BELOW`] the weeks make way. The header
-//! leaves the date out on this page, so the page always shows it.
+//! The calendar (the Today tab): a month on the left, the picked day on the
+//! right. The day's events open in place (details, Join, Open link, Copy),
+//! and the person's own events are added, changed and deleted here, with no
+//! account: a quick line ("Dentist tomorrow 15:30") under the day, or the
+//! editor behind "+". Linked calendars (`AppState::agenda`) show among them.
 //!
-//! Stats are sampled once a second by the app only while the page shows. The
-//! page itself never asks for continuous frames.
+//! With the keyboard on it (after a day is pressed): arrows move the day,
+//! Home is today, Enter opens, Esc goes back and then lets the keyboard go.
+//! It is let go too when the pointer leaves, so the island can close.
+//!
+//! Nothing runs at rest, and frames are asked for only while a month slides
+//! in. While the page shows it wakes once a minute ("48 min left", a new day).
 
 use crate::commands::Command;
 use crate::gfx::{TextStyle, Weight};
 use crate::icons::Icon;
-use crate::state::{AppState, PowerState, SysStats};
-use crate::ui::{wid, wid_n, PillStyle, Ui, PILL_SMALL};
-use poni_core::agenda::{self, Weeks};
-use poni_core::datetime::{civil_from_days, days_from_civil, fmt_clock, weekday_from_days, LocalDateTime, MONTH_SHORT, WEEKDAY_SHORT};
+use crate::pages::calendars::{CalendarCmd, COLOURS};
+use crate::state::AppState;
+use crate::ui::{wid, wid_n, KeyInput, PillStyle, Ui, WidgetId, PILL_SMALL};
+use poni_core::agenda::{self, Event};
+use poni_core::datetime::{civil_from_days, days_from_civil};
 use poni_core::geom::{palette, Color, Point, Rect};
-use poni_core::sysmon::Module;
+use poni_core::planner::{self, Draft, Item, OwnEvent, Remind, Source, Tint, MONTH_LONG};
 
-const HEIGHT: f32 = 200.0;
-
-/// Below this content width the weeks make way for the tiles (the island can
-/// be made as narrow as 480).
-const COMPACT_BELOW: f32 = 480.0;
-const CELL_W: f32 = 23.0;
-const GRID_W: f32 = 7.0 * CELL_W;
-/// A week's row.
-const CELL_H: f32 = 26.0;
-/// The initials row, under the weekday and the date.
-const GRID_Y: f32 = 48.0;
-const INITIALS_H: f32 = 16.0;
-/// The list: a date's heading, a row, and the card of the meeting on now.
-const HEAD_H: f32 = 22.0;
-const ROW_H: f32 = 24.0;
-const FOCUS_H: f32 = 64.0;
-const FOCUS_GAP: f32 = 6.0;
-const DAY_GAP: f32 = 4.0;
-const ROW_INSET: f32 = 8.0;
-const MARK: f32 = 16.0;
-/// How far one wheel notch scrolls the list.
-const WHEEL_STEP: f32 = 2.0 * ROW_H;
-const FADE: f32 = 22.0;
-const FADE_STEPS: usize = 8;
-/// A page drawn again after this long starts at today.
-const STALE_S: f64 = 1.0;
-/// A calendar event's dot.
-const CALENDAR_BLUE: Color = Color::hex(0x4285F4);
-/// The line over the tiles while no calendar is linked.
-const LINK_H: f32 = 22.0;
-const COL_GAP: f32 = 20.0;
-const TILE_GAP: f32 = 8.0;
-const TILE_RADIUS: f32 = 16.0;
-const RING_R: f32 = 16.0;
-const RING_W: f32 = 4.0;
-/// Neutral track shared by every progress ring in the app.
-const RING_TRACK: Color = Color::white(0.14);
-const RING_ICON: f32 = 12.0;
-
-const WEEKDAY_LONG: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const MONTH_LONG: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-/// Monday-first initials.
+const HEIGHT: f32 = 312.0;
+/// Below this content width the grid's cells narrow (the island can be made
+/// as narrow as 480).
+const COMPACT_BELOW: f32 = 520.0;
+const CELL_W: f32 = 36.0;
+const CELL_W_NARROW: f32 = 30.0;
+const CELL_H: f32 = 43.0;
+/// The month's name and its arrows, then the weekdays' initials.
+const HEAD_H: f32 = 28.0;
+const INITIALS_Y: f32 = 34.0;
+const GRID_Y: f32 = 54.0;
+const WEEKS: usize = 6;
+/// A day's circle, from its cell's top, and its dots.
+const DAY_Y: f32 = 17.0;
+const DAY_R: f32 = 13.0;
+const DOTS_Y: f32 = 36.0;
+const GAP: f32 = 28.0;
+const GAP_NARROW: f32 = 18.0;
+/// The day: its heading, a row, and the quick line at the bottom.
+const LIST_Y: f32 = 50.0;
+const ROW_H: f32 = 44.0;
+const QUICK_H: f32 = 32.0;
+const BAR_H: f32 = 28.0;
+/// The editor's rows, and the column of their names.
+const FIELD_H: f32 = 31.0;
+const LABEL_W: f32 = 62.0;
+const LABEL_W_NARROW: f32 = 52.0;
+const FADE: f32 = 18.0;
+const WHEEL_STEP: f32 = ROW_H;
+/// How long "Undo" is offered after a delete.
+const UNDO_SECS: f64 = 8.0;
+/// A month turned to slides in over this long.
+const TURN_S: f64 = 0.2;
 const INITIALS: [&str; 7] = ["M", "T", "W", "T", "F", "S", "S"];
+const MONTH_FIRST: i32 = 1970;
+const MONTH_LAST: i32 = 2199;
+
+/// The keyboard's holder while no text field has it.
+pub const KEYS_ID: &str = "today.keys";
+const QUICK_ID: &str = "today.quick";
+const TITLE_ID: &str = "today.title";
+
+// ------------------------------------------------------------------ state
+
+/// Which event the details show.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ref {
+    Own(u64),
+    /// A linked calendar's, found again after a refresh.
+    Feed { calendar: u32, start: String, title: String },
+}
+
+/// What the right side shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum View {
+    #[default]
+    Day,
+    Details(Ref),
+    Edit,
+}
+
+/// The editor's fields.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Form {
+    /// The event being changed; None: a new one.
+    pub id: Option<u64>,
+    pub title: String,
+    pub day: i64,
+    /// Minute of the day; None: all day.
+    pub start: Option<u16>,
+    pub len: u16,
+    pub colour: u8,
+    /// None until picked: ten minutes before a timed event, none for a day.
+    pub remind: Option<Remind>,
+    /// Chosen with the buttons: what the title says no longer changes them.
+    pub day_set: bool,
+    pub time_set: bool,
+    /// The title takes the keyboard on the next frame.
+    pub grab: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CalendarUi {
+    /// The month shown; None: today's.
+    pub month: Option<(i32, u8)>,
+    /// The day picked; None: today.
+    pub pick: Option<i64>,
+    pub view: View,
+    pub form: Form,
+    /// The quick line's text.
+    pub quick: String,
+    pub scroll: f32,
+    /// A deleted event and when, for "Undo".
+    pub undo: Option<(OwnEvent, f64)>,
+    /// When the month last turned and which way, while it slides in.
+    turned: Option<(f64, f32)>,
+    wheel: f32,
+    /// The pointer was on the island last frame.
+    hover: bool,
+    /// This page's buttons: a press on one leaves the keyboard where it is.
+    ids: Vec<WidgetId>,
+}
+
+impl CalendarUi {
+    /// The island closed or the tab changed: the next look starts at today. A
+    /// half-written event stays.
+    pub fn reset(&mut self) {
+        let keep = self.view == View::Edit && !self.form.title.trim().is_empty();
+        if !keep {
+            *self = CalendarUi { quick: std::mem::take(&mut self.quick), undo: self.undo.take(), ..Default::default() };
+        }
+    }
+}
+
+/// A press on this page keeps the keyboard where it is (`app`).
+pub fn keeps_keys(st: &AppState, pressed: Option<WidgetId>) -> bool {
+    st.page == super::PageKind::Today && pressed.is_some_and(|p| st.ui.cal.ids.contains(&p))
+}
 
 pub fn height(_st: &AppState) -> f32 {
     HEIGHT
 }
 
-/// The day's "48 min left" and what's still to come move with the clock: a
-/// look at the next minute while the days show.
+/// The day's "48 min left" and today itself move with the clock: a look at
+/// the next minute, or when "Undo" lapses.
 pub fn next_wake(st: &AppState) -> Option<f64> {
-    st.agenda.is_some().then(|| st.now + (60 - st.local.second.min(59)) as f64)
+    let minute = st.now + f64::from(60 - st.local.second.min(59));
+    Some(st.ui.cal.undo.as_ref().map_or(minute, |(_, t0)| minute.min(t0 + UNDO_SECS)))
 }
+
+fn today_of(st: &AppState) -> Option<i64> {
+    agenda::day_num(&st.day_key())
+}
+
+fn events(st: &AppState) -> &[Event] {
+    st.agenda.as_deref().unwrap_or(&[])
+}
+
+fn month_of(day: i64) -> (i32, u8) {
+    let (y, m, _) = civil_from_days(day);
+    (y, m)
+}
+
+fn step_month((y, m): (i32, u8), by: i32) -> (i32, u8) {
+    let n = (y * 12 + i32::from(m) - 1 + by).clamp(MONTH_FIRST * 12, MONTH_LAST * 12 + 11);
+    (n.div_euclid(12), n.rem_euclid(12) as u8 + 1)
+}
+
+fn tint(st: &AppState, t: Tint) -> Color {
+    let i = match t {
+        Tint::Own(c) => c,
+        Tint::Calendar(id) => st.calendars.rows.iter().find(|r| r.id == id).map_or(0, |r| r.colour),
+    };
+    COLOURS[usize::from(i) % COLOURS.len()]
+}
+
+// ------------------------------------------------------------------ moves
+
+/// Shows the month `m` (sliding in from the side it lies on).
+fn turn(st: &mut AppState, m: (i32, u8), today: i64) {
+    let now = st.now;
+    let cal = &mut st.ui.cal;
+    let was = cal.month.unwrap_or_else(|| month_of(today));
+    if m != was {
+        cal.turned = Some((now, if m > was { 1.0 } else { -1.0 }));
+    }
+    cal.month = Some(m);
+}
+
+/// Picks `day`, in its month. The editor takes it as the event's day.
+fn pick(st: &mut AppState, day: i64, today: i64) {
+    turn(st, month_of(day), today);
+    let cal = &mut st.ui.cal;
+    if cal.pick != Some(day) {
+        cal.scroll = 0.0;
+    }
+    cal.pick = Some(day);
+    match cal.view {
+        View::Edit => (cal.form.day, cal.form.day_set) = (day, true),
+        _ => cal.view = View::Day,
+    }
+}
+
+/// An arrow by a month's name: the month, and with it today or its first.
+fn browse(st: &mut AppState, by: i32, today: i64) {
+    let m = step_month(st.ui.cal.month.unwrap_or_else(|| month_of(today)), by);
+    if st.ui.cal.view == View::Edit {
+        turn(st, m, today);
+    } else {
+        let day = if m == month_of(today) { today } else { days_from_civil(m.0, m.1, 1) };
+        pick(st, day, today);
+    }
+}
+
+/// The editor for a new event on the day picked, with what the quick line
+/// holds.
+pub fn new_event(st: &mut AppState, today: i64) {
+    let day = st.ui.cal.pick.unwrap_or(today);
+    // The next half hour today, nine in the morning another day.
+    let soon = (u32::from(st.local.hour) * 60 + u32::from(st.local.minute)) / 30 * 30 + 30;
+    let start = if day == today && soon < 1440 { soon as u16 } else { 9 * 60 };
+    let title = std::mem::take(&mut st.ui.cal.quick);
+    // A line that says no time was meant as a whole day.
+    let start = (title.trim().is_empty() || planner::parse_quick(&title, today).start.is_some()).then_some(start);
+    st.ui.cal.form = Form { id: None, title, day, start, len: planner::DEFAULT_LEN, colour: 0, remind: None, day_set: false, time_set: false, grab: true };
+    st.ui.cal.view = View::Edit;
+    st.ui.cal.scroll = 0.0;
+}
+
+fn edit_event(st: &mut AppState, id: u64) {
+    let Some(e) = st.store.planner.get(id) else { return };
+    let Some(day) = e.day_num() else { return };
+    st.ui.cal.form = Form { id: Some(id), title: e.title.clone(), day, start: e.start, len: e.len, colour: e.colour, remind: Some(e.remind), day_set: true, time_set: true, grab: false };
+    st.ui.cal.view = View::Edit;
+}
+
+/// The event the editor would save: a new one's title may still say its day
+/// and time.
+pub fn drafted(f: &Form, today: i64) -> Draft {
+    let (mut title, mut day, mut start, mut len) = (f.title.clone(), f.day, f.start, f.len);
+    if f.id.is_none() {
+        let q = planner::parse_quick(&f.title, today);
+        title = q.title;
+        if let Some(d) = q.day.filter(|_| !f.day_set) {
+            day = d;
+        }
+        if !f.time_set {
+            if q.start.is_some() {
+                start = q.start;
+            }
+            len = q.len.unwrap_or(len);
+        }
+    }
+    let remind = f.remind.unwrap_or(if start.is_some() { Remind::Min10 } else { Remind::None });
+    Draft { title, day, start, len, colour: f.colour, remind }
+}
+
+fn save_form(st: &mut AppState, today: i64) {
+    // Nothing written: nothing to add.
+    if st.ui.cal.form.title.trim().is_empty() && st.ui.cal.form.id.is_none() {
+        st.ui.cal.view = View::Day;
+        return;
+    }
+    let d = drafted(&st.ui.cal.form, today);
+    let saved = match st.ui.cal.form.id {
+        Some(id) => st.store.planner.update(id, &d),
+        None => st.store.planner.add(&d).is_some(),
+    };
+    if saved {
+        st.save();
+    }
+    st.ui.cal.view = View::Day;
+    st.ui.cal.form = Form::default();
+    pick(st, d.day, today);
+}
+
+/// The quick line's Enter: an event at once, all day when no time was said.
+fn add_quick(st: &mut AppState, today: i64) {
+    if st.ui.cal.quick.trim().is_empty() {
+        return;
+    }
+    let q = planner::parse_quick(&st.ui.cal.quick, today);
+    let day = q.day.unwrap_or_else(|| st.ui.cal.pick.unwrap_or(today));
+    let remind = if q.start.is_some() { Remind::Min10 } else { Remind::None };
+    let d = Draft { title: q.title, day, start: q.start, len: q.len.unwrap_or(planner::DEFAULT_LEN), colour: 0, remind };
+    if st.store.planner.add(&d).is_some() {
+        st.save();
+        st.ui.cal.quick.clear();
+        pick(st, day, today);
+    }
+}
+
+fn delete(st: &mut AppState, id: u64) {
+    if let Some(e) = st.store.planner.remove(id) {
+        st.ui.cal.undo = Some((e, st.now));
+        st.ui.cal.view = View::Day;
+        st.ui.cal.form = Form::default();
+        st.save();
+    }
+}
+
+fn reference(st: &AppState, item: &Item) -> Option<Ref> {
+    match item.source {
+        Source::Own(id) => Some(Ref::Own(id)),
+        Source::Feed(i) => events(st).get(i).map(|e| Ref::Feed { calendar: e.calendar, start: e.start.clone(), title: e.title.clone() }),
+    }
+}
+
+/// The day picked, what it holds, and the one to hold up (today's).
+fn day_now(st: &AppState, today: i64) -> (i64, Vec<Item>, Option<(usize, bool, i32)>) {
+    let day = st.ui.cal.pick.unwrap_or(today);
+    let items = planner::day_items(events(st), &st.store.planner.events, day);
+    let now = i32::from(st.local.hour) * 60 + i32::from(st.local.minute);
+    let focus = (day == today).then(|| planner::focus(&items, now)).flatten();
+    (day, items, focus)
+}
+
+fn keys(ui: &mut Ui, st: &mut AppState, today: i64) {
+    if ui.input.focused != Some(wid(KEYS_ID)) || ui.preview {
+        return;
+    }
+    for k in std::mem::take(&mut ui.input.keys) {
+        ui.request_repaint();
+        let day = st.ui.cal.pick.unwrap_or(today);
+        match st.ui.cal.view.clone() {
+            View::Day => match k {
+                KeyInput::Left => pick(st, day - 1, today),
+                KeyInput::Right => pick(st, day + 1, today),
+                KeyInput::Up => pick(st, day - 7, today),
+                KeyInput::Down => pick(st, day + 7, today),
+                KeyInput::Home => pick(st, today, today),
+                KeyInput::Enter => {
+                    let (_, items, focus) = day_now(st, today);
+                    match items.get(focus.map_or(0, |f| f.0)).and_then(|i| reference(st, i)) {
+                        Some(r) => (st.ui.cal.view, st.ui.cal.scroll) = (View::Details(r), 0.0),
+                        None => new_event(st, today),
+                    }
+                }
+                KeyInput::Escape => ui.blur(),
+                _ => {}
+            },
+            View::Details(r) => match (k, r) {
+                (KeyInput::Escape | KeyInput::Backspace, _) => (st.ui.cal.view, st.ui.cal.scroll) = (View::Day, 0.0),
+                (KeyInput::Delete, Ref::Own(id)) => delete(st, id),
+                (KeyInput::Enter, Ref::Own(id)) => edit_event(st, id),
+                _ => {}
+            },
+            View::Edit => match k {
+                KeyInput::Escape => st.ui.cal.view = View::Day,
+                KeyInput::Enter => save_form(st, today),
+                _ => {}
+            },
+        }
+    }
+}
+
+// ------------------------------------------------------------------ drawing
+
 pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     // Fixed layout height: the island's spring may still be opening.
     let area = Rect::new(area.x, area.y, area.w, HEIGHT);
+    let Some(today) = today_of(st) else { return };
+    let first_hit = ui.hits.len();
+    // The pointer left: the keyboard goes back, so the island can close.
+    let hover = ui.input.mouse.is_some();
+    if st.ui.cal.hover && !hover && ui.input.focused == Some(wid(KEYS_ID)) {
+        ui.blur();
+    }
+    st.ui.cal.hover = hover;
+    if st.ui.cal.undo.as_ref().is_some_and(|(_, t0)| st.now - t0 >= UNDO_SECS) && ui.input.pressed_id != Some(wid("today.undo")) {
+        st.ui.cal.undo = None;
+    }
+    keys(ui, st, today);
+
     let compact = area.w < COMPACT_BELOW;
-    let x = if compact { area.x } else { area.x + GRID_W + COL_GAP };
-    let right = Rect::new(x, area.y, (area.right() - x).max(0.0), area.h);
-    let left = Rect::new(area.x, area.y, GRID_W, area.h);
-    if st.agenda.is_some() {
-        draw_days(ui, st, left, right, compact);
-        return;
+    let cell = if compact { CELL_W_NARROW } else { CELL_W };
+    let gap = if compact { GAP_NARROW } else { GAP };
+    let grid = Rect::new(area.x, area.y, 7.0 * cell, HEIGHT);
+    let side = Rect::new(grid.right() + gap, area.y, (area.right() - grid.right() - gap).max(0.0), HEIGHT);
+
+    let turns = ui.wheel_in(grid);
+    if turns != 0.0 && !ui.preview {
+        st.ui.cal.wheel += turns;
+        let whole = st.ui.cal.wheel.trunc().clamp(-1.0, 1.0);
+        if whole != 0.0 {
+            st.ui.cal.wheel = 0.0;
+            // Away from the person is back in time, as a list scrolls up.
+            browse(st, -whole as i32, today);
+            ui.request_repaint();
+        }
     }
-    if !compact {
-        draw_weeks_grid(ui, st, left, None, None);
+    draw_month(ui, st, grid, cell, today);
+    ui.c.line(Point::new(grid.right() + gap / 2.0, area.y + 4.0), Point::new(grid.right() + gap / 2.0, area.bottom() - 4.0), Color::white(0.10), 1.0);
+    match st.ui.cal.view.clone() {
+        View::Day => draw_day(ui, st, side, today),
+        View::Details(r) => draw_details(ui, st, side, r, today),
+        View::Edit => draw_editor(ui, st, side, compact, today),
     }
-    let line = Rect::new(right.x + ROW_INSET, right.y, (right.w - ROW_INSET).max(0.0), 16.0);
-    let link_st = TextStyle::footnote().weight(Weight::Semibold);
-    let w = ui.c.measure("Add a calendar link", &link_st, line.w).0.min(line.w);
-    let resp = ui.button(wid("today.add-calendar"), Rect::new(line.x, line.y, w + 17.0, line.h));
-    let color = if resp.hovered || resp.pressed { palette::TEXT } else { palette::TEXT_DIM };
-    ui.c.text("Add a calendar link", Rect::new(line.x, line.y, w + 1.0, line.h), &link_st.color(color));
-    ui.c.icon(Icon::Open, Rect::new(line.x + w + 5.0, line.y + 2.0, 12.0, 12.0), color);
-    if resp.clicked {
-        st.cmd(Command::OpenSection(crate::settings_window::Section::Calendar));
+    // A field that is gone hands the keyboard back to the arrows.
+    let gone = |id: &str, shown: bool| !shown && ui.input.focused == Some(wid(id));
+    if !ui.preview && (gone(TITLE_ID, st.ui.cal.view == View::Edit) || gone(QUICK_ID, st.ui.cal.view == View::Day)) {
+        ui.focus_text(wid(KEYS_ID), 0);
     }
-    let right = Rect::new(right.x, right.y + LINK_H, right.w, right.h - LINK_H);
-    // The bottom-right tile shares the Pill card's corner.
-    let card = super::card::pill_card(st, area);
-    draw_tiles(ui, st, right, card);
+    if !ui.preview {
+        st.ui.cal.ids = ui.hits[first_hit..].iter().map(|h| h.id).collect();
+        // A month's events beyond what is read ahead (from the copies on disk).
+        let first = st.ui.cal.month.unwrap_or_else(|| month_of(today));
+        let first = agenda::month_start(first.0, first.1);
+        if st.agenda.is_some() && st.calendars.view != Some(first) {
+            st.calendars.view = Some(first);
+            st.cmd(Command::Calendar(CalendarCmd::Show(first)));
+        }
+    }
 }
 
-// ------------------------------------------------------------------ the weeks
+/// Words that are a button: they brighten under the pointer.
+fn link(ui: &mut Ui, id: WidgetId, r: Rect, label: &str, style: TextStyle) -> bool {
+    let resp = ui.button(id, r);
+    let style = if resp.hovered || resp.pressed { style.color(palette::TEXT) } else { style };
+    ui.c.text(label, r, &style);
+    resp.clicked
+}
 
-/// The date and five weeks from this Monday: today filled, a dot under each
-/// date that holds something, and the date at the top of the list ringed. A
-/// date from today to the list's last one can be clicked: returns the one
-/// clicked.
-fn draw_weeks_grid(ui: &mut Ui, st: &AppState, r: Rect, days: Option<&Weeks>, ring: Option<i64>) -> Option<i64> {
-    let t = st.local;
-    if !valid_date(&t) {
-        return None;
+fn draw_month(ui: &mut Ui, st: &mut AppState, r: Rect, cell: f32, today: i64) {
+    let month = st.ui.cal.month.unwrap_or_else(|| month_of(today));
+    let picked = st.ui.cal.pick.unwrap_or(today);
+    let accent = st.accent;
+
+    // The month's name, then the arrows with Today between them.
+    let arrows_x = r.right() - 26.0;
+    let today_w = 44.0;
+    let back_x = arrows_x - today_w - 26.0;
+    let full = MONTH_LONG[usize::from(month.1.clamp(1, 12)) - 1];
+    let name_st = TextStyle::headline().weight(Weight::Bold);
+    let year = month.0.to_string();
+    let year_st = TextStyle::headline().color(palette::TEXT_DIM).tabular();
+    let year_w = ui.c.measure(&year, &year_st, 60.0).0.ceil() + 1.0;
+    let x = r.x + 4.0;
+    let fits = |ui: &mut Ui, name: &str| x + ui.c.measure(name, &name_st, 200.0).0.ceil() + 5.0 + year_w <= back_x;
+    // A narrow grid shortens the month of another year; this year's goes
+    // without saying.
+    let with_year = fits(ui, full);
+    let name = if with_year || month.0 == month_of(today).0 { full } else { &full[..3] };
+    let with_year = with_year || (name.len() < full.len() && fits(ui, name));
+    let name_w = ui.c.measure(name, &name_st, 200.0).0.ceil();
+    ui.c.text(name, Rect::new(x, r.y, name_w + 1.0, HEAD_H), &name_st);
+    if with_year {
+        ui.c.text(&year, Rect::new(x + name_w + 5.0, r.y, year_w, HEAD_H), &year_st);
     }
-    let today = days_from_civil(t.year, t.month, t.day);
-    let weekday = WEEKDAY_LONG[weekday_from_days(today) as usize % 7].to_uppercase();
-    ui.c.text(&weekday, Rect::new(r.x, r.y, r.w, 16.0), &TextStyle::caption().weight(Weight::Bold).color(st.accent));
-    let date = format!("{} {}", t.day, MONTH_LONG[(t.month.clamp(1, 12) - 1) as usize]);
-    ui.c.text(&date, Rect::new(r.x, r.y + 16.0, r.w, 24.0), &TextStyle::value());
+    let arrow_y = r.y + (HEAD_H - 26.0) / 2.0;
+    let mut turn_by = 0;
+    if ui.icon_button(wid("today.prev"), Rect::new(back_x, arrow_y, 26.0, 26.0), Icon::ChevronLeft, palette::TEXT_DIM, 14.0).clicked {
+        turn_by = -1;
+    }
+    if ui.icon_button(wid("today.next"), Rect::new(arrows_x, arrow_y, 26.0, 26.0), Icon::ChevronRight, palette::TEXT_DIM, 14.0).clicked {
+        turn_by = 1;
+    }
+    let today_r = Rect::new(back_x + 26.0, arrow_y, today_w, 26.0);
+    let resp = ui.button(wid("today.today"), today_r);
+    if resp.hovered || resp.pressed {
+        ui.c.fill_rrect(today_r, 13.0, palette::SURFACE_HOVER);
+    }
+    ui.c.text("Today", today_r, &TextStyle::footnote().weight(Weight::Semibold).color(accent).center());
+    if resp.clicked {
+        pick(st, today, today);
+    }
+    if turn_by != 0 {
+        browse(st, turn_by, today);
+    }
 
-    // Every initial in one tone; weekend days are told apart by the dimmer numbers.
-    let initials_st = TextStyle::caption().weight(Weight::Semibold).color(palette::TEXT_FAINT).center();
+    let initials = TextStyle::caption().weight(Weight::Semibold).color(palette::TEXT_FAINT).center();
     for (col, s) in INITIALS.iter().enumerate() {
-        ui.c.text(s, Rect::new(r.x + col as f32 * CELL_W, r.y + GRID_Y, CELL_W, INITIALS_H), &initials_st);
+        ui.c.text(s, Rect::new(r.x + col as f32 * cell, r.y + INITIALS_Y, cell, 16.0), &initials);
     }
-    let top = r.y + GRID_Y + INITIALS_H;
-    let start = agenda::grid_start(today);
-    let num_st = TextStyle::footnote().tabular().center();
-    let step = Color::white(0.2);
-    let mut clicked = None;
-    for i in 0..agenda::GRID_DAYS {
-        let day = start + i;
-        let (row, col) = ((i / 7) as f32, (i % 7) as usize);
-        let cell = Rect::new(r.x + col as f32 * CELL_W, top + row * CELL_H, CELL_W, CELL_H);
-        let num = Rect::new(cell.x, cell.y, cell.w, 20.0);
-        let c = Point::new(num.center().x, num.center().y);
-        let (_, _, d) = civil_from_days(day);
-        let open = days.is_some_and(|w| day >= today && day <= w.last);
-        let hovered = open && {
-            let resp = ui.button(wid_n("today.date", i as u64), num);
-            if resp.clicked {
-                clicked = Some(day);
-            }
-            resp.hovered
-        };
-        let label = d.to_string();
-        if day == today {
-            ui.c.fill_circle(c, 9.5, st.accent);
-            ui.c.text(&label, num, &num_st.weight(Weight::Bold).color(ink_on(st.accent)));
+
+    let first = agenda::month_start(month.0, month.1);
+    let dots = planner::dots(events(st), &st.store.planner.events, first, WEEKS * 7);
+
+    let (mut alpha, mut shift) = (1.0, 0.0);
+    if let Some((at, dir)) = st.ui.cal.turned {
+        let t = ((st.now - at) / TURN_S).clamp(0.0, 1.0) as f32;
+        if t < 1.0 && !ui.preview {
+            let e = super::ease_out_cubic(t);
+            (alpha, shift) = (0.2 + 0.8 * e, dir * 14.0 * (1.0 - e));
+            ui.request_anim();
         } else {
-            if ring == Some(day) {
-                ui.c.stroke_circle(c, 9.5, Color::white(0.75), 1.5);
-            } else if hovered {
-                ui.c.fill_circle(c, 9.5, palette::SURFACE_HOVER);
+            st.ui.cal.turned = None;
+        }
+    }
+    let base = ui.c.alpha();
+    let m0 = ui.c.save_transform();
+    ui.c.set_alpha(base * alpha);
+    ui.c.translate(shift, 0.0);
+    let num = TextStyle::body().tabular().center();
+    let mut pressed = None;
+    for (i, day_dots) in dots.iter().enumerate() {
+        let day = first + i as i64;
+        let (row, col) = ((i / 7) as f32, i % 7);
+        let c = Rect::new(r.x + col as f32 * cell, r.y + GRID_Y + row * CELL_H, cell, CELL_H);
+        let resp = ui.button(wid_n("today.date", i as u64), c);
+        if resp.clicked {
+            pressed = Some(day);
+        }
+        let centre = Point::new(c.center().x, c.y + DAY_Y);
+        let (y, m, d) = civil_from_days(day);
+        let inside = (y, m) == month;
+        let label = d.to_string();
+        let num_r = Rect::new(c.x, centre.y - 11.0, c.w, 22.0);
+        if day == today {
+            ui.c.fill_circle(centre, DAY_R, accent);
+            if day == picked {
+                ui.c.stroke_circle(centre, DAY_R + 2.5, Color::white(0.9), 1.5);
             }
-            let ink = if day < today {
-                Color::white(0.32)
+            ui.c.text(&label, num_r, &num.weight(Weight::Bold).color(ink_on(accent)));
+        } else {
+            if day == picked {
+                ui.c.fill_circle(centre, DAY_R, palette::SURFACE_PRESSED);
+                ui.c.stroke_circle(centre, DAY_R, Color::white(0.9), 1.5);
+            } else if resp.hovered {
+                ui.c.fill_circle(centre, DAY_R, palette::SURFACE_HOVER);
+            }
+            let ink = if !inside {
+                palette::DISABLED
             } else if col >= 5 {
                 palette::TEXT_DIM
             } else {
-                Color::white(0.9)
+                palette::TEXT
             };
-            let st_num = if d == 1 { num_st.weight(Weight::Bold) } else { num_st };
-            ui.c.text(&label, num, &st_num.color(ink));
+            let weight = if day == picked { Weight::Bold } else { Weight::Regular };
+            ui.c.text(&label, num_r, &num.weight(weight).color(ink));
         }
-        // What's on: a dot, never for days gone by.
-        if day >= today && days.is_some_and(|w| w.busy.contains(&day)) {
-            ui.c.fill_circle(Point::new(c.x, cell.y + 22.0), 1.5, CALENDAR_BLUE);
-        }
-        // Where a month starts: a step line between its 1st and the days before it.
-        if d == 1 && i > 0 {
-            let y = cell.y - 1.5;
-            if row > 0.0 {
-                ui.c.line(Point::new(cell.x, y), Point::new(r.x + GRID_W, y), step, 1.0);
-            }
-            if col > 0 {
-                ui.c.line(Point::new(cell.x, y), Point::new(cell.x, y + CELL_H), step, 1.0);
-                if row < 4.0 {
-                    ui.c.line(Point::new(r.x, y + CELL_H), Point::new(cell.x, y + CELL_H), step, 1.0);
-                }
-            }
+        let n = day_dots.len();
+        for (k, t) in day_dots.iter().enumerate() {
+            let x = centre.x + (k as f32 - (n as f32 - 1.0) / 2.0) * 7.0;
+            let color = tint(st, *t);
+            ui.c.fill_circle(Point::new(x, c.y + DOTS_Y), 2.25, if inside { color } else { color.mul_alpha(0.45) });
         }
     }
-    clicked
+    ui.c.restore_transform(m0);
+    ui.c.set_alpha(base);
+    if let Some(day) = pressed {
+        pick(st, day, today);
+        // The arrows are the calendar's now, unless a line is being written.
+        if st.ui.cal.view != View::Edit && st.ui.cal.quick.is_empty() {
+            ui.focus_text(wid(KEYS_ID), 0);
+        }
+    }
 }
 
-// ------------------------------------------------------------------ the days
+// ------------------------------------------------------------------ the day
 
-/// What a line of the list is.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Line {
-    /// A date's heading ("TODAY · MON 26 OCT").
-    Head,
-    Focus,
-    /// "Nothing else today", "Nothing planned", "Nothing else in the next five weeks".
-    Empty(&'static str),
-    /// `Weeks::days[day].rows[row]`.
-    Row(usize, usize),
+fn draw_day(ui: &mut Ui, st: &mut AppState, r: Rect, today: i64) {
+    let (day, items, focus) = day_now(st, today);
+    let accent = st.accent;
+    let head_w = (r.w - 36.0).max(0.0);
+    ui.c.text(&planner::date_name(day, today), Rect::new(r.x, r.y, head_w, 24.0), &TextStyle::value().weight(Weight::Bold));
+    let sub = format!("{} \u{b7} {}", planner::weekday_name(day), planner::relative(day, today));
+    ui.c.text(&sub, Rect::new(r.x, r.y + 24.0, head_w, 16.0), &TextStyle::footnote().color(if day == today { accent } else { palette::TEXT_DIM }));
+    let plus = Rect::new(r.right() - 30.0, r.y + 5.0, 30.0, 30.0);
+    ui.c.fill_circle(plus.center(), 15.0, palette::SURFACE);
+    if ui.icon_button(wid("today.add"), plus, Icon::Plus, accent, 15.0).clicked {
+        new_event(st, today);
+        ui.request_repaint();
+    }
+
+    let bottom = r.bottom() - QUICK_H - 6.0;
+    let view = Rect::new(r.x, r.y + LIST_Y, r.w, (bottom - r.y - LIST_Y).max(0.0));
+    if items.is_empty() {
+        draw_empty(ui, st, view, day, today);
+    } else {
+        let max = (items.len() as f32 * ROW_H - view.h).max(0.0);
+        st.ui.cal.scroll = ui.scroll(view, st.ui.cal.scroll.min(max), max, WHEEL_STEP);
+        let scroll = st.ui.cal.scroll;
+        let mut open = None;
+        ui.c.clip(view);
+        for (i, item) in items.iter().enumerate() {
+            let row = Rect::new(view.x, view.y + i as f32 * ROW_H - scroll, view.w, ROW_H);
+            let Some(hit) = intersect(row, view) else { continue };
+            let resp = ui.button(wid_n("today.row", i as u64), hit);
+            if resp.hovered || resp.pressed {
+                ui.c.fill_rrect(row, 10.0, palette::SURFACE);
+            }
+            if resp.clicked {
+                open = reference(st, item);
+            }
+            let held = focus.filter(|f| f.0 == i);
+            let mut right = row.right() - 6.0;
+            // Join on the meeting on now or next, while its row is whole.
+            if let (Some(_), Some(join)) = (held, &item.join) {
+                let w = ui.pill_width("Join", false, true);
+                let b = Rect::new(right - w, row.center().y - PILL_SMALL / 2.0, w, PILL_SMALL);
+                if b.y >= view.y - 0.5 && b.bottom() <= view.bottom() + 0.5 && ui.pill(wid("today.join"), b, "Join", None, PillStyle::Primary(accent)).clicked {
+                    st.cmd(Command::OpenUrl(join.clone()));
+                    open = None;
+                }
+                right = b.x - 8.0;
+            }
+            ui.c.fill_rrect(Rect::new(row.x + 4.0, row.y + 8.0, 3.0, ROW_H - 16.0), 1.5, tint(st, item.tint));
+            let x = row.x + 16.0;
+            let w = (right - x).max(0.0);
+            ui.c.text(&item.title, Rect::new(x, row.y + 5.0, w, 18.0), &TextStyle::body().weight(Weight::Semibold));
+            let small = TextStyle::footnote().tabular();
+            let mut line = planner::times(item, st.settings.use_24h);
+            let sub_r = Rect::new(x, row.y + 23.0, w, 16.0);
+            if let Some((_, on, min)) = held {
+                // What is left first: the room runs out at the end.
+                let left = if on { format!("{} left", planner::span(min)) } else { format!("in {}", planner::span(min)) };
+                let left_st = small.weight(Weight::Semibold).color(accent);
+                let left_w = ui.c.measure(&left, &left_st, w).0.ceil();
+                ui.c.text(&left, sub_r, &left_st);
+                let rest = Rect::new(sub_r.x + left_w, sub_r.y, (sub_r.w - left_w).max(0.0), sub_r.h);
+                // A narrow row says the start alone rather than cut the end.
+                let dim = small.color(palette::TEXT_DIM);
+                let mut after = format!("  \u{b7}  {line}");
+                if !item.all_day && ui.c.measure(&after, &dim, 400.0).0 > rest.w {
+                    after = format!("  \u{b7}  {}", planner::clock(item.start, st.settings.use_24h));
+                }
+                ui.c.text(&after, rest, &dim);
+            } else {
+                if let Some(p) = &item.place {
+                    line = format!("{line}  \u{b7}  {p}");
+                }
+                ui.c.text(&line, sub_r, &small.color(palette::TEXT_DIM));
+            }
+        }
+        if scroll > 0.5 {
+            fade(ui, Rect::new(view.x, view.y, view.w, FADE), true);
+        }
+        if scroll < max - 0.5 {
+            fade(ui, Rect::new(view.x, view.bottom() - FADE, view.w, FADE), false);
+        }
+        ui.c.unclip();
+        if let Some(r) = open {
+            (st.ui.cal.view, st.ui.cal.scroll) = (View::Details(r), 0.0);
+            ui.request_repaint();
+        }
+    }
+
+    let line = Rect::new(r.x, r.bottom() - QUICK_H, r.w, QUICK_H);
+    if st.ui.cal.undo.is_some() {
+        draw_undo(ui, st, line, today);
+        return;
+    }
+    let hint = if r.w < 270.0 { "Dentist 15:30" } else { "New event: Dentist 15:30" };
+    let resp = ui.text_input_row(wid(QUICK_ID), line, &mut st.ui.cal.quick, hint, planner::MAX_TITLE, accent, Some(Icon::Plus));
+    if resp.submitted {
+        add_quick(st, today);
+        ui.input.caret = st.ui.cal.quick.chars().count();
+    }
 }
 
-/// A line placed in the list: its top (from the list's top), height, and date.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Placed {
-    y: f32,
-    h: f32,
-    day: i64,
-    line: Line,
-}
-
-/// The list, line by line: each date's heading, then (today) the meeting on
-/// now and what's still to come, then each later date.
-fn lay_out(w: &Weeks) -> Vec<Placed> {
-    let mut out = Vec::new();
-    let mut y = 0.0;
-    let mut put = |y: &mut f32, h: f32, day: i64, line: Line| {
-        out.push(Placed { y: *y, h, day, line });
-        *y += h;
+fn draw_empty(ui: &mut Ui, st: &mut AppState, r: Rect, day: i64, today: i64) {
+    let linked = st.agenda.is_some();
+    let h = 22.0 + 12.0 + PILL_SMALL + if linked { 0.0 } else { 30.0 };
+    let mut y = r.y + ((r.h - h) / 2.0).max(0.0);
+    let text = match day.cmp(&today) {
+        std::cmp::Ordering::Less => "Nothing on this day",
+        std::cmp::Ordering::Equal => "Nothing planned today",
+        std::cmp::Ordering::Greater => "A free day",
     };
-    for (i, d) in w.days.iter().enumerate() {
-        put(&mut y, HEAD_H, d.day, Line::Head);
-        if d.day == w.today {
-            if w.focus.is_some() {
-                put(&mut y, FOCUS_H + FOCUS_GAP, d.day, Line::Focus);
-            } else if d.rows.is_empty() {
-                put(&mut y, ROW_H, d.day, Line::Empty(if w.today_had() { "Nothing else today" } else { "Nothing today" }));
+    ui.c.text(text, Rect::new(r.x, y, r.w, 22.0), &TextStyle::body().color(palette::TEXT_DIM).center());
+    y += 34.0;
+    let w = ui.pill_width("Add event", true, true);
+    let b = Rect::new(r.center().x - w / 2.0, y, w, PILL_SMALL);
+    if ui.pill(wid("today.add-empty"), b, "Add event", Some(Icon::Plus), PillStyle::Primary(st.accent)).clicked {
+        new_event(st, today);
+        ui.request_repaint();
+    }
+    if !linked {
+        let style = TextStyle::footnote().color(palette::TEXT_FAINT);
+        let label = "Add a calendar link";
+        let w = ui.c.measure(label, &style, r.w).0.ceil() + 1.0;
+        let at = Rect::new(r.center().x - w / 2.0, y + PILL_SMALL + 10.0, w, 18.0);
+        if link(ui, wid("today.add-calendar"), at, label, style) {
+            st.cmd(Command::OpenSection(crate::settings_window::Section::Calendar));
+        }
+    }
+}
+
+fn draw_undo(ui: &mut Ui, st: &mut AppState, r: Rect, today: i64) {
+    let w = ui.pill_width("Undo", true, true);
+    let b = Rect::new(r.right() - w, r.y + (r.h - PILL_SMALL) / 2.0, w, PILL_SMALL);
+    let title = st.ui.cal.undo.as_ref().map_or(String::new(), |(e, _)| format!("Deleted \u{201c}{}\u{201d}", e.title));
+    ui.c.text(&title, Rect::new(r.x + 8.0, r.y, (b.x - r.x - 16.0).max(0.0), r.h), &TextStyle::footnote().color(palette::TEXT_DIM));
+    let accent = st.accent;
+    if ui.pill(wid("today.undo"), b, "Undo", Some(Icon::Undo), PillStyle::UtilityAccent(accent)).clicked {
+        if let Some((e, _)) = st.ui.cal.undo.take() {
+            let day = e.day_num();
+            st.store.planner.restore(e);
+            st.save();
+            if let Some(day) = day {
+                pick(st, day, today);
             }
-        } else if d.rows.is_empty() {
-            put(&mut y, ROW_H, d.day, Line::Empty("Nothing planned"));
-        }
-        for j in 0..d.rows.len() {
-            put(&mut y, ROW_H, d.day, Line::Row(i, j));
-        }
-        y += DAY_GAP;
-    }
-    if w.days.len() == 1 {
-        put(&mut y, ROW_H, w.last, Line::Empty("Nothing else in the next five weeks"));
-    }
-    out
-}
-fn heading_y(lines: &[Placed], day: i64) -> Option<f32> {
-    lines.iter().find(|l| l.line == Line::Head && l.day == day).map(|l| l.y)
-}
-
-/// As far as the list scrolls: to its end, or further for a clicked date, so
-/// its heading can reach the top.
-fn max_scroll(lines: &[Placed], pick: Option<i64>) -> f32 {
-    let end = lines.last().map_or(0.0, |l| l.y + l.h);
-    let to_pick = pick.and_then(|p| heading_y(lines, p)).unwrap_or(0.0);
-    (end - HEIGHT).max(to_pick).max(0.0)
-}
-
-/// The date whose lines are at the top of the list.
-fn top_day(lines: &[Placed], scroll: f32) -> Option<i64> {
-    lines.iter().rev().find(|l| l.line == Line::Head && l.y <= scroll + 0.5).map(|l| l.day)
-}
-
-/// The weeks on the left, the list on the right.
-fn draw_days(ui: &mut Ui, st: &mut AppState, left: Rect, list: Rect, compact: bool) {
-    let Some(events) = st.agenda.clone() else { return };
-    // Opened again after a while: from today (a jump just asked for, by a click or a self-test, goes ahead).
-    if !st.ui.today_jump && st.now - st.ui.today_drawn > STALE_S {
-        st.ui.today_scroll = 0.0;
-        st.ui.today_pick = None;
-    }
-    st.ui.today_drawn = st.now;
-    let now_min = st.local.hour as i32 * 60 + st.local.minute as i32;
-    let w = agenda::weeks(&events, &st.day_key(), now_min, st.ui.today_pick);
-    let lines = lay_out(&w);
-    let max = max_scroll(&lines, st.ui.today_pick);
-    if std::mem::take(&mut st.ui.today_jump) {
-        st.ui.today_scroll = st.ui.today_pick.and_then(|p| heading_y(&lines, p)).unwrap_or(0.0);
-    }
-    st.ui.today_scroll = ui.scroll(list, st.ui.today_scroll, max, WHEEL_STEP);
-
-    if !compact {
-        let ring = top_day(&lines, st.ui.today_scroll).filter(|d| *d != w.today);
-        if let Some(day) = draw_weeks_grid(ui, st, left, Some(&w), ring) {
-            // Today goes back to the top; another date starts the list (from the next frame, which the click asks for).
-            st.ui.today_pick = (day != w.today).then_some(day);
-            st.ui.today_jump = true;
         }
     }
-    draw_list(ui, st, list, &w, &lines, max);
 }
-fn draw_list(ui: &mut Ui, st: &mut AppState, view: Rect, w: &Weeks, lines: &[Placed], max: f32) {
-    let scroll = st.ui.today_scroll;
-    ui.c.clip(view);
-    for l in lines {
-        let r = Rect::new(view.x, view.y + l.y - scroll, view.w, l.h);
-        if r.bottom() <= view.y || r.y >= view.bottom() {
-            continue;
+
+// ------------------------------------------------------------------ details
+
+/// Everything the details say.
+struct Shown {
+    title: String,
+    date: String,
+    time: String,
+    tint: Tint,
+    place: Option<String>,
+    calendar: String,
+    remind: Option<Remind>,
+    notes: Option<String>,
+    join: Option<String>,
+    page: Option<String>,
+    own: Option<u64>,
+}
+
+fn shown(st: &AppState, r: &Ref, day: i64, today: i64) -> Option<Shown> {
+    let use_24h = st.settings.use_24h;
+    let long = |d: i64| format!("{} {}", planner::weekday_name(d), planner::date_name(d, today));
+    match r {
+        Ref::Own(id) => {
+            let e = st.store.planner.get(*id)?;
+            let d = e.day_num()?;
+            let item = planner::day_items(&[], std::slice::from_ref(e), d).pop()?;
+            let time = if item.all_day { "All day".into() } else { format!("{}  \u{b7}  {}", planner::times(&item, use_24h), planner::span(i32::from(e.len))) };
+            Some(Shown { title: e.title.clone(), date: long(d), time, tint: item.tint, place: None, calendar: "My events".into(), remind: Some(e.remind), notes: None, join: None, page: None, own: Some(*id) })
         }
-        // A button only where the line shows; one cut by an edge keeps its look but takes no clicks.
-        let whole = r.y >= view.y - 0.5 && r.bottom() <= view.bottom() + 0.5;
-        let hit = intersect(r, view);
-        match l.line {
-            Line::Head => draw_head(ui, st, r, l.day, w.today),
-            Line::Focus => {
-                if let Some(f) = &w.focus {
-                    let card = Rect::new(r.x, r.y, r.w, FOCUS_H);
-                    draw_focus(ui, st, card, f, intersect(card, view), whole);
+        Ref::Feed { calendar, start, title } => {
+            let e = events(st).iter().find(|e| e.calendar == *calendar && e.start == *start && e.title == *title)?;
+            let (first, end) = (agenda::day_num(&e.start)?, agenda::day_num(&e.end)?);
+            let last = if e.all_day { (end - 1).max(first) } else { end };
+            // On one day: its times. Over several: from and to.
+            let on = day.clamp(first, last);
+            let item = planner::day_items(std::slice::from_ref(e), &[], on).pop();
+            let (date, time) = match item {
+                Some(i) if first == last => {
+                    let length = if i.all_day { String::new() } else { format!("  \u{b7}  {}", planner::span(i.end - i.start)) };
+                    (long(first), format!("{}{length}", planner::times(&i, use_24h)))
                 }
-            }
-            Line::Empty(text) => ui.c.text(text, Rect::new(r.x + ROW_INSET, r.y, r.w - 2.0 * ROW_INSET, r.h), &TextStyle::body().color(palette::TEXT_FAINT)),
-            Line::Row(d, j) => {
-                let row = &w.days[d].rows[j];
-                let link = row.link.clone().filter(|l| agenda::open_ok(l));
-                let hovered = match (&link, hit) {
-                    (Some(_), Some(h)) => {
-                        let resp = ui.button(wid_n("today.row", (d as u64) << 16 | j as u64), h);
-                        if resp.clicked {
-                            st.cmd(Command::OpenUrl(link.clone().unwrap_or_default()));
-                        }
-                        resp.hovered
-                    }
-                    _ => false,
-                };
-                draw_row(ui, r, row, hovered);
-            }
+                _ if e.all_day => (format!("{} \u{2013}", long(first)), long(last)),
+                _ => {
+                    let at = |s: &str, d: i64| {
+                        let part = |r: std::ops::Range<usize>| s.get(r).and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+                        format!("{}, {}", planner::date_name(d, today), planner::clock(part(11..13) * 60 + part(14..16), use_24h))
+                    };
+                    (format!("{} \u{2013}", at(&e.start, first)), at(&e.end, end))
+                }
+            };
+            let name = st.calendars.rows.iter().find(|c| c.id == *calendar).map_or_else(|| "Linked calendar".to_string(), |c| c.name.clone());
+            let join = e.join.clone().filter(|j| agenda::join_ok(j));
+            let place = e.place.clone().filter(|p| !p.is_empty()).or_else(|| join.as_deref().map(|j| agenda::meeting_service(j).to_string()));
+            let title = if e.title.trim().is_empty() { "Busy".into() } else { e.title.clone() };
+            Some(Shown { title, date, time, tint: Tint::Calendar(*calendar), place, calendar: name, remind: None, notes: e.description.clone(), join, page: e.link.clone().filter(|l| agenda::open_ok(l)), own: None })
         }
     }
-    // Fade the list out at an edge that scrolls further.
-    if scroll > 0.5 {
-        fade(ui, Rect::new(view.x, view.y, view.w, 14.0), true);
+}
+
+fn copied(s: &Shown) -> String {
+    let mut lines = vec![s.title.clone(), format!("{}, {}", s.date, s.time.replace("  \u{b7}  ", ", "))];
+    lines.extend(s.place.clone());
+    lines.extend(s.join.clone().or_else(|| s.page.clone()));
+    lines.join("\n")
+}
+
+fn draw_details(ui: &mut Ui, st: &mut AppState, r: Rect, event: Ref, today: i64) {
+    let day = st.ui.cal.pick.unwrap_or(today);
+    let Some(s) = shown(st, &event, day, today) else {
+        // Gone with a refresh: back to the day.
+        st.ui.cal.view = View::Day;
+        ui.request_repaint();
+        return;
+    };
+    let accent = st.accent;
+    if back(ui, st, r, "Back") {
+        (st.ui.cal.view, st.ui.cal.scroll) = (View::Day, 0.0);
+        ui.request_repaint();
     }
-    if scroll < max - 0.5 && lines.last().is_some_and(|l| l.y + l.h - scroll > view.h) {
+    if let Some(id) = s.own {
+        let w = ui.pill_width("Edit", false, true);
+        let edit = Rect::new(r.right() - w, r.y, w, BAR_H);
+        if ui.pill(wid("today.edit"), edit, "Edit", None, PillStyle::Neutral).clicked {
+            edit_event(st, id);
+            ui.request_repaint();
+        }
+        if ui.icon_button(wid("today.delete"), Rect::new(edit.x - 34.0, r.y, 28.0, 28.0), Icon::Trash, palette::RED, 15.0).clicked {
+            delete(st, id);
+            ui.request_repaint();
+        }
+    }
+
+    let actions = Rect::new(r.x, r.bottom() - BAR_H, r.w, BAR_H);
+    let view = Rect::new(r.x, r.y + BAR_H + 12.0, r.w, actions.y - r.y - BAR_H - 20.0);
+
+    // Laid out first: how tall the words are decides the scroll.
+    let title_st = TextStyle::headline().weight(Weight::Bold).wrap().top();
+    let title_w = (view.w - 16.0).max(0.0);
+    let title_h = ui.c.measure(&s.title, &title_st, title_w).1.min(62.0).ceil();
+    let field_st = TextStyle::footnote().wrap().top();
+    let value_x = 68.0;
+    let value_w = (view.w - value_x).max(0.0);
+    let mut fields: Vec<(&str, String)> = Vec::new();
+    fields.extend(s.place.clone().map(|p| ("Where", p)));
+    fields.push(("Calendar", s.calendar.clone()));
+    fields.extend(s.remind.map(|m| ("Alert", m.label().to_string())));
+    fields.extend(s.notes.clone().map(|n| ("Notes", n)));
+    let heights: Vec<f32> = fields.iter().map(|(_, v)| ui.c.measure(v, &field_st, value_w).1.ceil()).collect();
+    let total = title_h + 6.0 + 34.0 + 14.0 + heights.iter().map(|h| h + 8.0).sum::<f32>();
+    let max = (total - view.h).max(0.0);
+    st.ui.cal.scroll = ui.scroll(view, st.ui.cal.scroll.min(max), max, WHEEL_STEP);
+
+    ui.c.clip(view);
+    let mut y = view.y - st.ui.cal.scroll;
+    ui.c.fill_rrect(Rect::new(view.x + 1.0, y + 2.0, 3.0, title_h + 6.0 + 34.0 - 4.0), 1.5, tint(st, s.tint));
+    let x = view.x + 16.0;
+    ui.c.text(&s.title, Rect::new(x, y, title_w, title_h), &title_st);
+    y += title_h + 6.0;
+    let dim = TextStyle::footnote().tabular().color(palette::TEXT_DIM);
+    ui.c.text(&s.date, Rect::new(x, y, title_w, 17.0), &dim);
+    ui.c.text(&s.time, Rect::new(x, y + 17.0, title_w, 17.0), &dim);
+    y += 34.0 + 14.0;
+    for ((label, value), h) in fields.iter().zip(&heights) {
+        ui.c.text(label, Rect::new(view.x, y, value_x - 8.0, *h), &TextStyle::footnote().color(palette::TEXT_FAINT).top());
+        ui.c.text(value, Rect::new(view.x + value_x, y, value_w, *h), &field_st);
+        y += h + 8.0;
+    }
+    if st.ui.cal.scroll > 0.5 {
+        fade(ui, Rect::new(view.x, view.y, view.w, FADE), true);
+    }
+    if st.ui.cal.scroll < max - 0.5 {
         fade(ui, Rect::new(view.x, view.bottom() - FADE, view.w, FADE), false);
     }
     ui.c.unclip();
-}
 
-/// "TODAY · MON 26 OCT".
-fn draw_head(ui: &mut Ui, st: &AppState, r: Rect, day: i64, today: i64) {
-    let text_r = Rect::new(r.x + ROW_INSET, r.y + 4.0, r.w - 2.0 * ROW_INSET, r.h - 4.0);
-    let color = if day == today { st.accent } else { palette::TEXT_DIM };
-    ui.c.text(&agenda::day_label(day, today).to_uppercase(), text_r, &TextStyle::caption().weight(Weight::Bold).color(color));
-}
-/// The meeting on now (or next): when, how long, its title, where, and Join.
-/// The card itself opens the event's page.
-fn draw_focus(ui: &mut Ui, st: &mut AppState, r: Rect, f: &agenda::Focus, hit: Option<Rect>, whole: bool) {
-    let link = f.link.clone().filter(|l| agenda::open_ok(l));
-    let mut hovered = false;
-    if let (Some(link), Some(h)) = (&link, hit) {
-        let resp = ui.button(wid("today.focus"), h);
-        if resp.clicked {
-            st.cmd(Command::OpenUrl(link.clone()));
-        }
-        hovered = resp.hovered;
-    }
-    ui.c.fill_rrect(r, 14.0, if hovered { palette::SURFACE_HOVER } else { palette::SURFACE });
-    let x = r.x + 12.0;
-    let join_w = f.join.as_ref().map(|_| ui.pill_width("Join", true, true)).unwrap_or(0.0);
-    let text_right = r.right() - 12.0 - if join_w > 0.0 { join_w + 10.0 } else { 0.0 };
-    let w = (text_right - x).max(0.0);
-    let tag = if f.now { "NOW" } else { "NEXT" };
-    let tag_st = TextStyle::caption().weight(Weight::Bold).color(st.accent);
-    let tag_w = ui.c.measure(tag, &tag_st, w).0.ceil();
-    ui.c.text(tag, Rect::new(x, r.y + 8.0, tag_w + 1.0, 15.0), &tag_st);
-    let line = format!(" · {} · {}", f.when, f.left);
-    ui.c.text(&line, Rect::new(x + tag_w, r.y + 8.0, (w - tag_w).max(0.0), 15.0), &TextStyle::caption().tabular().color(palette::TEXT_DIM));
-    ui.c.text(&f.title, Rect::new(x, r.y + 23.0, w, 21.0), &TextStyle::headline());
-    if let Some(place) = &f.place {
-        ui.c.fill_circle(Point::new(x + 7.0, r.y + 54.0), 3.0, CALENDAR_BLUE);
-        ui.c.text(place, Rect::new(x + 19.0, r.y + 44.0, (w - 19.0).max(0.0), 20.0), &TextStyle::footnote().color(palette::TEXT_DIM));
-    }
-    if let Some(join) = &f.join {
-        let b = Rect::new(r.right() - 12.0 - join_w, r.center().y - PILL_SMALL / 2.0, join_w, PILL_SMALL);
-        if whole && ui.pill(wid("today.join"), b, "Join", Some(Icon::Open), PillStyle::Primary(st.accent)).clicked {
+    let mut x = actions.x;
+    let mut button = |ui: &mut Ui, id: &str, label: &str, icon: Option<Icon>, style: PillStyle| {
+        let w = ui.pill_width(label, icon.is_some(), true);
+        let b = Rect::new(x, actions.y, w, BAR_H);
+        x += w + crate::ui::PILL_GAP;
+        ui.pill(wid(id), b, label, icon, style).clicked
+    };
+    if let Some(join) = &s.join {
+        if button(ui, "today.details-join", "Join", None, PillStyle::Primary(accent)) {
             st.cmd(Command::OpenUrl(join.clone()));
         }
     }
+    if let Some(page) = &s.page {
+        if button(ui, "today.open", "Open link", Some(Icon::Open), PillStyle::Neutral) {
+            st.cmd(Command::OpenUrl(page.clone()));
+        }
+    }
+    if button(ui, "today.copy", "Copy", Some(Icon::Copy), PillStyle::Neutral) {
+        st.cmd(Command::Calendar(CalendarCmd::Copy(copied(&s))));
+    }
 }
 
-/// One row: when, a dot, what, and a detail on the right.
-fn draw_row(ui: &mut Ui, r: Rect, row: &agenda::Row, hovered: bool) {
-    if hovered {
-        ui.c.fill_rrect(r, 8.0, palette::SURFACE_HOVER);
+/// "‹ Back" at the top left.
+fn back(ui: &mut Ui, st: &AppState, r: Rect, label: &str) -> bool {
+    let style = TextStyle::body().color(st.accent);
+    let w = ui.c.measure(label, &style, 100.0).0.ceil();
+    let hit = Rect::new(r.x - 4.0, r.y, w + 26.0, BAR_H);
+    let resp = ui.button(wid("today.back"), hit);
+    if resp.hovered || resp.pressed {
+        ui.c.fill_rrect(hit, BAR_H / 2.0, palette::SURFACE);
     }
-    let x = r.x + ROW_INSET;
-    ui.c.text(&row.when, Rect::new(x, r.y, 46.0, r.h), &TextStyle::footnote().tabular().color(palette::TEXT_DIM));
-    let mark = Rect::new(x + 46.0, r.center().y - MARK / 2.0, MARK, MARK);
-    ui.c.fill_circle(mark.center(), 3.0, CALENDAR_BLUE);
-    let detail_st = TextStyle::footnote().tabular().color(palette::TEXT_DIM).right();
-    let right = r.right() - ROW_INSET;
-    let detail_w = ui.c.measure(&row.detail, &detail_st, r.w * 0.4).0.ceil().min(r.w * 0.4);
-    let title_x = mark.right() + 8.0;
-    let title_w = (right - detail_w - 10.0 - title_x).max(0.0);
-    ui.c.text(&row.title, Rect::new(title_x, r.y, title_w, r.h), &TextStyle::body());
-    if !row.detail.is_empty() {
-        ui.c.text(&row.detail, Rect::new(right - detail_w, r.y, detail_w, r.h), &detail_st);
+    ui.c.icon(Icon::ChevronLeft, Rect::new(r.x, r.y + 7.0, 14.0, 14.0), st.accent);
+    ui.c.text(label, Rect::new(r.x + 17.0, r.y, w + 1.0, BAR_H), &style);
+    resp.clicked
+}
+
+// ------------------------------------------------------------------ editor
+
+/// "‹ value ›", also turned by the wheel: -1, 0 or +1.
+fn stepper(ui: &mut Ui, name: &str, r: Rect, value: &str) -> i32 {
+    let w = r.w.min(168.0);
+    let mut by = 0;
+    if ui.icon_button(wid_n(name, 0), Rect::new(r.x, r.center().y - 13.0, 26.0, 26.0), Icon::ChevronLeft, palette::TEXT_DIM, 13.0).clicked {
+        by = -1;
+    }
+    ui.c.text(value, Rect::new(r.x + 26.0, r.y, w - 52.0, r.h), &TextStyle::body().tabular().center());
+    if ui.icon_button(wid_n(name, 1), Rect::new(r.x + w - 26.0, r.center().y - 13.0, 26.0, 26.0), Icon::ChevronRight, palette::TEXT_DIM, 13.0).clicked {
+        by = 1;
+    }
+    let wheel = ui.wheel_in(Rect::new(r.x, r.y, w, r.h));
+    if wheel != 0.0 {
+        by = if wheel > 0.0 { -1 } else { 1 };
+    }
+    if by != 0 {
+        ui.request_repaint();
+    }
+    by
+}
+
+/// The next quarter hour below or above, round the clock.
+fn step_start(start: u16, by: i32) -> u16 {
+    let s = i32::from(start);
+    let next = if by > 0 { (s / 15 + 1) * 15 } else { (s + 14) / 15 * 15 - 15 };
+    next.rem_euclid(1440) as u16
+}
+
+fn step_len(len: u16, by: i32) -> u16 {
+    let l = planner::LENGTHS;
+    let next = if by > 0 { l.iter().find(|x| **x > len) } else { l.iter().rev().find(|x| **x < len) };
+    next.copied().unwrap_or(len)
+}
+
+fn draw_editor(ui: &mut Ui, st: &mut AppState, r: Rect, compact: bool, today: i64) {
+    let accent = st.accent;
+    if back(ui, st, r, "Cancel") {
+        (st.ui.cal.view, st.ui.cal.form) = (View::Day, Form::default());
+        ui.request_repaint();
+        return;
+    }
+    let w = ui.pill_width("Save", false, true);
+    let save = Rect::new(r.right() - w, r.y, w, BAR_H);
+    let saved = ui.pill(wid("today.save"), save, "Save", None, PillStyle::Primary(accent)).clicked;
+
+    let title = Rect::new(r.x, r.y + BAR_H + 8.0, r.w, 32.0);
+    if std::mem::take(&mut st.ui.cal.form.grab) {
+        ui.focus_text(wid(TITLE_ID), st.ui.cal.form.title.chars().count());
+    }
+    let hint = if st.ui.cal.form.id.is_some() { "Title" } else if r.w < 270.0 { "Dentist 15:30" } else { "Title, e.g. Dentist 15:30" };
+    let resp = ui.text_input_row(wid(TITLE_ID), title, &mut st.ui.cal.form.title, hint, planner::MAX_TITLE, accent, Some(Icon::Calendar));
+    if resp.cancelled {
+        (st.ui.cal.view, st.ui.cal.form) = (View::Day, Form::default());
+        ui.focus_text(wid(KEYS_ID), 0);
+        ui.request_repaint();
+        return;
+    }
+    if saved || resp.submitted {
+        save_form(st, today);
+        ui.focus_text(wid(KEYS_ID), 0);
+        ui.request_repaint();
+        return;
+    }
+
+    // What the title says shows in the fields at once.
+    let d = drafted(&st.ui.cal.form, today);
+    let label_w = if compact { LABEL_W_NARROW } else { LABEL_W };
+    let label_st = TextStyle::footnote().color(palette::TEXT_FAINT);
+    let mut y = title.bottom() + 6.0;
+    let mut field = |ui: &mut Ui, label: &str| {
+        let row = Rect::new(r.x, y, r.w, FIELD_H);
+        ui.c.text(label, Rect::new(row.x + 4.0, row.y, label_w - 4.0, row.h), &label_st);
+        y += FIELD_H;
+        Rect::new(row.x + label_w, row.y, (row.w - label_w).max(0.0), row.h)
+    };
+
+    let at = field(ui, "Day");
+    let (_, m, num) = civil_from_days(d.day);
+    let text = format!("{} {num} {}", &planner::weekday_name(d.day)[..3], &MONTH_LONG[usize::from(m) - 1][..3]);
+    let by = stepper(ui, "today.day", at, &text);
+    if by != 0 {
+        pick(st, d.day + i64::from(by), today);
+    }
+
+    let at = field(ui, "All day");
+    let all_day = d.start.is_none();
+    let track = Rect::new(at.x + 6.0, at.center().y - 10.0, 36.0, 20.0);
+    let resp = ui.button(wid("today.all-day"), Rect::new(at.x, at.y, 52.0, at.h));
+    let fill = if all_day { accent } else if resp.hovered { palette::SURFACE_PRESSED } else { palette::TRACK };
+    ui.c.fill_rrect(track, 10.0, fill);
+    ui.c.fill_circle(Point::new(if all_day { track.right() - 10.0 } else { track.x + 10.0 }, track.center().y), 8.0, palette::ON_ACCENT);
+    if resp.clicked {
+        let f = &mut st.ui.cal.form;
+        f.start = if all_day { Some(9 * 60) } else { None };
+        f.time_set = true;
+        ui.request_repaint();
+    }
+
+    if let Some(start) = d.start {
+        let at = field(ui, "Starts");
+        let by = stepper(ui, "today.start", at, &planner::clock(i32::from(start), st.settings.use_24h));
+        if by != 0 {
+            let f = &mut st.ui.cal.form;
+            (f.start, f.len, f.time_set) = (Some(step_start(start, by)), d.len, true);
+        }
+        let at = field(ui, "Length");
+        let by = stepper(ui, "today.length", at, &planner::span(i32::from(d.len)));
+        if by != 0 {
+            let f = &mut st.ui.cal.form;
+            (f.start, f.len, f.time_set) = (Some(start), step_len(d.len, by), true);
+        }
+    }
+
+    let at = field(ui, "Colour");
+    let step = (at.w / COLOURS.len() as f32).min(24.0);
+    for (i, color) in COLOURS.iter().enumerate() {
+        let hit = Rect::new(at.x + i as f32 * step, at.y, step, at.h);
+        let resp = ui.button(wid_n("today.colour", i as u64), hit);
+        let c = Point::new(hit.center().x, hit.center().y);
+        ui.c.fill_circle(c, if resp.hovered { 7.5 } else { 6.5 }, *color);
+        if usize::from(st.ui.cal.form.colour) == i {
+            ui.c.stroke_circle(c, 9.5, Color::white(0.9), 1.5);
+        }
+        if resp.clicked {
+            st.ui.cal.form.colour = i as u8;
+        }
+    }
+
+    let at = field(ui, "Alert");
+    let names: [&str; 4] = if at.w < 200.0 { ["Off", "Start", "10m", "1h"] } else { ["None", "At start", "10 min", "1 hour"] };
+    let seg = (at.w.min(248.0) / 4.0).floor();
+    ui.c.fill_rrect(Rect::new(at.x, at.center().y - 12.0, seg * 4.0, 24.0), 12.0, palette::SURFACE);
+    for (i, (remind, name)) in Remind::ALL.into_iter().zip(names).enumerate() {
+        let b = Rect::new(at.x + i as f32 * seg, at.center().y - 12.0, seg, 24.0);
+        let resp = ui.button(wid_n("today.alert", i as u64), b);
+        let on = d.remind == remind;
+        if on {
+            ui.c.fill_rrect(b.inset(2.0, 2.0), 10.0, palette::SURFACE_PRESSED);
+        }
+        let ink = if on || resp.hovered { palette::TEXT } else { palette::TEXT_DIM };
+        ui.c.text(name, b, &TextStyle::caption().weight(Weight::Semibold).color(ink).center());
+        if resp.clicked {
+            st.ui.cal.form.remind = Some(remind);
+        }
+    }
+
+    if let Some(id) = st.ui.cal.form.id {
+        let label = "Delete event";
+        let style = TextStyle::footnote().weight(Weight::Semibold).color(palette::RED);
+        let w = ui.c.measure(label, &style, r.w).0.ceil() + 1.0;
+        let at = Rect::new(r.x + 4.0, r.bottom() - 20.0, w, 20.0);
+        let resp = ui.button(wid("today.delete"), at);
+        ui.c.text(label, at, &if resp.hovered { style.color(Color::lerp(palette::RED, Color::white(1.0), 0.25)) } else { style });
+        if resp.clicked {
+            delete(st, id);
+            ui.request_repaint();
+        }
     }
 }
+
+// ------------------------------------------------------------------ helpers
 
 fn intersect(a: Rect, b: Rect) -> Option<Rect> {
     let x0 = a.x.max(b.x);
@@ -402,243 +1041,10 @@ fn intersect(a: Rect, b: Rect) -> Option<Rect> {
     (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
 }
 
-/// The island's black over the list's edge (none on Glass, which has no
-/// solid ground to fade into).
+/// The island's black over a list's edge (none on Glass, which has no solid
+/// ground to fade into).
 fn fade(ui: &mut Ui, r: Rect, top: bool) {
-    if ui.c.look().material == poni_core::look::Material::Glass {
-        return;
-    }
-    let step = r.h / FADE_STEPS as f32;
-    for k in 0..FADE_STEPS {
-        // k = 0 is the strip at the edge.
-        let a = 0.92 * (1.0 - (k as f32 + 0.5) / FADE_STEPS as f32).powf(1.4);
-        let y = if top { r.y + k as f32 * step } else { r.bottom() - (k as f32 + 1.0) * step };
-        ui.c.fill_rect(Rect::new(r.x, y, r.w, step), palette::ISLAND.with_alpha(a));
-    }
-}
-
-// ------------------------------------------------------------------ tiles
-
-struct Tile {
-    icon: Icon,
-    label: &'static str,
-    /// Ring fill fraction; `None` = track only (no meaningful fraction).
-    frac: Option<f32>,
-    color: Color,
-    value: String,
-    /// Preferred detail line, and a shorter fallback when it doesn't fit.
-    detail: String,
-    detail_short: String,
-}
-
-fn draw_tiles(ui: &mut Ui, st: &mut AppState, r: Rect, card: Option<(Rect, f32)>) {
-    if r.w < 120.0 {
-        return;
-    }
-    let s = &st.stats;
-    let battery = st.power.has_battery;
-    let tiles = [cpu_tile(s), memory_tile(s), disk_tile(s), if battery { battery_tile(&st.power) } else { uptime_tile(st) }];
-    // With System on, each ring opens its module on the System page (uptime
-    // lives under CPU there); without it the tiles are only to read.
-    let modules = [Module::Cpu, Module::Memory, Module::Drives, if battery { Module::Battery } else { Module::Cpu }];
-    let system = st.system_on();
-    let rows = r.rows(2, TILE_GAP);
-    for (i, tile) in tiles.iter().enumerate() {
-        let row = rows[i / 2];
-        let cell = row.columns(2, TILE_GAP)[i % 2];
-        let resp = system.then(|| ui.button(wid_n("today-tile", i as u64), cell));
-        draw_tile(ui, cell, tile, resp.is_some_and(|r| r.hovered), card);
-        if resp.is_some_and(|r| r.clicked) {
-            st.cmd(Command::OpenSystem(modules[i]));
-        }
-    }
-}
-
-fn draw_tile(ui: &mut Ui, r: Rect, t: &Tile, hovered: bool, card: Option<(Rect, f32)>) {
-    super::card::fill_box(ui, card, r, TILE_RADIUS, if hovered { palette::SURFACE_HOVER } else { palette::SURFACE });
-    let cy = r.center().y;
-    let c = Point::new(r.x + 12.0 + RING_R, cy);
-    match t.frac {
-        Some(f) => ui.c.ring(c, RING_R, RING_W, f.clamp(0.0, 1.0), RING_TRACK, t.color),
-        None => ui.c.stroke_circle(c, RING_R, RING_TRACK, RING_W),
-    }
-    ui.c.icon(t.icon, Rect::from_center(c, RING_ICON, RING_ICON), Color::white(0.72));
-
-    // Text sits on the tile's fill, so the faintest tone here is TEXT_DIM.
-    let tx = c.x + RING_R + 11.0;
-    let tw = (r.right() - 10.0 - tx).max(0.0);
-    ui.c.text(t.label, Rect::new(tx, cy - 26.0, tw, 15.0), &TextStyle::caption().weight(Weight::Semibold).color(palette::TEXT_DIM));
-    let value_col = if t.value == PLACEHOLDER { palette::TEXT_DIM } else { palette::TEXT };
-    ui.c.text(&t.value, Rect::new(tx, cy - 12.0, tw, 24.0), &TextStyle::value().tabular().color(value_col));
-    if !t.detail.is_empty() {
-        let st = TextStyle::caption().color(palette::TEXT_DIM);
-        let fits = ui.c.measure(&t.detail, &st, 10_000.0).0 <= tw;
-        let detail = if fits || t.detail_short.is_empty() { &t.detail } else { &t.detail_short };
-        ui.c.text(detail, Rect::new(tx, cy + 11.0, tw, 15.0), &st);
-    }
-}
-
-const PLACEHOLDER: &str = "–";
-
-/// Ring colour for a "how full" fraction: white, then orange, then red.
-fn load_color(f: f32) -> Color {
-    if f >= 0.9 {
-        palette::RED
-    } else if f >= 0.75 {
-        palette::ORANGE
-    } else {
-        Color::white(0.92)
-    }
-}
-
-fn placeholder(icon: Icon, label: &'static str) -> Tile {
-    Tile { icon, label, frac: None, color: Color::white(0.92), value: PLACEHOLDER.into(), detail: String::new(), detail_short: String::new() }
-}
-
-fn cpu_tile(s: &SysStats) -> Tile {
-    if !s.valid || !s.cpu.is_finite() {
-        return placeholder(Icon::Cpu, "CPU");
-    }
-    let f = s.cpu.clamp(0.0, 1.0);
-    let detail = match f {
-        f if f < 0.10 => "Idle",
-        f if f < 0.35 => "Light load",
-        f if f < 0.70 => "Moderate",
-        f if f < 0.90 => "Busy",
-        _ => "Very busy",
-    };
-    Tile { icon: Icon::Cpu, label: "CPU", frac: Some(f), color: load_color(f), value: pct(f), detail: detail.into(), detail_short: String::new() }
-}
-
-fn memory_tile(s: &SysStats) -> Tile {
-    if !s.valid || s.mem_total == 0 {
-        return placeholder(Icon::Memory, "Memory");
-    }
-    let f = (s.mem_used as f64 / s.mem_total as f64).clamp(0.0, 1.0) as f32;
-    let detail = format!("{} / {}", gb_one_decimal(s.mem_used), fmt_bytes(s.mem_total));
-    let short = gb_one_decimal(s.mem_used) + " GB";
-    Tile { icon: Icon::Memory, label: "Memory", frac: Some(f), color: load_color(f), value: pct(f), detail, detail_short: short }
-}
-
-fn disk_tile(s: &SysStats) -> Tile {
-    if !s.valid || s.disk_total == 0 {
-        return placeholder(Icon::Disk, "Disk");
-    }
-    let free = s.disk_free.min(s.disk_total);
-    let used = 1.0 - (free as f64 / s.disk_total as f64) as f32;
-    let detail = format!("free of {}", fmt_bytes(s.disk_total));
-    Tile { icon: Icon::Disk, label: "Disk", frac: Some(used), color: load_color(used), value: fmt_bytes(free), detail, detail_short: "free".into() }
-}
-
-fn battery_tile(p: &PowerState) -> Tile {
-    let percent = p.percent.min(100);
-    let f = percent as f32 / 100.0;
-    let (detail, color) = if p.charging {
-        ("Charging", palette::GREEN)
-    } else if p.on_ac {
-        (if percent >= 99 { "Fully charged" } else { "Plugged in" }, palette::GREEN)
-    } else if percent <= 20 {
-        ("Low battery", palette::RED)
-    } else if p.saver {
-        ("Battery saver", palette::YELLOW)
-    } else {
-        ("On battery", Color::white(0.92))
-    };
-    let short = if p.charging || p.on_ac { "Plugged in" } else { "On battery" };
-    Tile {
-        icon: if p.charging { Icon::Bolt } else { Icon::Battery },
-        label: "Battery",
-        frac: Some(f),
-        color,
-        value: format!("{percent}%"),
-        detail: detail.into(),
-        detail_short: short.into(),
-    }
-}
-
-fn uptime_tile(st: &AppState) -> Tile {
-    let s = &st.stats;
-    if !s.valid {
-        return placeholder(Icon::Clock, "Uptime");
-    }
-    let (detail, detail_short) = boot_label(&st.local, s.uptime_s, st.settings.use_24h).unwrap_or_default();
-    Tile { icon: Icon::Clock, label: "Uptime", frac: None, color: Color::white(0.92), value: fmt_uptime(s.uptime_s), detail, detail_short }
-}
-
-// ------------------------------------------------------------------ formatting
-
-fn pct(f: f32) -> String {
-    format!("{}%", (f * 100.0).round().clamp(0.0, 100.0) as i32)
-}
-
-const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
-
-/// "6.1" (GiB, one decimal).
-fn gb_one_decimal(bytes: u64) -> String {
-    format!("{:.1}", bytes as f64 / GIB)
-}
-
-/// Compact size with unit: "640 MB", "8.4 GB", "212 GB", "1.8 TB"
-/// (binary units, as Explorer shows them).
-fn fmt_bytes(bytes: u64) -> String {
-    let gb = bytes as f64 / GIB;
-    if gb >= 1000.0 {
-        let tb = gb / 1024.0;
-        if tb >= 10.0 {
-            format!("{tb:.0} TB")
-        } else {
-            format!("{tb:.1} TB")
-        }
-    } else if gb >= 10.0 {
-        format!("{gb:.0} GB")
-    } else if gb >= 1.0 {
-        format!("{gb:.1} GB")
-    } else {
-        format!("{:.0} MB", bytes as f64 / (1024.0 * 1024.0))
-    }
-}
-
-/// "3d 4h", "5h 12m", "42m".
-fn fmt_uptime(secs: u64) -> String {
-    let (d, h, m) = (secs / 86_400, (secs / 3600) % 24, (secs / 60) % 60);
-    if d > 0 {
-        format!("{d}d {h}h")
-    } else if h > 0 {
-        format!("{h}h {m}m")
-    } else {
-        format!("{m}m")
-    }
-}
-
-/// When the PC booted: ("Since 09:14", "Since today"), ("Since Mon 09:14",
-/// "Since Mon") or ("Since 3 Oct", same) — full text plus a narrow fallback.
-fn boot_label(now: &LocalDateTime, uptime_s: u64, use_24h: bool) -> Option<(String, String)> {
-    if !valid_date(now) {
-        return None;
-    }
-    let today = days_from_civil(now.year, now.month, now.day);
-    let now_s = today * 86_400 + now.hour as i64 * 3600 + now.minute as i64 * 60 + now.second as i64;
-    let boot_s = now_s - i64::try_from(uptime_s).ok()?;
-    let boot_day = boot_s.div_euclid(86_400);
-    let sod = boot_s.rem_euclid(86_400);
-    let (year, month, day) = civil_from_days(boot_day);
-    let boot = LocalDateTime { year, month, day, hour: (sod / 3600) as u8, minute: ((sod / 60) % 60) as u8, second: (sod % 60) as u8 };
-    let clock = fmt_clock(&boot, use_24h);
-    let ago = today - boot_day;
-    Some(if ago <= 0 {
-        (format!("Since {clock}"), "Since today".to_string())
-    } else if ago < 7 {
-        let wd = WEEKDAY_SHORT[weekday_from_days(boot_day) as usize % 7];
-        (format!("Since {wd} {clock}"), format!("Since {wd}"))
-    } else {
-        let s = format!("Since {} {}", day, MONTH_SHORT[(month.clamp(1, 12) - 1) as usize]);
-        (s.clone(), s)
-    })
-}
-
-/// The app fills `local` from GetLocalTime; guard against the zeroed default.
-fn valid_date(t: &LocalDateTime) -> bool {
-    (1..=12).contains(&t.month) && t.day >= 1
+    super::tasks::fade(ui, r, top);
 }
 
 /// Text colour that stays legible on an accent fill.
@@ -654,34 +1060,42 @@ fn ink_on(fill: Color) -> Color {
 mod tests {
     use super::*;
 
-    fn dt(year: i32, month: u8, day: u8, hour: u8, minute: u8) -> LocalDateTime {
-        LocalDateTime { year, month, day, hour, minute, second: 0 }
+    #[test]
+    fn months_step_over_the_years_end() {
+        assert_eq!(step_month((2026, 12), 1), (2027, 1));
+        assert_eq!(step_month((2027, 1), -1), (2026, 12));
+        assert_eq!(step_month((MONTH_FIRST, 1), -1), (MONTH_FIRST, 1));
     }
 
     #[test]
-    fn sizes_and_uptime() {
-        assert_eq!(fmt_bytes(212 * 1024 * 1024 * 1024), "212 GB");
-        assert_eq!(fmt_bytes((8.4 * GIB) as u64), "8.4 GB");
-        assert_eq!(fmt_bytes(640 * 1024 * 1024), "640 MB");
-        assert_eq!(fmt_bytes((1.8 * 1024.0 * GIB) as u64), "1.8 TB");
-        assert_eq!(gb_one_decimal((6.1 * GIB) as u64), "6.1");
-        assert_eq!(fmt_bytes((15.8 * GIB) as u64), "16 GB");
-        assert_eq!(fmt_uptime(3 * 86_400 + 4 * 3600 + 59), "3d 4h");
-        assert_eq!(fmt_uptime(5 * 3600 + 12 * 60), "5h 12m");
-        assert_eq!(fmt_uptime(42 * 60 + 5), "42m");
-        assert_eq!(pct(0.234), "23%");
+    fn the_steppers_move_by_quarters_and_set_lengths() {
+        assert_eq!((step_start(9 * 60 + 5, 1), step_start(9 * 60 + 5, -1), step_start(9 * 60, -1)), (9 * 60 + 15, 9 * 60, 8 * 60 + 45));
+        assert_eq!((step_start(1430, 1), step_start(0, -1)), (0, 1425));
+        assert_eq!((step_len(60, 1), step_len(60, -1), step_len(100, 1), step_len(480, 1), step_len(15, -1)), (90, 45, 120, 480, 15));
     }
 
     #[test]
-    fn boot_labels() {
-        let now = dt(2026, 10, 24, 10, 30); // Saturday
-        let (full, short) = boot_label(&now, 3600, true).unwrap();
-        assert_eq!((full.as_str(), short.as_str()), ("Since 09:30", "Since today"));
-        let (full, short) = boot_label(&now, 5 * 86_400, true).unwrap();
-        assert_eq!((full.as_str(), short.as_str()), ("Since Mon 10:30", "Since Mon"));
-        let (full, _) = boot_label(&now, 30 * 86_400, true).unwrap();
-        assert_eq!(full, "Since 24 Sep");
-        assert!(boot_label(&LocalDateTime::default(), 10, true).is_none());
+    fn a_new_events_title_says_its_day_and_time_until_the_buttons_do() {
+        let today = agenda::day_num("2026-12-29").unwrap();
+        let mut f = Form { title: "Dentist tomorrow 15:30".into(), day: today, start: Some(540), len: 60, ..Default::default() };
+        let d = drafted(&f, today);
+        assert_eq!((d.title.as_str(), d.day - today, d.start, d.remind), ("Dentist", 1, Some(930), Remind::Min10));
+        (f.day_set, f.time_set, f.start) = (true, true, None);
+        let d = drafted(&f, today);
+        assert_eq!((d.title.as_str(), d.day - today, d.start, d.remind), ("Dentist", 0, None, Remind::None));
+        f.id = Some(1);
+        assert_eq!(drafted(&f, today).title, "Dentist tomorrow 15:30", "an old event's title is its own");
     }
 
+    #[test]
+    fn a_half_written_event_survives_the_island_closing() {
+        let mut c = CalendarUi { view: View::Edit, pick: Some(5), ..Default::default() };
+        c.form.title = "Lunch".into();
+        c.reset();
+        assert_eq!((c.view.clone(), c.pick), (View::Edit, Some(5)));
+        c.form.title.clear();
+        c.quick = "x".into();
+        c.reset();
+        assert_eq!((c.view, c.pick, c.quick.as_str()), (View::Day, None, "x"));
+    }
 }

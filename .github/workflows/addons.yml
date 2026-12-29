@@ -17,31 +17,6 @@ concurrency:
   group: addons
 
 jobs:
-  japanese:
-    name: Japanese readings
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      TAG: addon-ja-1
-    steps:
-      - uses: actions/checkout@v4
-      - name: Check and publish
-        run: |
-          if gh release view "$TAG" > /dev/null 2>&1; then echo "$TAG is out already"; exit 0; fi
-          mkdir out
-          cp crates/poni-core/data/ja-readings.dic.zst addons/ja/NOTICE.txt out/
-          cd out
-          sha256sum --check - <<'EOF'
-          4950e5e42a2a48ad50396304c6bfbb8f9a97b33947e147007943361d65d856c8  ja-readings.dic.zst
-          99ad06f072fee3e578265fe0e3612aaacb6e06c8244493356cebda9f69883af2  NOTICE.txt
-          EOF
-          sha256sum * > ../SHA256SUMS && mv ../SHA256SUMS .
-          gh release create "$TAG" * --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "Add-on: Japanese readings 1" \
-            --notes "Files Notchera downloads by itself when a Japanese song needs readings. Nothing to install by hand."
-
   downloader:
     name: Downloader's ffmpeg.exe
     # The compilers that make the pinned bytes (addons/downloader/FFMPEG.md).

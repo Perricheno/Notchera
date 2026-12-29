@@ -1144,7 +1144,7 @@ mod tests {
             track_key: key.clone(),
         });
         if let Some(l) = lrc {
-            st.lyrics = LyricsState { track_key: key, status: LyricsStatus::Found, lyrics: Some(parse_lrc(l)), source: "Sample".into(), ruby: Vec::new(), wants_ja_readings: false };
+            st.lyrics = LyricsState { track_key: key, status: LyricsStatus::Found, lyrics: Some(parse_lrc(l)), source: "Sample".into(), ruby: Vec::new() };
         }
         st
     }
@@ -1174,9 +1174,9 @@ mod tests {
         use poni_core::romanize::Ruby;
         use poni_core::settings::Theme;
         let media = Mode::Activity(Activity::Media);
-        let mut st = playing(Some("[00:10.00]紙の舟よ\n[00:14.00]Paper boats\n"));
+        let mut st = playing(Some("[00:10.00]纸船啊\n[00:14.00]Paper boats\n"));
         assert_eq!(geom(&media, &st).h, 32.0, "no readings: one row");
-        st.lyrics.ruby = vec![vec![Ruby { text: "紙の舟よ".into(), roman: "kami no fune yo".into() }], Vec::new()];
+        st.lyrics.ruby = vec![vec![Ruby { text: "纸船啊".into(), roman: "zhǐ chuán a".into() }], Vec::new()];
         for theme in [Theme::Classic, Theme::Glass, Theme::Pill, Theme::Diorama] {
             st.settings.theme = theme;
             assert_eq!(geom(&media, &st).h, crate::pill::media::H_READS, "{theme:?}: the line over its reading");

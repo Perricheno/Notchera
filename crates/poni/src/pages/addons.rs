@@ -93,7 +93,6 @@ fn status(st: &AppState, a: &Addon) -> Status {
 fn icon(a: &Addon) -> Icon {
     match a.id {
         "weather" => Icon::Sun,
-        "ja" => Icon::Lyrics,
         "script" => Icon::Script,
         "system" => Icon::Gauge,
         "health" => Icon::Steps,
@@ -144,7 +143,7 @@ fn addon_row(ui: &mut Ui, st: &AppState, r: Rect, i: usize, a: &Addon, card: Opt
     // eight are a line each.
     let one_line = r.h < TWO_LINES;
     let (badge, dy) = if one_line {
-        // Eleven rows are 20 DIPs: the badge keeps a DIP clear above and below.
+        // Ten rows are 22 DIPs: the badge keeps a DIP clear above and below.
         (BADGE_ONE_LINE.min(r.h - 2.0), 0.0)
     } else if r.h < ROW_H {
         (BADGE_COMPACT, ((r.h - ROW_H) / 2.0).round())

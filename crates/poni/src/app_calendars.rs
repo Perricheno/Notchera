@@ -25,8 +25,10 @@ pub(super) struct State {
     events: HashMap<u32, Vec<Event>>,
     /// The day the events were worked out from.
     day: i64,
-    /// The day of each calendar's last answer from its server.
-    heard: HashMap<u32, i64>,
+    /// The day and month shown of each calendar's last answer from its server.
+    heard: HashMap<u32, (i64, Option<i64>)>,
+    /// Calendars whose copy on disk is being read for the month shown.
+    viewing: HashSet<u32>,
 }
 
 const NAME: &str = "Calendar";
@@ -110,7 +112,7 @@ impl App {
                 row.busy |= links.iter().any(|l| l.id == row.id);
             }
         }
-        calendars::read(links, network, today(), self.sink.clone());
+        calendars::read(links, network, today(), self.st.calendars.view, self.sink.clone());
     }
 
     /// The rows Settings shows, keeping what is known about each.
@@ -127,9 +129,10 @@ impl App {
             .collect();
     }
 
-    /// Every calendar's events in one list, for the Today page.
+    /// Every calendar's events in one list, for the calendar page.
     fn calendars_merge(&mut self) {
-        let mut all: Vec<Event> = self.calendars.links.iter().filter_map(|l| self.calendars.events.get(&l.id)).flatten().cloned().collect();
+        // Each says which calendar it is from, for its colour and name.
+        let mut all: Vec<Event> = self.calendars.links.iter().filter_map(|l| Some((l.id, self.calendars.events.get(&l.id)?))).flat_map(|(id, events)| events.iter().map(move |e| Event { calendar: id, ..e.clone() })).collect();
         all.sort_by(|a, b| a.start.cmp(&b.start));
         self.st.calendars.events = all.clone();
         // The Today page: its empty state while no calendar is linked.
@@ -144,9 +147,31 @@ impl App {
         }
     }
 
+    /// The month shown has changed: the copies on disk are read for it too.
+    fn calendars_show(&mut self, links: Vec<Link>) {
+        let links: Vec<Link> = links.into_iter().filter(|l| self.calendars.viewing.insert(l.id)).collect();
+        if !links.is_empty() {
+            self.calendars_read(links, false);
+        }
+    }
+
     pub(super) fn calendar_cmd(&mut self, cmd: CalendarCmd) {
+        // The calendar page's own, which leave Settings as it is.
+        match &cmd {
+            CalendarCmd::Show(first) => {
+                self.st.calendars.view = Some(*first);
+                self.calendars_show(self.calendars.links.clone());
+                return;
+            }
+            CalendarCmd::Copy(text) => {
+                services::clipboard::set_text(self.helper, text);
+                return;
+            }
+            _ => {}
+        }
         self.st.calendars.note = None;
         match cmd {
+            CalendarCmd::Show(_) | CalendarCmd::Copy(_) => {}
             CalendarCmd::Paste => self.calendar_add(),
             CalendarCmd::Remove(id) => {
                 self.calendars.links.retain(|l| l.id != id);
@@ -212,10 +237,17 @@ impl App {
 
     pub(super) fn calendar_done(&mut self, mut done: calendars::Done) {
         let id = done.id;
-        if overtaken(done.day, done.asked, self.calendars.heard.get(&id).copied(), self.calendars.day) {
+        // Worked out for a month no longer shown: read again for the new one.
+        let turned = done.view != self.st.calendars.view;
+        if !done.asked {
+            self.calendars.viewing.remove(&id);
+        }
+        if overtaken((done.day, done.view), done.asked, self.calendars.heard.get(&id).copied(), self.calendars.day) {
             (done.events, done.updated) = (None, None);
+        } else if turned {
+            done.events = None;
         } else if done.asked {
-            self.calendars.heard.insert(id, done.day);
+            self.calendars.heard.insert(id, (done.day, done.view));
         }
         if done.asked {
             self.calendars.busy.remove(&id);
@@ -249,6 +281,10 @@ impl App {
             row.events = count.unwrap_or(row.events);
         }
         self.calendars_merge();
+        if turned {
+            let link: Vec<Link> = self.calendars.links.iter().filter(|l| l.id == id).cloned().collect();
+            self.calendars_show(link);
+        }
         self.settings_dirty();
         self.request_frame();
     }
@@ -256,9 +292,9 @@ impl App {
 
 /// Whether an answer brings events older than what is shown: of a day gone
 /// by, or the copy on disk (read on a thread of its own) arriving after the
-/// server's answer.
-fn overtaken(day: i64, asked: bool, heard: Option<i64>, today: i64) -> bool {
-    day < today || (!asked && heard == Some(day))
+/// server's answer for the same days.
+fn overtaken(days: (i64, Option<i64>), asked: bool, heard: Option<(i64, Option<i64>)>, today: i64) -> bool {
+    days.0 < today || (!asked && heard == Some(days))
 }
 
 #[cfg(test)]
@@ -267,11 +303,12 @@ mod overtaken_tests {
 
     #[test]
     fn the_copy_on_disk_never_replaces_the_servers_answer() {
-        assert!(!overtaken(10, false, None, 10), "the copy first");
-        assert!(!overtaken(10, true, None, 10), "then the server");
-        assert!(overtaken(10, false, Some(10), 10), "the copy came last");
-        assert!(!overtaken(11, false, Some(10), 11), "a new day is worked out from the copy");
-        assert!(overtaken(10, true, Some(10), 11), "yesterday's answer");
-        assert!(!overtaken(11, true, Some(10), 11));
+        assert!(!overtaken((10, None), false, None, 10), "the copy first");
+        assert!(!overtaken((10, None), true, None, 10), "then the server");
+        assert!(overtaken((10, None), false, Some((10, None)), 10), "the copy came last");
+        assert!(!overtaken((11, None), false, Some((10, None)), 11), "a new day is worked out from the copy");
+        assert!(overtaken((10, None), true, Some((10, None)), 11), "yesterday's answer");
+        assert!(!overtaken((11, None), true, Some((10, None)), 11));
+        assert!(!overtaken((10, Some(40)), false, Some((10, None)), 10), "another month is read from the copy");
     }
 }

@@ -44,14 +44,11 @@ pub mod psu;
 pub mod quick;
 pub mod recorder;
 pub mod romanize;
-#[cfg(test)]
-mod romanize_compare;
 pub mod screentime;
 pub mod secret;
 pub mod sound;
 pub mod notifications;
 pub mod sysmon;
-pub mod sysstats;
 pub mod terminal;
 pub mod update;
 pub mod usage;

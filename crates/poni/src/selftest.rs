@@ -62,10 +62,10 @@ use crate::paths;
 use crate::png;
 use crate::state::{
     AppState, FpsAccess, GameState, Hud, HudKind, LyricsState, LyricsStatus, MediaSession, Notice, NoticeAction,
-    PhoneAsk, PhoneDrop, PhoneTransfer, PowerState, SysStats, VolumeState,
+    PhoneAsk, PhoneDrop, PhoneTransfer, PowerState, VolumeState,
 };
 use crate::ui::{wid, wid_n};
-use poni_core::addons::{Status as AddonStatus, AI_USAGE, CAFFEINE, DOWNLOADER, HEALTH, JAPANESE_READINGS, MEETING_NOTES, SCRIPT_READER, SYSTEM, WEATHER};
+use poni_core::addons::{Status as AddonStatus, AI_USAGE, CAFFEINE, DOWNLOADER, HEALTH, MEETING_NOTES, SCRIPT_READER, SYSTEM, WEATHER};
 use poni_core::notifications::NotificationSettings;
 use poni_core::datetime::{days_from_civil, LocalDateTime};
 use poni_core::geom::{palette, Color, Point, Rect};
@@ -108,7 +108,7 @@ const MIN_STEPS: u32 = 3;
 const SETTLE_TIMEOUT: f64 = 3.0;
 /// The same on a software rasterizer (CI runners have no GPU). A fresh
 /// virtual machine can take longer to bring a scene to rest: the first open
-/// page with Japanese lyrics took 3.1-4.2 s there. Still short enough to
+/// page with CJK lyrics took 3.1-4.2 s there. Still short enough to
 /// catch an island that never settles.
 const SOFT_GPU_SETTLE_TIMEOUT: f64 = 8.0;
 /// Seconds to wait for a simulated tab click to switch the page.
@@ -190,23 +190,8 @@ const LYRICS_LRC: &str = "\
 [01:38.50]Paper boats, I'll meet you there someday
 ";
 
-/// The same song in Japanese, Korean and Chinese (written for the test, same
-/// timings), for the pronunciation lines (PONI_SELFTEST_LYRICS=ja|ko|zh).
-const LYRICS_JA: &str = "\
-[00:38.00]朝をたたんで小さな形にした
-[00:43.50]港の壁のそばで水に浮かべた
-[00:49.00]端ににじんだインク、昔の名前
-[00:54.50]流れを見つけて、遠くへ行った
-[01:00.00]紙の舟よ、言えなかった言葉を運んで
-[01:05.50]灰色の海をこえて湾の向こうへ
-[01:11.00]潮がやさしければ光を見つける
-[01:16.50]桟橋のランタンは夜通し灯る
-[01:22.00]小さな帆はどれも出せない手紙
-[01:27.50]小さな波はどれも誰かの想い
-[01:33.00]だから また ひとつ おって ながすよ
-[01:38.50]紙の舟よ、いつかそこで会おう OK
-";
-
+/// The same song in Korean and Chinese (written for the test, same timings),
+/// for the pronunciation lines (PONI_SELFTEST_LYRICS=ko|zh).
 const LYRICS_KO: &str = "\
 [00:38.00]아침을 접어서 작게 만들었어
 [00:43.50]항구 벽 옆에서 물 위에 띄웠어
@@ -593,18 +578,6 @@ fn system_readings(p: crate::services::sysmon::Probe) -> (bool, String) {
         },
     );
     (ok, detail)
-}
-
-fn fake_stats() -> SysStats {
-    SysStats {
-        valid: true,
-        cpu: 0.23,
-        mem_used: GIB * 96 / 10,
-        mem_total: GIB * 16,
-        disk_free: GIB * 212,
-        disk_total: GIB * 476,
-        uptime_s: 3 * 86_400 + 4 * 3600 + 12 * 60,
-    }
 }
 
 /// The WhatsApp message in the Notifications scenes (made up: the self-test
@@ -1352,10 +1325,23 @@ enum Scene {
     MeetingPill,
     /// The Health page with steps the phone last sent three days ago.
     HealthStale,
-    /// Today with a calendar linked: the meeting on now, then the weeks.
+    /// The calendar with one linked and events of one's own, on today.
     TodayDay,
-    /// Today with a date ten days on clicked in the grid: the list starts there.
+    /// A day ten days on picked in the grid.
     TodayPicked,
+    /// A day with nothing on it.
+    TodayEmpty,
+    /// A linked event opened (notes, Join), and one's own.
+    TodayDetails,
+    TodayOwnDetails,
+    /// The editor: a new event from its title, and an old one being changed.
+    TodayAdd,
+    TodayEdit,
+    /// Just deleted: "Undo".
+    TodayUndo,
+    /// The narrowest island: a day's events, and the editor.
+    TodayNarrow,
+    TodayNarrowAdd,
     /// The shelf while files are dragged over the island.
     ShelfDrop,
     ShelfPhoneFolder,
@@ -1427,10 +1413,6 @@ enum Scene {
     SystemGames,
     /// System page, Games, before the one-time OK.
     SystemGamesAllow,
-    /// Music: a Japanese song whose kanji went unread, offering Japanese readings.
-    JaOffer,
-    /// Music: ...and Japanese readings coming in.
-    JaGetting,
     /// The idle pill in the status bar look (the Pill theme's; the other
     /// themes show the clock).
     IdleStatus,
@@ -1754,7 +1736,7 @@ const SAMPLE_SCRIPT: &str = "Hi everyone, this one takes two minutes. Today I'll
 Drop any file on the island and it waits on the Shelf. Press the phone button, scan the code, and the file is on your phone. \
 No cable, no account, nothing to install on the phone.\n\nThat's it. Thanks for watching.";
 
-const SCENES: [Scene; 217] = [
+const SCENES: [Scene; 223] = [
     Scene::IdleClock,
     Scene::IdleEyes,
     Scene::Media,
@@ -1799,6 +1781,14 @@ const SCENES: [Scene; 217] = [
     Scene::Page(PageKind::Today),
     Scene::TodayDay,
     Scene::TodayPicked,
+    Scene::TodayEmpty,
+    Scene::TodayDetails,
+    Scene::TodayOwnDetails,
+    Scene::TodayAdd,
+    Scene::TodayEdit,
+    Scene::TodayUndo,
+    Scene::TodayNarrow,
+    Scene::TodayNarrowAdd,
     Scene::TabClick,
     Scene::GearClick,
     Scene::Page(PageKind::System),
@@ -1832,8 +1822,6 @@ const SCENES: [Scene; 217] = [
     Scene::GameStatsAllow,
     Scene::SystemGames,
     Scene::SystemGamesAllow,
-    Scene::JaOffer,
-    Scene::JaGetting,
     // Appended so the numbers above stay. Every theme runs them; the Pill
     // theme draws the first two its own way.
     Scene::IdleStatus,
@@ -2038,6 +2026,14 @@ impl Scene {
             Scene::HealthStale => "page-health-stale".into(),
             Scene::TodayDay => "page-today-day".into(),
             Scene::TodayPicked => "page-today-picked".into(),
+            Scene::TodayEmpty => "page-today-empty".into(),
+            Scene::TodayDetails => "page-today-details".into(),
+            Scene::TodayOwnDetails => "page-today-own-details".into(),
+            Scene::TodayAdd => "page-today-add".into(),
+            Scene::TodayEdit => "page-today-edit".into(),
+            Scene::TodayUndo => "page-today-undo".into(),
+            Scene::TodayNarrow => "page-today-narrow".into(),
+            Scene::TodayNarrowAdd => "page-today-narrow-add".into(),
             Scene::ShelfDrop => "page-shelf-drop".into(),
             Scene::ShelfPhoneFolder => "page-shelf-phone-folder".into(),
             Scene::ShelfEmpty => "page-shelf-empty".into(),
@@ -2072,8 +2068,6 @@ impl Scene {
             Scene::GameStatsAllow => "game-stats-allow".into(),
             Scene::SystemGames => "page-system-games".into(),
             Scene::SystemGamesAllow => "page-system-games-allow".into(),
-            Scene::JaOffer => "page-media-ja-offer".into(),
-            Scene::JaGetting => "page-media-ja-getting".into(),
             Scene::IdleStatus => "idle-status".into(),
             Scene::MediaLyric => "media-lyric".into(),
             Scene::LowBatteryHud => "low-battery-hud".into(),
@@ -2164,7 +2158,7 @@ impl Scene {
             Scene::ProfileLarge | Scene::ProfileEdit | Scene::ProfileEmpty | Scene::ProfileLong | Scene::ProfileSparse | Scene::ProfileNarrow | Scene::ProfileWide | Scene::ProfileContact | Scene::ProfileWifi | Scene::ProfileWifiSmall => Some(PageKind::Profile),
             Scene::HealthEmpty | Scene::HealthStale => Some(PageKind::Health),
             Scene::MeetingRecording | Scene::MeetingSaved => Some(PageKind::Meeting),
-            Scene::TodayDay | Scene::TodayPicked => Some(PageKind::Today),
+            Scene::TodayDay | Scene::TodayPicked | Scene::TodayEmpty | Scene::TodayDetails | Scene::TodayOwnDetails | Scene::TodayAdd | Scene::TodayEdit | Scene::TodayUndo | Scene::TodayNarrow | Scene::TodayNarrowAdd => Some(PageKind::Today),
             Scene::ShelfDrop | Scene::ShelfPhoneFolder | Scene::ShelfEmpty | Scene::ShelfPhone | Scene::ShelfPhoneAsk | Scene::ShelfPhoneReceive
             | Scene::PhoneStarting | Scene::PhoneJoin | Scene::PhoneDirect | Scene::PhoneFallback | Scene::PhoneDenied | Scene::PhoneDownload | Scene::PhoneDone => Some(PageKind::Shelf),
             Scene::TabClick => Some(PageKind::ALL[0]),
@@ -2188,7 +2182,6 @@ impl Scene {
             | Scene::SystemPower
             | Scene::SystemPowerEstimate => Some(PageKind::System),
             Scene::AddonsDownloading | Scene::AddonsOn | Scene::AddonsOffline | Scene::AddonsFailed => Some(PageKind::Addons),
-            Scene::JaOffer | Scene::JaGetting => Some(PageKind::Media),
             Scene::WeatherNight | Scene::WeatherSnow | Scene::WeatherRain | Scene::WeatherNoPlace | Scene::WeatherOffline | Scene::WeatherPolar | Scene::WeatherPicker | Scene::WeatherForecast | Scene::WeatherLongName => Some(PageKind::Weather),
             Scene::ScriptReading | Scene::ScriptRecorder => Some(PageKind::Script),
             Scene::RecordLive => Some(PageKind::Record),
@@ -2763,7 +2756,7 @@ pub struct SelfTest {
     slow_frames: Vec<String>,
     glass_size: Cell<(i32, i32)>,
     glass_scene: Cell<Option<Scene>>,
-    /// PONI_SELFTEST_LYRICS=ja|ko|zh: the sample song in that language.
+    /// PONI_SELFTEST_LYRICS=ko|zh: the sample song in that language.
     lyrics_lang: Option<String>,
     renderer: &'static str,
     /// The seeded shelf and its thumbnails (the empty-shelf scene hides
@@ -2905,7 +2898,6 @@ impl SelfTest {
         st.pinned = false;
         st.volume = VolumeState { level: 0.64, muted: false, known: true };
         st.power = fake_power(false);
-        st.stats = fake_stats();
         self.use_24h = st.settings.use_24h;
         // PONI_SELFTEST_LIGHT=waves|off: the Music page's other lights.
         match std::env::var("PONI_SELFTEST_LIGHT").map(|v| v.trim().to_ascii_lowercase()).as_deref() {
@@ -2923,7 +2915,6 @@ impl SelfTest {
         let file = std::env::var("PONI_SELFTEST_LRC").ok().and_then(|p| fs::read_to_string(p.trim()).ok());
         let lrc = match (file.as_deref(), self.lyrics_lang.as_deref()) {
             (Some(f), _) => f,
-            (None, Some("ja")) => LYRICS_JA,
             (None, Some("ko")) => LYRICS_KO,
             (None, Some("zh")) => LYRICS_ZH,
             _ => LYRICS_LRC,
@@ -2940,71 +2931,21 @@ impl SelfTest {
         if let Some(pos) = lyric_scene_pos(&parsed) {
             self.lyric_pos = pos;
         }
-        // PONI_SELFTEST_ANALYZER: "required" (Windows CI) = Windows' own
-        // analyzer must work and every line must read, kanji lines included;
-        // "off" = read the song the way a PC without Windows' Japanese reading
-        // data does (Notchera's own dictionary), every line too; "kana" = the
-        // way 0.1.11 and older read it there (kana lines only), for
-        // before/after pictures. Without it, Wine has no analyzer, so its
-        // lines come from Notchera's own dictionary.
-        let analyzer = std::env::var("PONI_SELFTEST_ANALYZER").map(|v| v.trim().to_ascii_lowercase()).unwrap_or_default();
         let texts: Vec<&str> = parsed.lines.iter().map(|l| l.text.trim()).collect();
-        let japanese = poni_core::romanize::song_script(&texts) == Some(poni_core::romanize::Script::Japanese);
-        if analyzer == "required" {
-            let works = crate::services::romanize::analyzer_works();
-            self.checks.push(check("japanese-analyzer", works.is_ok(), works.err().unwrap_or_else(|| "Windows' analyzer reads Japanese".into())));
-        }
-        // PONI_SELFTEST_JA_DICT=<file> (CI passes the repo's copy): the app's
-        // own dictionary, put where the Japanese readings add-on keeps
-        // it, so the run reads Japanese the way a PC with the add-on does.
-        if let Ok(src) = std::env::var("PONI_SELFTEST_JA_DICT") {
-            let file = &JAPANESE_READINGS.files[0];
-            let to = crate::services::addons::file_path(&JAPANESE_READINGS, file.name);
-            let placed = fs::read(src.trim()).map_err(|e| format!("{}: {e}", src.trim())).and_then(|b| {
-                if !file.matches(&b) {
-                    return Err(format!("{} bytes, not the dictionary the add-on pins", b.len()));
-                }
-                to.parent().map(fs::create_dir_all).transpose().map_err(|e| e.to_string())?;
-                fs::write(&to, &b).map_err(|e| e.to_string())
-            });
-            self.checks.push(check("ja-readings-file", placed.is_ok(), placed.map_or_else(|e| e, |_| format!("{} in the add-on's folder", file.name))));
-        }
-        let (ruby, wants_ja_readings) = if japanese && analyzer == "off" {
-            let read = crate::services::romanize::own_song(&texts);
-            (read.ruby, read.wants_ja_readings)
-        } else if japanese && analyzer == "kana" {
-            // A PC without Windows' Japanese data or the add-on: kana lines
-            // read, and the Music page offers the add-on.
-            let kana = |t: &str| if poni_core::romanize::needs_roman(t) { poni_core::romanize::japanese_kana_ruby(t).unwrap_or_default() } else { Vec::new() };
-            (texts.iter().map(|t| kana(t)).collect(), true)
-        } else {
-            // Read on a thread in the multithreaded apartment, the way the
-            // lyrics worker reads a real song (the UI thread here is
-            // single-threaded, and Windows' Japanese analyzer only works from one).
-            let read = std::thread::scope(|s| {
-                s.spawn(|| {
-                    let _com = crate::services::http::MtaGuard::new();
-                    crate::services::romanize::pronounce(&parsed)
-                })
-                .join()
-                .unwrap_or_default()
-            });
-            (read.ruby, read.wants_ja_readings)
-        };
+        let ruby = crate::services::romanize::pronounce(&parsed);
         let lang = self.lyrics_lang.clone().or_else(|| file.as_ref().map(|_| "lrc".to_string()));
         if let Some(lang) = &lang {
-            // The CI log shows how each line reads (on Windows the Japanese
-            // readings come from the system's analyzer).
+            // The CI log shows how each line reads.
             let read = |p: &[poni_core::romanize::Ruby]| p.iter().filter(|r| !r.roman.is_empty()).map(|r| r.roman.as_str()).collect::<Vec<_>>().join(" ");
             let needing = texts.iter().filter(|t| poni_core::romanize::needs_roman(t)).count();
             let lines_read = ruby.iter().filter(|p| p.iter().any(|r| !r.roman.is_empty())).count();
             for (line, p) in parsed.lines.iter().zip(&ruby) {
                 crate::pinfo!("selftest: [{lang}] {} -> {}", line.text, read(p));
             }
-            let ok = if matches!(analyzer.as_str(), "required" | "off") { lines_read == needing } else { lines_read > 0 };
+            let ok = lines_read > 0 || needing == 0;
             self.checks.push(check("lyrics-pronunciation", ok, format!("{lines_read} of {needing} {lang} lines read in Latin letters")));
         }
-        self.lyrics = LyricsState { track_key: self.track_key.clone(), status: LyricsStatus::Found, lyrics: Some(parsed), source: "Sample".into(), ruby, wants_ja_readings };
+        self.lyrics = LyricsState { track_key: self.track_key.clone(), status: LyricsStatus::Found, lyrics: Some(parsed), source: "Sample".into(), ruby };
 
         seed_tasks(st);
         let today = st.day_key();
@@ -3698,7 +3639,6 @@ impl SelfTest {
         if scene == Scene::LowBatteryHud {
             st.power.percent = LOW_BATTERY;
         }
-        st.stats = fake_stats();
         st.volume = VolumeState { level: 0.64, muted: false, known: true };
         st.pinned = false;
         st.drag_hover = scene == Scene::ShelfDrop;
@@ -3795,17 +3735,13 @@ impl SelfTest {
             _ => None,
         };
         // Made-up steps (none in the empty scene, three days old in the stale
-        // one) and a made-up calendar (Today's own page shows none linked).
+        // one) and a made-up calendar (the calendar's own page shows none linked).
         st.health = match scene {
             Scene::HealthEmpty => None,
             Scene::HealthStale => Some(sample_week(st, 3)),
             _ => Some(sample_week(st, 0)),
         };
-        st.agenda = matches!(scene, Scene::TodayDay | Scene::TodayPicked).then(|| poni_core::agenda::sample(&st.day_key(), st.local.hour as i32 * 60 + st.local.minute as i32));
-        st.ui.today_pick = (scene == Scene::TodayPicked).then(|| poni_core::agenda::day_num(&st.day_key()).unwrap_or(0) + 10);
-        st.ui.today_jump = st.ui.today_pick.is_some();
-        st.ui.today_scroll = 0.0;
-        st.ui.today_drawn = now;
+        seed_calendar(st, scene, now);
         // A made-up recording (nothing is recorded), and one saved.
         sample_voice(st, scene, now);
         st.meeting = crate::state::Meeting::default();
@@ -3817,19 +3753,17 @@ impl SelfTest {
         }
         // Add-ons: what the page shows (settings stay as they are, so the worker downloads nothing).
         let addon = match scene {
-            Scene::AddonsDownloading => AddonStatus::Downloading { done: 1_300_000, total: JAPANESE_READINGS.size() },
+            Scene::AddonsDownloading => AddonStatus::Downloading { done: 1_300_000, total: poni_core::addons::DICTATION.size() },
             Scene::AddonsOn => AddonStatus::Ready,
             Scene::AddonsOffline => AddonStatus::Waiting,
             Scene::AddonsFailed => AddonStatus::Failed,
             _ => AddonStatus::Off,
         };
         st.addons.insert(WEATHER.id, if scene == Scene::AddonsOn { AddonStatus::Ready } else { AddonStatus::Off });
-        let ja = match scene {
-            Scene::JaGetting => AddonStatus::Downloading { done: 1_700_000, total: JAPANESE_READINGS.size() },
-            Scene::AddonsDownloading | Scene::AddonsOn | Scene::AddonsOffline | Scene::AddonsFailed => addon,
-            _ => AddonStatus::Off,
-        };
-        st.addons.insert(JAPANESE_READINGS.id, ja);
+        // The download states show on Dictation's row, an add-on with files.
+        if matches!(scene, Scene::AddonsDownloading | Scene::AddonsOn | Scene::AddonsOffline | Scene::AddonsFailed) {
+            st.addons.insert(poni_core::addons::DICTATION.id, addon);
+        }
         // Script reader: on for the Script page's scenes, off (no tab) elsewhere.
         let script = scene.page() == Some(PageKind::Script);
         st.addons.insert(SCRIPT_READER.id, if script { AddonStatus::Ready } else { AddonStatus::Off });
@@ -3866,9 +3800,6 @@ impl SelfTest {
         st.addons.insert(DOWNLOADER.id, if tab { AddonStatus::Ready } else { AddonStatus::Off });
         seed_downloads(st, scene);
         seed_notifications(st, scene);
-        if scene.media_playing() {
-            st.lyrics.wants_ja_readings = self.lyrics.wants_ja_readings || matches!(scene, Scene::JaOffer | Scene::JaGetting);
-        }
         seed_weather(st, scene);
         seed_profile(st, scene);
         // The Script page: empty, or partway through the sample script.
@@ -3911,7 +3842,7 @@ impl SelfTest {
             st.app_icons.entry(path.to_string()).or_insert_with(|| Some(sample_icon(rgb)));
         }
         seed_ai(st, scene, now);
-        st.settings.expanded_width = if matches!(scene, Scene::Ai(AiPicture::Narrow | AiPicture::LiveNarrow)) { 480.0 } else { poni_core::settings::Settings::default().expanded_width };
+        st.settings.expanded_width = if matches!(scene, Scene::Ai(AiPicture::Narrow | AiPicture::LiveNarrow) | Scene::TodayNarrow | Scene::TodayNarrowAdd) { 480.0 } else { poni_core::settings::Settings::default().expanded_width };
         match scene {
             Scene::Agents(p) => crate::agent_mark::settle(st, p.marks(), p == AgentPicture::Still),
             Scene::Code(CodePicture::BigDay) => crate::agent_mark::settle(st, AgentPicture::Several.marks(), false),
@@ -5414,6 +5345,63 @@ fn sample_phone(paired: bool, now: i64) -> crate::pages::iphone::PhoneView {
         days: 12,
         latest: Some("Today: 6,420 steps \u{b7} 4.7 km \u{b7} 310 kcal \u{b7} 32 min exercise \u{b7} slept 7 h 25 min \u{b7} 61 bpm".into()),
         ..PhoneView::default()
+    }
+}
+
+/// The calendar's pictures: invented events, some of one's own and (all but
+/// its plain page) two linked calendars' sample. Nothing is read.
+fn seed_calendar(st: &mut AppState, scene: Scene, now: f64) {
+    use crate::pages::today::{CalendarUi, Form, Ref, View};
+    use poni_core::planner::{Draft, Planner, Remind};
+    let today = poni_core::agenda::day_num(&st.day_key()).unwrap_or(0);
+    st.ui.cal = CalendarUi::default();
+    st.store.planner = Planner::default();
+    let linked = Scene::Page(PageKind::Today) != scene && Scene::page(scene) == Some(PageKind::Today);
+    st.agenda = linked.then(|| poni_core::agenda::sample(&st.day_key(), st.local.hour as i32 * 60 + st.local.minute as i32));
+    st.calendars = sample_calendars(linked, st.unix);
+    if !linked {
+        return;
+    }
+    let mut add = |days: i64, title: &str, start: Option<u16>, len: u16, colour: u8| {
+        let remind = if start.is_some() { Remind::Min10 } else { Remind::None };
+        st.store.planner.add(&Draft { title: title.into(), day: today + days, start, len, colour, remind }).unwrap_or(0)
+    };
+    add(0, "Water the plants", None, 60, 3);
+    let gym = add(0, "Climbing", Some(19 * 60), 90, 5);
+    add(1, "Dentist", Some(15 * 60 + 30), 45, 1);
+    add(3, "Return the library books", None, 60, 6);
+    add(-4, "Haircut", Some(12 * 60), 30, 2);
+    add(10, "Train to the coast", Some(8 * 60 + 15), 180, 7);
+    let feed = st.agenda.as_ref().and_then(|e| e.iter().find(|e| e.description.is_some())).map(|e| Ref::Feed { calendar: e.calendar, start: e.start.clone(), title: e.title.clone() });
+    let form = |id, title: &str, start, len, colour, remind| Form { id, title: title.into(), day: today, start, len, colour, remind, day_set: id.is_some(), time_set: id.is_some(), grab: true };
+    let cal = &mut st.ui.cal;
+    match scene {
+        Scene::TodayPicked => {
+            let (y, m, _) = poni_core::datetime::civil_from_days(today + 10);
+            (cal.pick, cal.month) = (Some(today + 10), Some((y, m)));
+        }
+        Scene::TodayEmpty => {
+            let (y, m, _) = poni_core::datetime::civil_from_days(today - 20);
+            (cal.pick, cal.month) = (Some(today - 20), Some((y, m)));
+        }
+        Scene::TodayDetails => {
+            if let Some(r) = feed {
+                cal.view = View::Details(r);
+            }
+        }
+        Scene::TodayOwnDetails => cal.view = View::Details(Ref::Own(gym)),
+        Scene::TodayAdd | Scene::TodayNarrowAdd => {
+            cal.view = View::Edit;
+            cal.form = form(None, "Dentist tomorrow 15:30", Some(9 * 60), 60, 0, None);
+        }
+        Scene::TodayEdit => {
+            cal.view = View::Edit;
+            cal.form = form(Some(gym), "Climbing", Some(19 * 60), 90, 5, Some(Remind::Hour1));
+        }
+        Scene::TodayUndo => {
+            cal.undo = st.store.planner.remove(gym).map(|e| (e, now));
+        }
+        _ => {}
     }
 }
 

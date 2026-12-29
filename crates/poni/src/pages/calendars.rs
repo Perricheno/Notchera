@@ -26,6 +26,10 @@ pub enum CalendarCmd {
     Refresh,
     Rename(u32, String),
     Recolour(u32),
+    /// The calendar page shows the month whose grid starts on this day.
+    Show(i64),
+    /// An event's details, to the clipboard.
+    Copy(String),
 }
 pub struct CalRow {
     pub id: u32,
@@ -46,8 +50,10 @@ pub struct Calendars {
     pub rows: Vec<CalRow>,
     /// What the last press said.
     pub note: Option<String>,
-    /// Every calendar's events for the Today page's five weeks, by start.
+    /// Every calendar's events for the days read, by start.
     pub events: Vec<Event>,
+    /// The first day of the month grid last shown (days since 1970-01-01).
+    pub view: Option<i64>,
 }
 pub(crate) fn ago(now: i64, then: i64) -> String {
     match (now - then).max(0) / 60 {

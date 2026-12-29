@@ -195,12 +195,8 @@ pub enum Command {
     /// Settings' Check now: read the update file now, as the menu's Check
     /// for updates… does (`AppState::update.said` takes the answer).
     CheckForUpdates,
-    /// Start/stop the 1 Hz system-stats sampler.
-    WantStats(bool),
     /// Start with Windows on or off (the Settings page's switch).
     SetAutostart(bool),
-    /// Open the System page on this module (a Today ring was clicked).
-    OpenSystem(poni_core::sysmon::Module),
     /// Request an app's icon for the System page (arrives in `AppState::app_icons`).
     LoadAppIcon(String),
     /// Show over games: find out whether Windows lets Poni read frames

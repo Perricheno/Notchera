@@ -4,7 +4,7 @@
 //! `WM_APP_EVENT` to the island window; the UI thread drains the channel.
 
 use crate::gfx::Image;
-use crate::state::{MediaSession, PowerState, SysStats};
+use crate::state::{MediaSession, PowerState};
 use poni_core::lrc::Lyrics;
 use poni_core::romanize::Ruby;
 use poni_core::timeline::Timeline;
@@ -107,9 +107,7 @@ pub enum AppleMusicStatus {
 #[derive(Clone, Debug)]
 pub enum LyricsResult {
     /// `ruby`: each line's pieces with their readings (empty = none needed).
-    /// `wants_ja_readings`: kanji went unread for want of the Japanese
-    /// readings add-on (`services::romanize::Pronounced`).
-    Found { lyrics: Lyrics, source: String, ruby: Vec<Vec<Ruby>>, wants_ja_readings: bool },
+    Found { lyrics: Lyrics, source: String, ruby: Vec<Vec<Ruby>> },
     /// The song is marked instrumental (no words to show).
     Instrumental,
     NotFound,
@@ -150,7 +148,6 @@ pub enum AppEvent {
     /// Files are being dragged over the island (true) or left (false).
     DragHover(bool),
     ShelfThumb { path: String, image: Option<Image> },
-    Stats(SysStats),
     /// The meeting recording stopped by itself: why (services::meeting).
     MeetingEnded(&'static str),
     /// The System page's latest reading and the minute behind it

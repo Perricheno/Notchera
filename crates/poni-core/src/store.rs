@@ -51,6 +51,8 @@ pub struct Store {
     pub recorder_island: bool,
     /// The island's own player: favourites, volumes, the music folder.
     pub player: crate::player::PlayerStore,
+    /// The person's own calendar events (the Today page).
+    pub planner: crate::planner::Planner,
 }
 
 impl Default for Store {
@@ -66,6 +68,7 @@ impl Default for Store {
             caffeine: crate::caffeine::Log::default(),
             recorder_island: false,
             player: Default::default(),
+            planner: crate::planner::Planner::default(),
         }
     }
 }

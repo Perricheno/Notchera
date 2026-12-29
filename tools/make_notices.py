@@ -15,8 +15,8 @@ uses each under MIT; a crate that doesn't offer MIT stops the script,
 unless it is in BY_HAND and its notice is written by hand above. A crate that
 ships no license file gets it from tools/notices/<crate>.txt.
 
-Everything above the part's heading line is kept as it is (the mecab-ipadic
-and Unicode notices are written by hand). Needs cargo and the crate sources
+Everything above the part's heading line is kept as it is (the Unicode and other
+notices there are written by hand). Needs cargo and the crate sources
 (`cargo fetch --locked`). Python 3 standard library only.
 """
 

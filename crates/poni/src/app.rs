@@ -51,7 +51,6 @@ const TIMER_HOVER: usize = 1;
 const TIMER_COLLAPSE: usize = 2;
 const TIMER_WAKE: usize = 3;
 const TIMER_SAVE: usize = 4;
-const TIMER_STATS: usize = 5;
 const TIMER_MINUTE: usize = 6;
 pub const TIMER_SELFTEST: usize = 7;
 const TIMER_TRAY: usize = 8;
@@ -482,7 +481,6 @@ pub struct App {
     /// Window classes already logged for covering the island (once each).
     covered_by: HashSet<String>,
     shown: bool,
-    stats_on: bool,
     /// The System page's sampler thread: from the start while its history is
     /// kept (`Settings::system_history_on`: System on, its history kept),
     /// else from the first time the page opens or a game's readout needs it.
@@ -755,7 +753,6 @@ impl App {
             raises_left: 0,
             covered_by: HashSet::new(),
             shown: false,
-            stats_on: false,
             sysmon: None,
             sysmon_on: false,
             sysmon_rest: poni_core::sysmon::Rest::default(),
@@ -835,11 +832,13 @@ impl App {
         if !fake {
             self.services = Some(Services::start(&self.sink, self.hwnd, self.helper, &self.st.settings));
             self.st.region = services::weather::region();
-            // Files of the add-on that Sun & weather replaced.
-            let old = paths::addons_dir().join(poni_core::settings::OLD_ADDON);
-            if old.is_dir() {
-                if let Err(e) = std::fs::remove_dir_all(&old) {
-                    pwarn!("weather: could not delete an old add-on's files ({e})");
+            // Files of add-ons this app no longer has.
+            for id in poni_core::addons::REMOVED {
+                let old = paths::addons_dir().join(id);
+                if old.is_dir() {
+                    if let Err(e) = std::fs::remove_dir_all(&old) {
+                        pwarn!("add-ons: could not delete the files of the removed add-on {id} ({e})");
+                    }
                 }
             }
             self.sync_top_watch();
@@ -1357,7 +1356,7 @@ impl App {
                         // Held still on it, it doesn't open by itself either.
                         self.cancel_hover();
                     }
-                } else if self.text_focus && self.input.pressed_id != self.input.focused && !self.st.voice.capturing {
+                } else if self.text_focus && self.input.pressed_id != self.input.focused && !self.st.voice.capturing && !pages::today::keeps_keys(&self.st, self.input.pressed_id) {
                     self.blur_text();
                 }
                 self.request_frame();
@@ -2016,9 +2015,6 @@ impl App {
                 }
                 self.save_now();
             }
-            TIMER_STATS => {
-                self.st.stats = services::sysstats::sample();
-            }
             TIMER_MINUTE => {
                 self.schedule_minute_timer();
                 // A new day: the counter starts from nothing.
@@ -2602,23 +2598,11 @@ impl App {
             AppEvent::Lyrics { track_key, result } => {
                 if self.st.lyrics.track_key == track_key {
                     match result {
-                        crate::events::LyricsResult::Found { lyrics, source, ruby, wants_ja_readings } => {
+                        crate::events::LyricsResult::Found { lyrics, source, ruby } => {
                             self.st.lyrics.status = LyricsStatus::Found;
                             self.st.lyrics.lyrics = Some(lyrics);
                             self.st.lyrics.source = source;
                             self.st.lyrics.ruby = ruby;
-                            self.st.lyrics.wants_ja_readings = wants_ja_readings;
-                            // The first Japanese song whose kanji went unread
-                            // switches Japanese readings on, as its switch in
-                            // Add-ons would: it downloads once (3.8 MB) and
-                            // the song is read again with romaji. Only people
-                            // who play Japanese songs get it; switched off by
-                            // hand, it stays off (the Music page still offers it).
-                            if poni_core::addons::ja_switches_on(&self.st.settings, wants_ja_readings) {
-                                pinfo!("lyrics: a Japanese song's kanji went unread; switching Japanese readings on");
-                                self.st.settings.set_addon(poni_core::addons::JAPANESE_READINGS.id, true);
-                                self.st.cmd(Command::SaveSettings);
-                            }
                         }
                         crate::events::LyricsResult::Instrumental => self.st.lyrics.status = LyricsStatus::Instrumental,
                         crate::events::LyricsResult::NotFound => self.st.lyrics.status = LyricsStatus::NotFound,
@@ -2723,7 +2707,6 @@ impl App {
                     self.st.shelf_thumbs.insert(path, image);
                 }
             }
-            AppEvent::Stats(s) => self.st.stats = s,
             AppEvent::MeetingEnded(why) => self.meeting_stop(Some(why)),
             AppEvent::System(m) => {
                 // A reading still on its way when the page closed is dropped.
@@ -2775,16 +2758,6 @@ impl App {
                 }
                 if id == poni_core::addons::DICTATION.id {
                     self.voice_sync();
-                }
-                // Japanese readings arrived for the song that asked for them:
-                // read it again (its lyrics come from the cache).
-                if id == poni_core::addons::JAPANESE_READINGS.id && status == AddonStatus::Ready && self.st.lyrics.wants_ja_readings {
-                    if let (Some(svc), Some(m)) = (self.services.as_ref(), self.st.media.as_ref()) {
-                        if m.track_key == self.st.lyrics.track_key {
-                            pinfo!("lyrics: Japanese readings are on this PC; reading the song again");
-                            svc.request_lyrics(m);
-                        }
-                    }
                 }
             }
             AppEvent::Update(services::update::UpdateEvent::Checked(r)) => {
@@ -2934,7 +2907,7 @@ impl App {
             if self.text_focus {
                 self.blur_text();
             }
-            self.set_stats(false);
+            self.st.ui.cal.reset();
             self.set_sysmon(false);
             // Settings closes with the island: it opens again on the page it was opened from.
             if self.st.page == PageKind::Settings {
@@ -3019,8 +2992,8 @@ impl App {
         }
     }
 
-    /// Where calendar events go in (`app_calendars.rs`): the Today page's
-    /// list. `None`: no calendar is linked.
+    /// Where calendar events go in (`app_calendars.rs`): the calendar page's
+    /// days. `None`: no calendar is linked.
     fn calendar_events(&mut self, events: Option<Vec<poni_core::agenda::Event>>) {
         self.st.agenda = events;
     }
@@ -3070,22 +3043,6 @@ impl App {
         match rec.stop() {
             Ok((file, secs)) => self.st.meeting.saved = Some(crate::state::SavedMeeting { file, secs }),
             Err(e) => self.st.meeting.error = Some(e),
-        }
-    }
-
-    fn set_stats(&mut self, on: bool) {
-        // (A film shows made-up readings only.)
-        if on == self.stats_on || self.filming {
-            return;
-        }
-        self.stats_on = on;
-        unsafe {
-            if on {
-                self.st.stats = services::sysstats::sample();
-                SetTimer(self.hwnd, TIMER_STATS, 1000, None);
-            } else {
-                let _ = KillTimer(self.hwnd, TIMER_STATS);
-            }
         }
     }
 
@@ -3534,7 +3491,8 @@ impl App {
             return;
         }
         self.text_focus = true;
-        if self.filming {
+        // (Nor does the self-test: its window must stay one that never takes the focus.)
+        if self.filming || self.in_selftest {
             return;
         }
         unsafe {
@@ -3763,6 +3721,10 @@ impl App {
         if !self.in_selftest && self.last_call.tick(&mut self.st, here) {
             self.request_frame();
         }
+        // Your own events' reminders, the same way.
+        if !self.in_selftest && crate::event_reminder::tick(&mut self.st, here) {
+            self.request_frame();
+        }
         // A commit's, push's or pull's picture, one after another, whenever
         // nothing else has the island.
         let waits = self.st.notice.as_ref().is_none_or(|n| n.stays()) && self.st.hud.is_none() && self.st.voice.phase == crate::voice_ui::Phase::Idle;
@@ -3882,8 +3844,6 @@ impl App {
         }
         let dt = dt.clamp(0.0, 0.05) as f32;
         let fingering = self.touch_step(dt, now);
-        // Today's tiles need the readings only while the page shows.
-        self.set_stats(self.mode == Mode::Expanded(PageKind::Today));
         self.set_sysmon(self.mode == Mode::Expanded(PageKind::System));
         self.set_usage_watch();
         // The Pill theme floats the island below the top edge.
@@ -4320,6 +4280,10 @@ impl App {
         let singing = self.mode == Mode::Activity(activities::Activity::Media);
         let watched = visible && !((pill::on(self.st.settings.theme) || singing) && (self.locked || self.display_off));
         if let Some(t) = activities::next_wake(&self.mode, &self.st).filter(|_| watched) {
+            consider(t);
+        }
+        // Your own events' next reminder, when it is within the day.
+        if let Some(t) = crate::event_reminder::wake(&self.st) {
             consider(t);
         }
         // Caffeine's reminder comes on its minute, the island asleep or not
@@ -4784,7 +4748,7 @@ impl App {
             } else {
                 crate::autostart::report(self.sink.clone(), None);
             }
-            self.set_stats(p == PageKind::Today && self.expanded);
+            self.st.ui.cal.reset();
             self.set_sysmon(p == PageKind::System && self.expanded);
             if self.text_focus {
                 self.blur_text();
@@ -4869,10 +4833,6 @@ impl App {
                     SetTimer(self.hwnd, TIMER_SAVE, 800, None);
                 },
                 Command::SetPage(p) => self.set_page(p),
-                Command::OpenSystem(m) => {
-                    self.st.ui.system_module = m;
-                    self.set_page(PageKind::System);
-                }
                 Command::CheckFps => self.check_fps(),
                 Command::AllowFps => {
                     // The island takes the focus for Windows' prompt (a
@@ -4906,7 +4866,6 @@ impl App {
                         u.install_on_next_start(&mut self.st);
                     }
                 }
-                Command::WantStats(b) => self.set_stats(b),
                 Command::SetAutostart(on) => {
                     self.st.ui.autostart = Some(on);
                     crate::autostart::report(self.sink.clone(), Some(on));

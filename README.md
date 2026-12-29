@@ -11,7 +11,7 @@ Notchera is a small black island at the top of your screen. While it rests it sh
 
 ## Features
 
-- **Music with lyrics.** What plays on your PC, with cover art, controls and time-synced lyrics. Romaji under Japanese, Korean and Chinese lines. A soft live light in the album's colours: Glow, Waves or Off.
+- **Music with lyrics.** What plays on your PC, with cover art, controls and time-synced lyrics. Pronunciation under Korean and Chinese lines. A soft live light in the album's colours: Glow, Waves or Off.
 - **One-time codes.** Sign-in codes from new Gmail messages show on the island, ready to copy. You add your address and an app password in Settings.
 - **Coding agents.** What Claude Code and Codex used and have left, who is working right now, and what each agent reads, edits or runs, live.
 - **Code today.** Today's commits, pushes, pulls and changed lines on the closed island, with a short animation for each.
@@ -115,7 +115,7 @@ Notchera has no account, ads, analytics or tracking.
 - **iPhone folder:** only while you share a folder; it is reachable through the PC's own Wi-Fi and wired connections.
 - **Calendar link:** only if you add one; Notchera asks that address for your events.
 - **Dictation:** speech is recognised on your PC. Its model is downloaded from [Hugging Face](https://huggingface.co/TelegramMessenger/TinyASR) when you switch it on.
-- **Add-ons:** their files are downloaded from GitHub. Japanese readings switches itself on the first time a Japanese song needs it; you can switch it off.
+- **Add-ons:** their files are downloaded from GitHub.
 - **Sun & weather:** nothing is sent until you choose a place or allow location. Then the place, rounded to about 10 km, goes to [Open-Meteo](https://open-meteo.com) for the forecast (weather data by Open-Meteo.com, CC BY 4.0), what you type in the place search goes to Open-Meteo's search, and the name of your location is looked up in files on GitHub. Sunrise, sunset and the moon are worked out on your PC.
 - **Mini notices:** look at what kind of thing was copied, not at what it says. A short text is checked in memory for being a link and kept nowhere. Key presses are not read ([details](docs/mini-notices.md)).
 - **Code today:** reads the files Git keeps in your projects and asks the Git on your PC to count lines. It changes nothing in them and nothing leaves the PC ([details](docs/code-today.md)).
