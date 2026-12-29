@@ -3,6 +3,7 @@
 
 pub mod addons;
 pub mod agent_activity;
+pub mod ambient;
 pub mod applemusic;
 pub mod applemusic_ui;
 pub mod audio;
@@ -32,6 +33,10 @@ pub mod media;
 pub mod meeting;
 pub mod mini;
 pub mod phonedrop;
+pub mod player;
+pub mod player_files;
+#[cfg(test)]
+mod player_cost;
 pub mod power;
 #[cfg(windows)]
 pub mod profile;
@@ -58,6 +63,7 @@ use crate::commands::{MediaCmd, UsageCmd};
 use crate::events::EventSink;
 use crate::state::MediaSession;
 use poni_core::geom::Color;
+use poni_core::player::Act;
 use poni_core::settings::Settings;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 
@@ -73,6 +79,10 @@ pub struct Services {
     /// Started the first time the AI tab opens or its notices are on
     /// ([`Services::usage_watch`]).
     usage: std::cell::OnceCell<Option<usage::UsageService>>,
+    /// The island's own radio, music and sounds: no threads until something is
+    /// played.
+    player: player::PlayerService,
+    ambient: ambient::AmbientService,
     sink: EventSink,
 }
 
@@ -105,7 +115,7 @@ impl Services {
             .map(|a| a.id)
             .collect();
         let addons = started("add-ons", addons::AddonService::start(sink.clone(), on));
-        Self { media, lyrics, _audio: audio, _bluetooth: bluetooth, fullscreen, addons, usage: std::cell::OnceCell::new(), downloader: std::cell::OnceCell::new(), sink: sink.clone() }
+        Self { media, lyrics, _audio: audio, _bluetooth: bluetooth, fullscreen, addons, usage: std::cell::OnceCell::new(), downloader: std::cell::OnceCell::new(), player: player::PlayerService::new(sink.clone()), ambient: ambient::AmbientService::new(sink.clone()), sink: sink.clone() }
     }
 
     pub fn stop(self, _helper: HWND) {
@@ -153,6 +163,30 @@ impl Services {
     pub fn on_taskbar_created(&self) {
         if let Some(f) = &self.fullscreen {
             f.on_taskbar_created();
+        }
+    }
+
+    /// Do what the player decided.
+    pub fn player_act(&self, act: Act) {
+        use player::Cmd;
+        match act {
+            Act::Open(item, volume) => self.player.send(Cmd::Open(item, volume)),
+            Act::Play => self.player.send(Cmd::Play),
+            Act::Pause => self.player.send(Cmd::Pause),
+            Act::Close => self.player.send(Cmd::Close),
+            Act::Seek(s) => self.player.send(Cmd::Seek(s)),
+            Act::Volume(v) => self.player.send(Cmd::Volume(v)),
+            Act::Mix(levels, master) => self.ambient.mix(levels, master),
+            Act::Sleep(left) => {
+                self.player.send(Cmd::Sleep(left));
+                self.ambient.sleep(left);
+            }
+            Act::Search(q) => player_files::search(q, self.sink.clone()),
+            Act::PickFolder => player_files::pick_folder(self.sink.clone()),
+            Act::MusicFolder => player_files::music_folder(self.sink.clone()),
+            Act::Scan(f) => player_files::scan(f, self.sink.clone()),
+            // The store is the app's.
+            Act::Save => {}
         }
     }
 

@@ -25,6 +25,8 @@ pub mod iphone;
 pub mod media;
 #[cfg(windows)]
 pub mod meeting;
+#[cfg(windows)]
+pub mod player;
 pub mod notifications;
 #[cfg(windows)]
 pub mod profile;
@@ -389,6 +391,9 @@ pub fn swipe_neighbour(st: &AppState, page: PageKind, going: f32) -> PageKind {
 
 pub fn content_height(p: PageKind, st: &AppState) -> f32 {
     match p {
+        #[cfg(windows)]
+        PageKind::Media => player::height(st),
+        #[cfg(not(windows))]
         PageKind::Media => media::height(st),
         #[cfg(windows)]
         PageKind::Control => control::height(st),
@@ -457,6 +462,8 @@ pub fn next_wake(page: PageKind, st: &AppState) -> Option<f64> {
         PageKind::Record => record::next_wake(st),
         PageKind::Weather => weather::next_wake(st),
         PageKind::Downloads => downloads::next_wake(st),
+        #[cfg(windows)]
+        PageKind::Media => player::next_wake(st),
         _ => None,
     }
 }
@@ -581,6 +588,9 @@ fn draw_swiped(ui: &mut Ui, st: &mut AppState, body: Rect, s: Swipe) {
 
 pub(crate) fn draw_page(ui: &mut Ui, st: &mut AppState, area: Rect, page: PageKind) {
     match page {
+        #[cfg(windows)]
+        PageKind::Media => player::draw(ui, st, area),
+        #[cfg(not(windows))]
         PageKind::Media => media::draw(ui, st, area),
         #[cfg(windows)]
         PageKind::Control => control::draw(ui, st, area),

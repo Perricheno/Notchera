@@ -145,6 +145,9 @@ pub enum Command {
     Code(CodeCmd),
     Meeting(MeetingCmd),
     Media(MediaCmd),
+    /// The island's own radio, sounds and music (`pages::player`).
+    #[cfg(windows)]
+    Player(poni_core::player::PlayerCmd),
     /// Open a file/folder with its default handler.
     OpenPath(String),
     /// Show a file in Explorer.

@@ -376,6 +376,9 @@ pub struct PageUiState {
     pub caffeine: crate::pages::caffeine::CaffeineUi,
     /// The Downloads page: its link field, mode and scroll.
     pub downloads: crate::pages::downloads::DownloadsUi,
+    /// The Music page's radio, sounds and music.
+    #[cfg(windows)]
+    pub player: crate::pages::player::PlayerUi,
     /// The AI tab's own state while it shows (`pages::usage`).
     pub usage: crate::pages::usage::UsageUi,
 }
@@ -625,6 +628,9 @@ pub struct AppState {
     pub local: LocalDateTime,
     pub unix: i64,
     pub media: Option<MediaSession>,
+    /// The island's own radio, sounds and music.
+    #[cfg(windows)]
+    pub player: poni_core::player::PlayerState,
     pub lyrics: LyricsState,
     pub pomodoro: Pomodoro,
     pub volume: VolumeState,
@@ -761,6 +767,8 @@ impl AppState {
             local: LocalDateTime::default(),
             unix: 0,
             media: None,
+            #[cfg(windows)]
+            player: Default::default(),
             lyrics: LyricsState::default(),
             pomodoro,
             volume: VolumeState::default(),

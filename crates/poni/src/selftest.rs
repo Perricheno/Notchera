@@ -1323,10 +1323,17 @@ fn fake_power(plugged: bool) -> PowerState {
 
 // ---------------------------------------------------------------- scenes
 
+// The pictures of the Music page's own player.
+#[path = "selftest_player.rs"]
+mod player;
+use player::PlayerPicture;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Scene {
     IdleClock,
     IdleEyes,
+    /// The Music page's own player.
+    Player(PlayerPicture),
     Media,
     Timer,
     MediaTimer,
@@ -1747,7 +1754,7 @@ const SAMPLE_SCRIPT: &str = "Hi everyone, this one takes two minutes. Today I'll
 Drop any file on the island and it waits on the Shelf. Press the phone button, scan the code, and the file is on your phone. \
 No cable, no account, nothing to install on the phone.\n\nThat's it. Thanks for watching.";
 
-const SCENES: [Scene; 211] = [
+const SCENES: [Scene; 217] = [
     Scene::IdleClock,
     Scene::IdleEyes,
     Scene::Media,
@@ -1765,6 +1772,12 @@ const SCENES: [Scene; 211] = [
     Scene::MeetingSaved,
     Scene::MeetingPill,
     Scene::Page(PageKind::Media),
+    Scene::Player(PlayerPicture::Nothing),
+    Scene::Player(PlayerPicture::RadioList),
+    Scene::Player(PlayerPicture::RadioPlaying),
+    Scene::Player(PlayerPicture::Search),
+    Scene::Player(PlayerPicture::Sounds),
+    Scene::Player(PlayerPicture::Mine),
     Scene::Page(PageKind::Focus),
     Scene::Page(PageKind::Shelf),
     Scene::ShelfDrop,
@@ -2009,6 +2022,7 @@ impl Scene {
         match self {
             Scene::IdleClock => "idle-clock".into(),
             Scene::IdleEyes => "idle-eyes".into(),
+            Scene::Player(p) => p.name().into(),
             Scene::Media => "media-activity".into(),
             Scene::Timer => "timer-activity".into(),
             Scene::MediaTimer => "media-timer".into(),
@@ -2144,6 +2158,7 @@ impl Scene {
     fn page(self) -> Option<PageKind> {
         match self {
             Scene::Page(p) => Some(p),
+            Scene::Player(_) => Some(PageKind::Media),
             Scene::VoicePageListening | Scene::VoiceKeyAsk | Scene::VoiceKeyRefused | Scene::VoiceKeyTaken => Some(PageKind::Voice),
             Scene::VoiceAddons => Some(PageKind::Addons),
             Scene::ProfileLarge | Scene::ProfileEdit | Scene::ProfileEmpty | Scene::ProfileLong | Scene::ProfileSparse | Scene::ProfileNarrow | Scene::ProfileWide | Scene::ProfileContact | Scene::ProfileWifi | Scene::ProfileWifiSmall => Some(PageKind::Profile),
@@ -2239,7 +2254,7 @@ impl Scene {
     }
 
     fn media_playing(self) -> bool {
-        matches!(self, Scene::Media | Scene::MediaTimer | Scene::MediaLyric | Scene::AsideLyric | Scene::AsidePeek | Scene::IslandDrag | Scene::Agents(AgentPicture::Music) | Scene::Code(CodePicture::Music | CodePicture::Lyric) | Scene::Mini(MiniPicture::Music)) || self.expanded()
+        matches!(self, Scene::Media | Scene::MediaTimer | Scene::MediaLyric | Scene::AsideLyric | Scene::AsidePeek | Scene::IslandDrag | Scene::Agents(AgentPicture::Music) | Scene::Code(CodePicture::Music | CodePicture::Lyric) | Scene::Mini(MiniPicture::Music)) || (self.expanded() && !matches!(self, Scene::Player(_)))
     }
 
     /// The island is off the middle of the screen.
@@ -3837,6 +3852,11 @@ impl SelfTest {
             st.addons.insert(id, if on { AddonStatus::Ready } else { AddonStatus::Off });
         }
         seed_caffeine(st, scene);
+        let picture = match scene {
+            Scene::Player(p) => Some(p),
+            _ => None,
+        };
+        player::seed(st, picture, &sample_icon(0x4a7dbd), now);
         // The Downloader: offered in its own scenes, and on there (its tools
         // in place, so the tab shows) except on the Add-ons page, whose row
         // shows it off.

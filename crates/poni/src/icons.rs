@@ -161,6 +161,21 @@ pub enum Icon {
     Commit,
     ArrowUp,
     ArrowDown,
+    /// The player: a radio, shuffle, repeat, and the ambient sounds, as line
+    /// drawings.
+    Radio,
+    Shuffle,
+    Repeat,
+    Rain,
+    Storm,
+    Sea,
+    Wind,
+    Tree,
+    Crickets,
+    Flame,
+    Fan,
+    BrownNoise,
+    WhiteNoise,
 }
 
 /// A service's mark, for its card on the AI tab and its notices.
@@ -221,6 +236,19 @@ pub fn parts(icon: Icon) -> &'static [Part] {
         Commit => p![line("M17.25 12a5.25 5.25 0 1 1-10.5 0a5.25 5.25 0 1 1 10.5 0Z"), line("M1.5 12h5.25"), line("M17.25 12h5.25")],
         ArrowUp => p![line("M12 20.5V4"), line("M5 11l7-7l7 7")],
         ArrowDown => p![line("M12 3.5V20"), line("M5 13l7 7l7-7")],
+        Radio => p![line("M3 9h18v11H3Z"), line("M6 9l11-5.5"), line("M11 14.5a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0Z"), line("M14 13h4"), line("M14 16.5h4")],
+        Shuffle => p![line("M3 17h3.5c4.5 0 6.5-10 11-10H21"), line("M3 7h3.5c1.8 0 3.2 1.4 4.3 3.2"), line("M13.6 14.2c1 1.6 2.3 2.8 3.9 2.8H21"), line("M18.5 4.5L21 7l-2.5 2.5"), line("M18.5 14.5L21 17l-2.5 2.5")],
+        Repeat => p![line("M4 12V10a3.5 3.5 0 0 1 3.5-3.5H20"), line("M17 3.5l3 3l-3 3"), line("M20 12v2a3.5 3.5 0 0 1-3.5 3.5H4"), line("M7 14.5l-3 3l3 3")],
+        Rain => p![line("M7 14.5h10a3.8 3.8 0 0 0 .5-7.6a5.6 5.6 0 0 0-10.8 1A3.3 3.3 0 0 0 7 14.5Z"), line("M8.5 17.5l-1 3"), line("M13 17.5l-1 3"), line("M17.5 17.5l-1 3")],
+        Storm => p![line("M7 14h1.5"), line("M15.5 14H17a3.8 3.8 0 0 0 .5-7.6a5.6 5.6 0 0 0-10.8 1A3.3 3.3 0 0 0 7 14"), line("M13 11l-3 5.5h4L11 22")],
+        Sea => p![line("M3 8c2.2-2.4 4-2.4 6 0s3.8 2.4 6 0s3.8-2.4 6 0"), line("M3 13c2.2-2.4 4-2.4 6 0s3.8 2.4 6 0s3.8-2.4 6 0"), line("M3 18c2.2-2.4 4-2.4 6 0s3.8 2.4 6 0s3.8-2.4 6 0")],
+        Wind => p![line("M3 8.5h10a2.5 2.5 0 1 0-2.5-2.5"), line("M3 12.5h15a2.8 2.8 0 1 1-2.8 2.8"), line("M3 16.5h7")],
+        Tree => p![line("M12 3l5 7h-3l4 6H6l4-6H7Z"), line("M12 16v5")],
+        Crickets => p![line("M15 5a7.5 7.5 0 1 0 4.5 11A6.2 6.2 0 0 1 15 5Z"), line("M19 4v3"), line("M17.5 5.5h3")],
+        Flame => p![line("M12 3c1 4 6 5.5 6 11a6 6 0 0 1-12 0c0-2.500 1.200-4 2.500-5c.200 1.600 1 2.500 2 3C10 8.500 10.500 5.500 12 3Z"), line("M12 20a2.500 2.500 0 0 1-2.500-2.500c0-1.700 1.500-2.500 2.500-4c1 1.500 2.500 2.300 2.500 4A2.500 2.500 0 0 1 12 20Z")],
+        Fan => p![line("M13.500 12a1.500 1.500 0 1 1-3 0a1.500 1.500 0 1 1 3 0Z"), line("M12 10.500C9 9 9 3.500 12 3.500s4 4 1 7.200"), line("M13.300 12.800c2.800-1.800 7.600.900 6.100 3.500s-5.500 1.700-6.800-2.400"), line("M10.700 12.800c.200 3.300-4.500 6.100-6 3.500s1.500-5.700 5.800-4.700")],
+        BrownNoise => p![line("M3 12h1.500l1.500-4l2.500 8l2.500-9l2.500 10l2-7l1.500 4l1.500-2H21")],
+        WhiteNoise => p![line("M4 10v4"), line("M7 6v12"), line("M10 9v6"), line("M13 4v16"), line("M16 8v8"), line("M19 11v2")],
         Play => p![f(PH_PLAY)],
         Pause => p![f(PH_PAUSE)],
         Next => p![f(PH_NEXT)],
@@ -415,7 +443,7 @@ mod tests {
         Icon::Lock, Icon::Link, Icon::Usb, Icon::CapsLock,
         Icon::Terminal, Icon::Wifi, Icon::Airplane, Icon::Sun, Icon::Speaker, Icon::SpeakerMute, Icon::MicOff,
         Icon::Power, Icon::Hourglass, Icon::ChevronLeft, Icon::ChevronRight, Icon::ChevronUp, Icon::ChevronDown,
-        Icon::Person, Icon::Send, Icon::Globe, Icon::Envelope, Icon::Brackets, Icon::Video, Icon::PhotoCamera, Icon::People, Icon::Pencil, Icon::Picture, Icon::Commit, Icon::ArrowUp, Icon::ArrowDown,
+        Icon::Person, Icon::Send, Icon::Globe, Icon::Envelope, Icon::Brackets, Icon::Video, Icon::PhotoCamera, Icon::People, Icon::Pencil, Icon::Picture, Icon::Commit, Icon::ArrowUp, Icon::ArrowDown, Icon::Radio, Icon::Shuffle, Icon::Repeat, Icon::Rain, Icon::Storm, Icon::Sea, Icon::Wind, Icon::Tree, Icon::Crickets, Icon::Flame, Icon::Fan, Icon::BrownNoise, Icon::WhiteNoise,
     ];
 
     #[test]

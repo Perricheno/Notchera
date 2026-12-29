@@ -117,6 +117,8 @@ pub enum LyricsResult {
 }
 
 pub enum AppEvent {
+    /// From the island's own player and its workers.
+    Player(poni_core::player::PlayerEvent),
     PhoneFolder(crate::services::phone_folder::Event),
     /// The current media session changed (None = nothing playing / no session).
     Media(Option<MediaSession>),

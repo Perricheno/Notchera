@@ -2655,6 +2655,13 @@ impl App {
                 // The readout and its peeks first, then whether the island shows.
                 self.sync_game();
             }
+            AppEvent::Player(e) => self.player_event(e),
+            // Music dropped on the My music list is played from there.
+            AppEvent::ShelfAdd(paths) if self.expanded && pages::player::take_drop(&mut self.st, &paths) => {
+                self.drag_hover = false;
+                self.st.drag_hover = false;
+                self.request_frame();
+            }
             AppEvent::Foreground => self.start_raises(),
             AppEvent::TopWindows(places) => {
                 // The self-test puts its own window under the island.
@@ -2695,7 +2702,7 @@ impl App {
                 if on {
                     // The Script page takes a text file and Profile a picture;
                     // everything else goes to the Shelf.
-                    if !(self.expanded && matches!(self.st.page, PageKind::Script | PageKind::Profile)) {
+                    if !(self.expanded && (matches!(self.st.page, PageKind::Script | PageKind::Profile) || pages::player::takes_drop(&self.st))) {
                         self.st.page = PageKind::Shelf;
                     }
                     self.expand();
@@ -4820,6 +4827,7 @@ impl App {
                         services::imaging::load_thumb_async(p, self.sink.clone());
                     }
                 }
+                Command::Player(c) => self.player_cmd(c),
                 Command::FocusText => self.focus_text(),
                 Command::BlurText => self.blur_text(),
                 Command::RecordScreen => services::recorder::record_screen(self.hwnd),
@@ -5728,6 +5736,9 @@ mod touch;
 mod calendars;
 #[path = "app_iphone.rs"]
 mod iphone;
+// The island's own player.
+#[path = "app_player.rs"]
+mod player;
 #[path = "app_downloads.rs"]
 mod downloads;
 

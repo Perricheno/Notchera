@@ -1227,6 +1227,7 @@ const KNOWN_APPS: &[(&str, &str)] = &[
     ("youtube-music", "YouTube Music"),
     ("youtubemusic", "YouTube Music"),
     ("ytmdesktop", "YouTube Music"),
+    ("notchera", "Notchera"),
     ("spotify", "Spotify"),
     ("applemusic", "Apple Music"),
     ("zunemusic", "Media Player"),
