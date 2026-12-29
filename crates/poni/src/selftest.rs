@@ -901,6 +901,7 @@ fn seed_ai(st: &mut AppState, scene: Scene, now: f64) {
         pages::usage::picture(st, p, now);
     } else {
         st.usage = crate::state::UsageState::default();
+        st.agent_live = Default::default();
         st.settings.usage = poni_core::settings::UsageSettings::default();
         st.ui.usage = pages::usage::UsageUi::default();
     }
@@ -1537,7 +1538,7 @@ const SAMPLE_SCRIPT: &str = "Hi everyone, this one takes two minutes. Today I'll
 Drop any file on the island and it waits on the Shelf. Press the phone button, scan the code, and the file is on your phone. \
 No cable, no account, nothing to install on the phone.\n\nThat's it. Thanks for watching.";
 
-const SCENES: [Scene; 170] = [
+const SCENES: [Scene; 176] = [
     Scene::IdleClock,
     Scene::IdleEyes,
     Scene::Media,
@@ -1678,6 +1679,12 @@ const SCENES: [Scene; 170] = [
     Scene::Ai(AiPicture::Looking),
     Scene::Ai(AiPicture::Services),
     Scene::Ai(AiPicture::Key),
+    Scene::Ai(AiPicture::LiveNobody),
+    Scene::Ai(AiPicture::LiveOne),
+    Scene::Ai(AiPicture::LiveMany),
+    Scene::Ai(AiPicture::LiveWaiting),
+    Scene::Ai(AiPicture::LiveLong),
+    Scene::Ai(AiPicture::LiveNarrow),
     // Its heads-up notices on the closed island.
     Scene::AiNotice,
     Scene::AiNoticeOut,
@@ -3617,7 +3624,7 @@ impl SelfTest {
             st.app_icons.entry(path.to_string()).or_insert_with(|| Some(sample_icon(rgb)));
         }
         seed_ai(st, scene, now);
-        st.settings.expanded_width = if scene == Scene::Ai(AiPicture::Narrow) { 480.0 } else { poni_core::settings::Settings::default().expanded_width };
+        st.settings.expanded_width = if matches!(scene, Scene::Ai(AiPicture::Narrow | AiPicture::LiveNarrow)) { 480.0 } else { poni_core::settings::Settings::default().expanded_width };
         match scene {
             Scene::Agents(p) => crate::agent_mark::settle(st, p.marks(), p == AgentPicture::Still),
             _ => st.agents = Default::default(),

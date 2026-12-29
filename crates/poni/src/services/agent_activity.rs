@@ -8,6 +8,13 @@
 //! in the tools' folders or the end of one of their processes, then reads
 //! what was added to the files named. The one thing it polls: a log that a
 //! program keeps open ([`POLL`]).
+//!
+//! While the AI page is open it also tells what each agent is doing
+//! ([`live`]): asked for by [`AgentWatch::detail`], forgotten when the page
+//! closes.
+
+#[path = "agent_live.rs"]
+mod live;
 
 use crate::events::{AppEvent, EventSink};
 use poni_core::agent_activity::{codex_thread, marks, running, Agent, Follow, Kind, Live, Marks, Running, Session, TOOL_SILENCE_S};
@@ -38,6 +45,8 @@ const GATHER: Duration = Duration::from_millis(120);
 /// much it adds. Codex does that at times, so while it runs, the size of its
 /// newest logs is looked at this often. Short enough to look prompt.
 const POLL: Duration = Duration::from_secs(3);
+/// The same while the AI page shows what the agents do.
+const POLL_LIVE: Duration = Duration::from_millis(500);
 /// How many of them.
 const POLLED: usize = 8;
 /// The list of processes is not taken more often than this.
@@ -64,7 +73,7 @@ impl Drop for Handle {
 }
 
 /// The watcher's thread; dropping this ends it.
-pub struct AgentWatch(Arc<Handle>);
+pub struct AgentWatch(Arc<Handle>, Arc<live::Ask>);
 
 impl Drop for AgentWatch {
     fn drop(&mut self) {
@@ -79,12 +88,21 @@ impl AgentWatch {
     /// ending still says can be told apart.
     pub fn start(generation: u32, sink: EventSink) -> Option<Self> {
         let stop = Arc::new(Handle(unsafe { CreateEventW(None, true, false, None).ok()? }));
-        let theirs = stop.clone();
-        std::thread::Builder::new()
-            .name("agent-activity".into())
-            .spawn(move || Watcher::new(Roots::here()).run(&theirs, |m, _| sink.send(AppEvent::Agents(generation, m))))
-            .ok()?;
-        Some(Self(stop))
+        let ask = Arc::new(live::Ask::new()?);
+        let (theirs, asked) = (stop.clone(), ask.clone());
+        let send = move |r| {
+            sink.send(match r {
+                live::Report::Marks(m, _) => AppEvent::Agents(generation, m),
+                live::Report::Panels(p) => AppEvent::AgentLive(generation, p),
+            })
+        };
+        std::thread::Builder::new().name("agent-activity".into()).spawn(move || Watcher::new(Roots::here()).follow(&theirs, &asked, send)).ok()?;
+        Some(Self(stop, ask))
+    }
+
+    /// Tell what each agent does (the AI page is open), or stop and forget it.
+    pub fn detail(&self, on: bool) {
+        self.1.set(on);
     }
 }
 
@@ -277,6 +295,8 @@ struct Log {
     session: String,
     sub: bool,
     len: u64,
+    /// Its folder and name, while the AI page shows them.
+    who: Option<live::Name>,
 }
 
 struct Watcher {
@@ -289,16 +309,19 @@ struct Watcher {
     /// The tools' other processes.
     others: Vec<(Agent, Process)>,
     processes_at: Option<Instant>,
+    /// What the agents do is kept and told ([`live`]).
+    detail: bool,
 }
 
 impl Watcher {
     fn new(roots: Roots) -> Self {
-        Self { roots, logs: HashMap::new(), parents: HashMap::new(), sessions: Vec::new(), others: Vec::new(), processes_at: None }
+        Self { roots, logs: HashMap::new(), parents: HashMap::new(), sessions: Vec::new(), others: Vec::new(), processes_at: None, detail: false }
     }
 
     /// Watch until `stop` is set, telling `emit` whenever the marks change,
-    /// with how long after the newest row was written (seconds).
-    fn run(mut self, stop: &Handle, mut emit: impl FnMut(Marks, Option<f64>)) {
+    /// with how long after the newest row was written (seconds), and, while
+    /// `ask` wants it, whenever an agent does something else.
+    fn follow(mut self, stop: &Handle, ask: &live::Ask, mut emit: impl FnMut(live::Report)) {
         // Folders first, then what is in them: nothing falls between.
         // One that isn't there yet (the tool was never used) is looked for
         // again the next time the watcher starts.
@@ -316,35 +339,52 @@ impl Watcher {
         let mut polled = Instant::now();
         let mut shown = Marks::default();
         let mut wrote: Option<f64> = None;
+        let mut told: Option<Vec<poni_core::agent_live::Panel>> = None;
         loop {
-            let (m, next) = self.marks(now());
+            if self.detail != ask.wanted() {
+                self.set_detail(!self.detail);
+                told = None;
+            }
+            let (m, mut next) = self.marks(now());
             if m != shown {
                 shown = m;
-                emit(m, wrote.map(|w| now() - w));
+                emit(live::Report::Marks(m, wrote.map(|w| now() - w)));
             }
-            let poll = self.others.iter().any(|(a, _)| *a == Agent::Codex).then(|| polled + POLL);
+            if self.detail {
+                let (panels, until) = self.panels(now());
+                next = [next, until].into_iter().flatten().reduce(f64::min);
+                if told.as_ref() != Some(&panels) {
+                    emit(live::Report::Panels(panels.clone()));
+                    told = Some(panels);
+                }
+            }
+            let poll = self.others.iter().any(|(a, _)| *a == Agent::Codex).then(|| polled + if self.detail { POLL_LIVE } else { POLL });
             let wake = [due, poll, next.map(|t| Instant::now() + Duration::from_secs_f64((t - now()).max(0.0) + 0.02))].into_iter().flatten().min();
             // (Rounded up: a wait ending a little early would come back at once, over and over.)
             let wait = wake.map_or(INFINITE, |t| t.saturating_duration_since(Instant::now()).as_millis().min(3_600_000) as u32 + 1);
             let processes = self.sessions.iter().map(|(_, p)| p).chain(self.others.iter().map(|(_, p)| p)).map(|p| p.handle.0).take(MOST_PROCESSES);
-            let handles: Vec<HANDLE> = [stop.0].into_iter().chain(folders.iter().map(|f| f.event.0)).chain(processes).collect();
+            let handles: Vec<HANDLE> = [stop.0, ask.event()].into_iter().chain(folders.iter().map(|f| f.event.0)).chain(processes).collect();
             let got = unsafe { WaitForMultipleObjects(&handles, false, wait) };
             let i = got.0.wrapping_sub(WAIT_OBJECT_0.0) as usize;
             if i == 0 || (got != WAIT_TIMEOUT && i >= handles.len()) {
                 return;
             }
-            if got != WAIT_TIMEOUT && i > folders.len() {
+            // (The page opened or closed: the top of the loop sees to it.)
+            if i == 1 {
+                continue;
+            }
+            if got != WAIT_TIMEOUT && i > folders.len() + 1 {
                 // A process ended: what it was doing ended with it.
                 self.read_sessions();
                 self.read_processes();
                 continue;
             }
             if got != WAIT_TIMEOUT {
-                match folders[i - 1].changed() {
+                match folders[i - 2].changed() {
                     Ok(paths) => dirty.extend(paths),
                     Err(false) => self.scan(),
                     Err(true) => {
-                        folders.remove(i - 1);
+                        folders.remove(i - 2);
                     }
                 }
                 due.get_or_insert(Instant::now() + GATHER);
@@ -388,6 +428,7 @@ impl Watcher {
     /// Read what's new in one file; false to try again shortly.
     fn look(&mut self, path: &Path) -> bool {
         if path.extension() != Some(OsStr::new("jsonl")) {
+            self.renamed(path);
             return true;
         }
         // Rust opens files shared for reading, writing and deleting: the
@@ -407,13 +448,17 @@ impl Watcher {
         }
         let Some(log) = self.logs.get_mut(path) else { return true };
         log.len = len;
-        log.follow.update(&mut f, len).is_ok()
+        let read = log.follow.update(&mut f, len).is_ok();
+        if self.detail && log.follow.feed.is_none() {
+            let _ = log.follow.detail(&mut f);
+        }
+        read
     }
 
     /// Whose log `path` is. None for another file, or a Codex log whose
     /// first row isn't all there yet (its next change brings it back).
     fn log(&mut self, path: &Path, f: &mut std::fs::File) -> Option<Log> {
-        let new = |kind, agent, session, sub| Some(Log { follow: Follow::new(kind), agent, session, sub, len: 0 });
+        let new = |kind, agent, session, sub| Some(Log { follow: Follow::new(kind), agent, session, sub, len: 0, who: None });
         if let Ok(rest) = path.strip_prefix(&self.roots.projects) {
             // <project>/<session>.jsonl, <project>/<session>/subagents/**/agent-*.jsonl
             let parts: Vec<_> = rest.iter().map(|p| p.to_string_lossy()).collect();
@@ -624,8 +669,10 @@ mod tests {
             let stop = Arc::new(Handle(unsafe { CreateEventW(None, true, false, None).unwrap() }));
             let (theirs, (tx, rx)) = (stop.clone(), channel());
             let t = std::thread::spawn(move || {
-                Watcher::new(roots).run(&theirs, |m, _| {
-                    let _ = tx.send(m);
+                Watcher::new(roots).follow(&theirs, &live::Ask::new().unwrap(), |r| {
+                    if let live::Report::Marks(m, _) = r {
+                        let _ = tx.send(m);
+                    }
                 })
             });
             Self(stop, rx, Some(t))
@@ -738,6 +785,116 @@ mod tests {
         assert_eq!(w.logs.len(), 1);
     }
 
+    fn call(id: &str, tool: &str, input: &str) -> String {
+        format!("{{\"type\":\"assistant\",\"timestamp\":\"{}\",\"cwd\":\"C:\\\\code\\\\kite\",\"message\":{{\"content\":[{{\"type\":\"tool_use\",\"id\":\"{id}\",\"name\":\"{tool}\",\"input\":{input}}}]}}}}\n", stamp(now()))
+    }
+
+    #[test]
+    fn what_the_agents_do_is_told_only_while_asked_for() {
+        use poni_core::agent_live::{Act, Mood};
+        let t = Temp::new("live");
+        let project = t.roots().projects.join("p");
+        let subs = project.join("s").join("subagents");
+        std::fs::create_dir_all(&subs).unwrap();
+        let log = project.join("s.jsonl");
+        std::fs::write(&log, prompt() + &call("a", "Read", r#"{"file_path":"C:\\code\\kite\\mail.rs"}"#)).unwrap();
+        std::fs::write(subs.join("agent-1.meta.json"), r#"{"agentType":"Explore","description":"Find the parser"}"#).unwrap();
+        std::fs::write(subs.join("agent-1.jsonl"), prompt() + &call("b", "Bash", r#"{"command":"cargo test"}"#)).unwrap();
+        t.list("s", "busy");
+        let stop = Arc::new(Handle(unsafe { CreateEventW(None, true, false, None).unwrap() }));
+        let ask = Arc::new(live::Ask::new().unwrap());
+        let (tx, rx) = channel();
+        let (theirs, asked, roots) = (stop.clone(), ask.clone(), t.roots());
+        let thread = std::thread::spawn(move || {
+            Watcher::new(roots).follow(&theirs, &asked, |r| {
+                if let live::Report::Panels(p) = r {
+                    let _ = tx.send(p);
+                }
+            })
+        });
+        // Not asked: nothing of it is told.
+        assert!(rx.recv_timeout(Duration::from_millis(400)).is_err());
+        ask.set(true);
+        let p = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!((p.len(), p[0].name.as_str(), p[0].mood, p[0].now[0].what.as_str()), (1, "kite", Mood::Working, "mail.rs"));
+        let sub = &p[0].subs[0];
+        assert_eq!((sub.name.as_str(), sub.about.as_str(), sub.now[0].act, sub.now[0].what.as_str()), ("Explore", "Find the parser", Act::Run, "cargo test"));
+        // Something new, soon after it is written.
+        let at = Instant::now();
+        std::fs::OpenOptions::new().append(true).open(&log).unwrap().write_all(call("c", "Edit", r#"{"file_path":"/x/app.rs","old_string":"a","new_string":"b"}"#).as_bytes()).unwrap();
+        let p = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(p[0].now.len(), 2);
+        assert!(at.elapsed() < Duration::from_secs(2), "{:?}", at.elapsed());
+        // Its own file says the subagent is done.
+        std::fs::write(subs.join("agent-1.meta.json"), r#"{"agentType":"Explore","description":"Find the parser","finished":true}"#).unwrap();
+        let p = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(p[0].subs[0].mood, Mood::Finished(_)));
+        // The page closed: silence again.
+        ask.set(false);
+        std::thread::sleep(Duration::from_millis(300));
+        while rx.try_recv().is_ok() {}
+        std::fs::OpenOptions::new().append(true).open(&log).unwrap().write_all(call("d", "Glob", "{}").as_bytes()).unwrap();
+        assert!(rx.recv_timeout(Duration::from_millis(600)).is_err());
+        unsafe { SetEvent(stop.0).unwrap() };
+        thread.join().unwrap();
+    }
+
+    /// The real logs as the AI page would show them, for NOTCHERA_AGENTS_S
+    /// seconds: prints kinds of actions, counts, delays and the thread's
+    /// cost, never a name or a word of theirs.
+    #[test]
+    #[ignore = "reads this PC's own logs"]
+    fn live_page() {
+        use poni_core::agent_live::Panel;
+        use windows::Win32::System::WindowsProgramming::QueryThreadCycleTime;
+        let secs = std::env::var("NOTCHERA_AGENTS_S").ok().and_then(|s| s.parse().ok()).unwrap_or(20);
+        let half = Duration::from_secs(secs);
+        let stop = Arc::new(Handle(unsafe { CreateEventW(None, true, false, None).unwrap() }));
+        let ask = Arc::new(live::Ask::new().unwrap());
+        let (theirs, asked, open) = (stop.clone(), ask.clone(), ask.clone());
+        let thread = std::thread::spawn(move || {
+            let me = unsafe { windows::Win32::System::Threading::GetCurrentThread() };
+            let cycles = || {
+                let mut c = 0;
+                let _ = unsafe { QueryThreadCycleTime(me, &mut c) };
+                c
+            };
+            let (mut marks_from, mut from, mut seen, mut late, mut reports) = (0, None, HashSet::new(), Vec::new(), 0);
+            Watcher::new(Roots::here()).follow(&theirs, &asked, |r| {
+                let live::Report::Panels(p) = r else {
+                    if marks_from == 0 {
+                        marks_from = cycles();
+                    }
+                    return;
+                };
+                if open.wanted() && from.is_none() {
+                    println!("closed page: {} cycles", cycles() - marks_from);
+                }
+                reports += 1;
+                let all: Vec<&Panel> = p.iter().flat_map(|p| std::iter::once(p).chain(&p.subs)).collect();
+                for s in all.iter().flat_map(|p| p.now.iter().chain(&p.done)).filter(|s| s.key > 100) {
+                    if seen.insert((s.key, s.ended.is_some())) && from.is_some() {
+                        late.push(now() - s.ended.unwrap_or(s.began));
+                    }
+                }
+                for p in &all {
+                    let acts = |v: &[poni_core::agent_live::Step]| v.iter().map(|s| format!("{:?}/{:?}/{}", s.act, s.how, s.what.chars().count())).collect::<Vec<_>>().join(" ");
+                    println!("  {:?} {:?} name {} about {} subs {} now [{}] done [{}]", p.agent, std::mem::discriminant(&p.mood), p.name.chars().count(), p.about.chars().count(), p.subs.len(), acts(&p.now), acts(&p.done));
+                }
+                println!("--");
+                from.get_or_insert_with(cycles);
+            });
+            late.sort_by(f64::total_cmp);
+            let at = |q: f64| late.get(((late.len().max(1) - 1) as f64 * q) as usize).copied().unwrap_or(f64::NAN);
+            println!("{reports} reports; {} new actions, seen after median {:.2} s, 90% {:.2} s, worst {:.2} s; open page: {} cycles", late.len(), at(0.5), at(0.9), at(1.0), cycles() - from.unwrap_or(0));
+        });
+        std::thread::sleep(half);
+        ask.set(true);
+        std::thread::sleep(half);
+        unsafe { SetEvent(stop.0).unwrap() };
+        thread.join().unwrap();
+    }
+
     /// The real logs, read only, for NOTCHERA_AGENTS_S seconds: prints states,
     /// delays and the thread's cost, nothing of what the logs hold.
     #[test]
@@ -756,7 +913,8 @@ mod tests {
                 c
             };
             let mut first = 0;
-            Watcher::new(Roots::here()).run(&theirs, |m, delay| {
+            Watcher::new(Roots::here()).follow(&theirs, &live::Ask::new().unwrap(), |r| {
+                let live::Report::Marks(m, delay) = r else { return };
                 if first == 0 {
                     first = cycles();
                 }

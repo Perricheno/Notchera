@@ -4,7 +4,7 @@
 
 ## When it reads
 
-- **Nothing at rest**, except for [who is working now](#who-is-working-now). For the cards, nothing is read until the AI tab opens or you switch on heads-up notices. From then on, one worker thread does the reading, and it sleeps whenever nothing needs it.
+- **Nothing at rest**, except for [who is working now](#who-is-working-now) ([what they do](#what-agents-are-doing) is read only while the tab is open). For the cards, nothing is read until the AI tab opens or you switch on heads-up notices. From then on, one worker thread does the reading, and it sleeps whenever nothing needs it.
 - **While the tab is open:** this computer's files right away (at most once every 15 seconds if you keep opening it), then every minute; each service's server at most as often as the table below says.
 - **With heads-up notices on** (**Tell me before I run out**, off until you switch it on): while the tab is closed, the files every 5 minutes and each server at most every 10 minutes, so the island can say when a limit is nearly used up (80% by default), when it runs out, when it's back after its reset, and when a balance drops under $1.
 - **It rests** while the computer is locked or the screen is off. The notices also rest on battery saver.
@@ -23,6 +23,15 @@ On Windows, while Claude Code or Codex works, its mark is on the closed island, 
 - **Working** means a turn is under way, not that the app is open. A subagent counts as its own session. Quiet is not the end: a turn stays on for 15 minutes without a new event, or an hour while a tool runs, and goes at once when its program closes.
 - **Waiting for you** shows only when the tool says so: Claude Code in its list of sessions or by asking a question, Codex by asking a question. Codex doesn't write down that it waits for an approval, so then it shows as working.
 - **Not seen:** sessions in WSL, on another computer or in the cloud.
+
+## What agents are doing
+
+On Windows, over the cards, the AI tab shows every Claude Code and Codex session at work, and each of their subagents inside its session: the project's folder, whether it works or waits for you, how long the turn has run, what it does now with the time it takes, and the last things it did, newest first. A session that is over is one line for 10 minutes. It is on with the add-on; **What agents are doing** in Settings, AI, switches it off.
+
+- **Reads:** the same logs as [who is working now](#who-is-working-now), and the small file Claude Code keeps beside a subagent's log (`agent-*.meta.json`) for its type and task. Only while the tab is open: as it opens, just enough of the end of each live log to fill the list, then what is added. Closing the tab forgets all of it.
+- **Shows:** a file by its name, a page by its host, a command in the agent's own words for it or else as its program and first word (`cargo test`), a search by its pattern, an MCP server's tool, a subagent by its task, and how many lines an edit changed. Never the conversation, thoughts, a file's contents, a tool's answer or a whole command. Whatever looks like a password, a key or a token is replaced by •••; that is a guess by its shape, so an unusual one in a search pattern or a description could still show.
+- **Keeps:** nothing. It lives in Notchera's memory while the tab is open; it never goes into Notchera's log, a file or the network.
+- **How soon:** a moment after the tool writes it down (Codex's logs are looked at twice a second). Claude Code writes a thought or an answer only when it is finished, so **Thinking** is what shows whenever no tool runs. Codex's own scripts show as **a script** until they are done, then as what they did.
 
 ## What every reader keeps to
 

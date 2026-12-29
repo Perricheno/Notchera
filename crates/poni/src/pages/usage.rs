@@ -18,7 +18,9 @@
 //! colours already show which plan is close (orange from the person's
 //! notice line, red when it's used up).
 //!
-//! Above the cards: "Tell me before I run out" (the heads-up notices),
+//! Over the cards: what each agent is doing now (`live`, on Windows).
+//!
+//! Above them: "Tell me before I run out" (the heads-up notices),
 //! when the numbers were read, Refresh, and Services, the list where each
 //! service is shown or hidden and a key is typed (masked) for the services
 //! that take one. All of it goes out as `Command`s: the page never calls the
@@ -27,6 +29,11 @@
 
 #[path = "usage_detail.rs"]
 mod detail;
+#[cfg(windows)]
+#[path = "usage_live.rs"]
+mod live;
+#[cfg(windows)]
+pub use live::{next_wake, LiveView};
 
 use crate::commands::{Command, UsageCmd};
 use crate::gfx::{TextStyle, Weight};
@@ -500,12 +507,22 @@ fn cards(ui: &mut Ui, st: &mut AppState, view: Rect, dt: f32, moving: &mut bool)
     // Claude Code and Codex with their use, then the other services' cards.
     let tools = detail::tools(st);
     let ids: Vec<ProviderId> = ProviderId::ALL.into_iter().filter(|id| shown(st, *id) && !tools.contains(id)).collect();
-    if ids.is_empty() && tools.is_empty() {
+    #[cfg(windows)]
+    let busy = st.agent_live.busy();
+    #[cfg(not(windows))]
+    let busy = false;
+    if ids.is_empty() && tools.is_empty() && !busy {
         empty(ui, st, view);
         return;
     }
+    #[cfg(windows)]
+    let agents = live::Block::new(st, view.w, dt, moving);
+    #[cfg(windows)]
+    let first = agents.as_ref().map_or(0.0, |b| b.h + GAP);
+    #[cfg(not(windows))]
+    let first = 0.0;
     let lead = (!tools.is_empty()).then(|| detail::Lead::new(ui, st, &tools, view.w));
-    let lead_h = lead.as_ref().map_or(0.0, |l| l.h + GAP);
+    let lead_h = first + lead.as_ref().map_or(0.0, |l| l.h + GAP);
     let cols = if view.w >= 3.0 * CARD_MIN_W + 2.0 * GAP + 60.0 {
         3
     } else if view.w >= 2.0 * CARD_MIN_W + GAP {
@@ -533,14 +550,18 @@ fn cards(ui: &mut Ui, st: &mut AppState, view: Rect, dt: f32, moving: &mut bool)
     }
     let content_h = tops.iter().copied().fold(0.0, f32::max) - GAP;
     let reveal = st.ui.usage.reveal.take();
-    let target = reveal.and_then(|id| lead.as_ref().and_then(|l| l.place(id)).or_else(|| cards.iter().position(|c| c.id == id).map(|i| (at[i].1, cards[i].h))));
+    let target = reveal.and_then(|id| lead.as_ref().and_then(|l| l.place(id)).map(|(y, h)| (first + y, h)).or_else(|| cards.iter().position(|c| c.id == id).map(|i| (at[i].1, cards[i].h))));
     let scroll = scroll_to(ui, &mut st.ui.usage, view, content_h, target, dt, moving);
 
     let pill_card = super::card::pill_card(st, Rect::new(view.x, view.y - BODY_Y, view.w, view.h + BODY_Y));
     let mut acts = Vec::new();
     ui.c.clip(view);
+    #[cfg(windows)]
+    if let Some(b) = agents {
+        b.draw(ui, st, view.x, view.y - scroll, view, pill_card, dt, moving);
+    }
     if let Some(l) = &lead {
-        l.draw(ui, st, view.x, view.y - scroll, view, pill_card, &mut acts);
+        l.draw(ui, st, view.x, view.y + first - scroll, view, pill_card, &mut acts);
     }
     for (i, c) in cards.iter().enumerate() {
         let (col, y) = at[i];
@@ -1319,16 +1340,30 @@ pub enum Picture {
     Services,
     /// The Services list at OpenRouter's key, being typed (as dots).
     Key,
+    /// What the agents do: nobody at work; one Claude; Claude with three
+    /// subagents beside Codex; one waiting; long names; the narrowest island.
+    LiveNobody,
+    LiveOne,
+    LiveMany,
+    LiveWaiting,
+    LiveLong,
+    LiveNarrow,
 }
 
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 impl Picture {
-    pub const ALL: [Picture; 12] = [Picture::Plans, Picture::Map, Picture::One, Picture::Unused, Picture::Long, Picture::Narrow, Picture::Free, Picture::Troubles, Picture::Empty, Picture::Looking, Picture::Services, Picture::Key];
+    pub const ALL: [Picture; 18] = [Picture::LiveNobody, Picture::LiveOne, Picture::LiveMany, Picture::LiveWaiting, Picture::LiveLong, Picture::LiveNarrow, Picture::Plans, Picture::Map, Picture::One, Picture::Unused, Picture::Long, Picture::Narrow, Picture::Free, Picture::Troubles, Picture::Empty, Picture::Looking, Picture::Services, Picture::Key];
 
     /// The picture's file name: "page-ai", "page-ai-troubles", ...
     pub fn name(self) -> &'static str {
         match self {
             Picture::Plans => "page-ai",
+            Picture::LiveNobody => "page-ai-live-nobody",
+            Picture::LiveOne => "page-ai-live-one",
+            Picture::LiveMany => "page-ai-live-many",
+            Picture::LiveWaiting => "page-ai-live-waiting",
+            Picture::LiveLong => "page-ai-live-long",
+            Picture::LiveNarrow => "page-ai-live-narrow",
             Picture::Map => "page-ai-map",
             Picture::One => "page-ai-one",
             Picture::Unused => "page-ai-unused",
@@ -1452,7 +1487,7 @@ pub fn picture(st: &mut AppState, shows: Picture, now: f64) {
             readings(st, vec![(Codex, Ok(s)), (Claude, Ok(claude()))]);
             months(st, &[Claude, Codex]);
         }
-        Picture::Plans | Picture::Narrow | Picture::Services | Picture::Key => {
+        Picture::Plans | Picture::Narrow | Picture::Services | Picture::Key | Picture::LiveNobody | Picture::LiveOne | Picture::LiveMany | Picture::LiveWaiting | Picture::LiveLong | Picture::LiveNarrow => {
             months(st, &[Claude, Codex]);
             readings(st, vec![(Codex, Ok(codex())), (Claude, Ok(claude())), (OpenCode, Ok(opencode()))]);
             st.settings.usage.notices = shows == Picture::Plans;
@@ -1487,6 +1522,8 @@ pub fn picture(st: &mut AppState, shows: Picture, now: f64) {
         s.key = "sk-or-v1-0000000000000000".into();
         s.reveal = Some(OpenRouter);
     }
+    #[cfg(windows)]
+    live::made_up(st, shows, now);
     st.ui.usage.settle(now);
 }
 
@@ -1687,6 +1724,7 @@ mod tests {
             use ProviderId::*;
             let want: &[ProviderId] = match p {
                 Picture::Plans | Picture::Narrow | Picture::Services | Picture::Key => &[Codex, Claude, OpenCode],
+                Picture::LiveNobody | Picture::LiveOne | Picture::LiveMany | Picture::LiveWaiting | Picture::LiveLong | Picture::LiveNarrow => &[Codex, Claude, OpenCode],
                 Picture::Map | Picture::Unused | Picture::Long | Picture::Free => &[Codex, Claude],
                 Picture::One => &[Claude],
                 Picture::Troubles => &[Codex, Claude, Gemini, Copilot, OpenRouter],

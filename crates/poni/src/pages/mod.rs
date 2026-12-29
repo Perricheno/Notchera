@@ -439,6 +439,8 @@ pub fn next_wake(page: PageKind, st: &AppState) -> Option<f64> {
         PageKind::Profile => profile::next_wake(st),
         PageKind::Today => today::next_wake(st),
         #[cfg(windows)]
+        PageKind::Ai => usage::next_wake(st),
+        #[cfg(windows)]
         PageKind::Meeting => meeting::next_wake(st),
         #[cfg(windows)]
         PageKind::Voice => voice::next_wake(st),

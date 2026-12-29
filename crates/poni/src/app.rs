@@ -492,6 +492,8 @@ pub struct App {
     usage_watch: services::usage::Watch,
     /// Who is working now: its watcher while it is on, and which one that is.
     agent_watch: Option<services::agent_activity::AgentWatch>,
+    /// Its marks were wanted when last looked.
+    agent_marks: bool,
     agent_generation: u32,
     /// Show over games: the game's frames, counted while the readout shows.
     frames: Option<services::frames::Frames>,
@@ -747,6 +749,7 @@ impl App {
             sysmon_rest: poni_core::sysmon::Rest::default(),
             usage_watch: services::usage::Watch::default(),
             agent_watch: None,
+            agent_marks: false,
             agent_generation: 0,
             frames: None,
             game_pid: None,
@@ -2112,14 +2115,30 @@ impl App {
             return;
         }
         self.st.agents.still = self.animations_off || self.st.power.saver || self.locked || self.display_off || self.fullscreen_on;
-        let on = self.st.settings.usage.working && self.st.ai_usage_on() && !self.locked && !self.display_off;
+        let on = self.st.ai_usage_on() && !self.locked && !self.display_off;
+        let page = on && self.st.settings.usage.live && self.mode == Mode::Expanded(PageKind::Ai);
+        let marks = on && self.st.settings.usage.working;
+        // What each agent does: collected while the AI page is open, then forgotten.
+        self.st.agent_live.open(page);
+        if !marks {
+            self.st.agents.set(Default::default(), self.st.now);
+        }
+        let on = page || marks;
+        // (One that was there for the page alone has told its marks already.)
+        if marks && !self.agent_marks {
+            self.agent_watch = None;
+        }
+        self.agent_marks = marks;
+        if let Some(w) = self.agent_watch.as_ref().filter(|_| on) {
+            w.detail(page);
+        }
         if on == self.agent_watch.is_some() || (on && self.services.is_none()) {
             return;
         }
         self.agent_generation = self.agent_generation.wrapping_add(1);
         self.agent_watch = if on { services::agent_activity::AgentWatch::start(self.agent_generation, self.sink.clone()) } else { None };
-        if !on {
-            self.st.agents.set(Default::default(), self.st.now);
+        if let Some(w) = &self.agent_watch {
+            w.detail(page);
         }
     }
 
@@ -2653,8 +2672,14 @@ impl App {
             AppEvent::Usage(ev) => self.on_usage(ev),
             // (One from a watcher already ended says nothing.)
             AppEvent::Agents(from, marks) => {
-                if from == self.agent_generation && self.agent_watch.is_some() {
+                // (With the marks switched off it is there for the page only.)
+                if from == self.agent_generation && self.agent_watch.is_some() && self.st.settings.usage.working {
                     self.st.agents.set(marks, now);
+                }
+            }
+            AppEvent::AgentLive(from, panels) => {
+                if from == self.agent_generation && self.agent_watch.is_some() {
+                    self.st.agent_live.set(panels, now);
                 }
             }
             AppEvent::Download { id, line } => self.download_line(id, line),

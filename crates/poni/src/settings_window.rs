@@ -387,6 +387,7 @@ pub enum Key {
     CaffeineRemind,
     AiNotices,
     AiWorking,
+    AiLive,
     AiNear,
     SettingsFile,
     DataFolder,
@@ -812,6 +813,7 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             // The Mac app has no watcher for it.
             if cfg!(windows) {
                 rows.push(switch(Key::AiWorking, "Who is working now", Some("Claude's and Codex's marks on the closed island while they work"), u.working));
+                rows.push(switch(Key::AiLive, "What agents are doing", Some("Each one's current action on the AI tab, only while it's open"), u.live));
             }
             vec![Block::Group(None, rows), Block::Note("Services and keys are on the AI tab.")]
         }
@@ -1064,6 +1066,7 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
         Key::CaffeineRemind => s.caffeine.remind = !s.caffeine.remind,
         Key::AiNotices => s.usage.notices = !s.usage.notices,
         Key::AiWorking => s.usage.working = !s.usage.working,
+        Key::AiLive => s.usage.live = !s.usage.live,
         Key::AiNear => s.usage.near_pct = (s.usage.near_pct as i32 + step * 5).clamp(50, 95) as u8,
         Key::SettingsFile => {
             st.cmd(Command::OpenPath(crate::paths::settings_path().to_string_lossy().into_owned()));

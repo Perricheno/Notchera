@@ -72,7 +72,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect);  // draw and handle inp
 * They talk to the UI only through `sink.send(AppEvent::…)` (`events.rs`).
 * COM on worker threads is initialised there; WinRT async `.get()` only on workers.
 * A service that only a page needs starts with the page and rests or ends without it
-  (`services/quick.rs`, `services/terminal.rs`).
+  (`services/quick.rs`, `services/terminal.rs`; `services/agent_live.rs` within the agent watcher).
 
 ## Files
 

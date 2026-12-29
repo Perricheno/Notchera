@@ -196,6 +196,8 @@ pub enum AppEvent {
     Usage(crate::services::usage::UsageEvent),
     /// Who is working now, and which watcher says so (`services::agent_activity`).
     Agents(u32, poni_core::agent_activity::Marks),
+    /// What each agent does, while the AI page is open.
+    AgentLive(u32, Vec<poni_core::agent_live::Panel>),
 
     /// Start with Windows is on (true) or off, read for the Settings page.
     Autostart(bool),
