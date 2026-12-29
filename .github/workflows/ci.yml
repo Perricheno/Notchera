@@ -52,29 +52,36 @@ jobs:
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           [Ci.User32]::SetCursorPos([int]($b.Width / 2), [int]($b.Height / 2)) | Out-Null
 
-          New-Item -ItemType Directory -Force -Path selftest-out | Out-Null
-          $p = Start-Process -FilePath target\release\notchera.exe -ArgumentList "--selftest","selftest-out" -PassThru
-          $null = $p.Handle  # keep the handle so ExitCode is available after exit
-          if (-not $p.WaitForExit(180000)) {
-            Stop-Process -Id $p.Id -Force
-            Write-Host "self-test did not finish within 180 s"
-            $code = -1
-          } else {
-            $code = $p.ExitCode
+          # In two parts, each with its own deadline: together they are every scene.
+          $failed = $false
+          foreach ($part in 1, 2) {
+            $out = "selftest-out\$part"
+            New-Item -ItemType Directory -Force -Path $out | Out-Null
+            $env:PONI_SELFTEST_PART = "$part/2"
+            $p = Start-Process -FilePath target\release\notchera.exe -ArgumentList "--selftest",$out -PassThru
+            $null = $p.Handle  # keep the handle so ExitCode is available after exit
+            if (-not $p.WaitForExit(180000)) {
+              Stop-Process -Id $p.Id -Force
+              Write-Host "self-test part $part did not finish within 180 s"
+              $code = -1
+            } else {
+              $code = $p.ExitCode
+            }
+            "self-test part $part exit code: $code"
+            if (Test-Path $out\report.json) { Get-Content $out\report.json -Raw } else { "(no report.json)" }
+            if ($code -ne 0) {
+              Get-ChildItem $out\home\cache -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -Tail 80 }
+              $failed = $true
+            }
           }
-          "self-test exit code: $code"
-          if (Test-Path selftest-out\report.json) { Get-Content selftest-out\report.json -Raw } else { "(no report.json)" }
-          if ($code -ne 0) {
-            Get-ChildItem selftest-out\home\cache -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -Tail 80 }
-            exit 1
-          }
+          if ($failed) { exit 1 }
 
       - name: Upload self-test screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: selftest
-          path: selftest-out/*.png
+          path: selftest-out/*/*.png
           if-no-files-found: ignore
 
       - name: Upload notchera.exe

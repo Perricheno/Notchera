@@ -113,6 +113,21 @@ const CLICK_TIMEOUT: f64 = 1.5;
 /// for the animation runs, stays under it; the Diorama runs' own pictures,
 /// about 7 s, the deadline leaves out), the Wine runner 180 s.
 const SCENE_DEADLINE: f64 = 90.0;
+/// The same for a run of the whole list at once, which has outgrown that:
+/// CI takes it in two parts (PONI_SELFTEST_PART), each with its own 90 s.
+/// Still inside the 180 s the runners wait.
+const WHOLE_DEADLINE: f64 = 150.0;
+/// The scenes one run takes: all of them, or with PONI_SELFTEST_PART="k/n"
+/// the k-th of n stretches of the list. The Settings window's pictures, the
+/// Diorama's own and the recordings go with the last.
+fn part_scenes(part: Option<&str>, all: usize) -> (usize, usize) {
+    let parsed = part.and_then(|p| p.trim().split_once('/')).and_then(|(k, n)| Some((k.parse::<usize>().ok()?, n.parse::<usize>().ok()?)));
+    match parsed {
+        Some((k, n)) if (1..=n).contains(&k) && n <= all => ((k - 1) * all / n, k * all / n),
+        _ => (0, all),
+    }
+}
+
 /// Give up waiting for PNG writers at this point: 3.5 s after the scene
 /// deadline, so the last scenes' pictures get their time however long the
 /// run took. (It was a fixed 43.5 s, left behind when SCENE_DEADLINE went
@@ -1197,6 +1212,15 @@ fn under_wine() -> bool {
 
 /// PONI_SELFTEST_ONLY=mail takes just the mail scenes and the Settings
 /// window: a debug build's run reaches its deadline before the last ones.
+fn first_phase(i: usize) -> Phase {
+    match SCENES.get(i) {
+        Some(Scene::TabClick | Scene::GearClick) => Phase::Click { i },
+        Some(Scene::PrayerOk) => Phase::PressOk { i, since: 0.0 },
+        Some(Scene::IslandDrag) => Phase::Drag { i, since: 0.0 },
+        _ => Phase::Settle { i, since: 0.0, steps: 0, stable: 0 },
+    }
+}
+
 fn first_scene() -> usize {
     if std::env::var("PONI_SELFTEST_ONLY").is_ok_and(|v| v.trim() == "mail") {
         SCENES.iter().position(|&s| s == Scene::MailCard).unwrap_or(0)
@@ -2048,6 +2072,10 @@ enum Phase {
 }
 
 pub struct SelfTest {
+    /// The scenes this run takes, and the seconds it may take over them.
+    from: usize,
+    end: usize,
+    limit: f64,
     dir: PathBuf,
     t0: Instant,
     phase: Phase,
@@ -2148,10 +2176,17 @@ impl SelfTest {
         let night_run = diorama_run == "night";
         let (hour, minute) = if night_run { (21, 30) } else { (10, 8) };
         let diorama_clock = (theme == Theme::Diorama).then(|| (LocalDateTime { hour, minute, second: 0, ..clock::local_now() }, night_run));
+        let part = std::env::var("PONI_SELFTEST_PART").ok();
+        let (from, end) = part_scenes(part.as_deref(), SCENES.len());
+        let from = from.max(first_scene()).min(end);
+        let limit = if (from, end) == (0, SCENES.len()) { WHOLE_DEADLINE } else { SCENE_DEADLINE };
         Self {
+            from,
+            end,
+            limit,
             dir: PathBuf::from(dir),
             t0: Instant::now(),
-            phase: if rests_only { Phase::Rests { k: 0, since: 0.0, steps: 0, stable: 0 } } else { Phase::Settle { i: first_scene(), since: 0.0, steps: 0, stable: 0 } },
+            phase: if rests_only { Phase::Rests { k: 0, since: 0.0, steps: 0, stable: 0 } } else { first_phase(from) },
             art: None,
             art_color: None,
             lyrics: LyricsState { track_key: track_key.clone(), ..Default::default() },
@@ -2391,7 +2426,7 @@ impl SelfTest {
         let elapsed = self.t0.elapsed().as_secs_f64();
         // The Diorama theme's pictures keep their own time (each has a scene's
         // time to settle): they come after a whole Pill run's worth of scenes.
-        if elapsed > SCENE_DEADLINE
+        if elapsed > self.limit
             && !matches!(
                 self.phase,
                 Phase::Finish { .. } | Phase::Done(_) | Phase::Anim { .. } | Phase::Loop | Phase::Scroll | Phase::Rests { .. }
@@ -2748,7 +2783,8 @@ impl SelfTest {
             }
             Phase::Finish { since } => {
                 let all_done = self.writes.iter().all(|(_, h)| h.is_finished());
-                let deadline = if self.anim || self.media_loop || self.scroll_hz.is_some() { WRITE_DEADLINE + 40.0 } else { WRITE_DEADLINE };
+                        let write = self.limit + (WRITE_DEADLINE - SCENE_DEADLINE);
+                let deadline = if self.anim || self.media_loop || self.scroll_hz.is_some() { write + 40.0 } else { write };
                 // The writers' time counts from the last capture where that
                 // came after the scene deadline (the Diorama theme's pictures).
                 if all_done || (elapsed > deadline && now - since > WRITE_DEADLINE - SCENE_DEADLINE) {
@@ -2763,6 +2799,10 @@ impl SelfTest {
     }
 
     fn next_phase(&self, i: usize, now: f64) -> Phase {
+        // A part before the last one ends with its last scene.
+        if i >= self.end && self.end < SCENES.len() {
+            return Phase::Finish { since: now };
+        }
         match SCENES.get(i) {
             Some(Scene::TabClick | Scene::GearClick) => Phase::Click { i },
             Some(Scene::PrayerOk) => Phase::PressOk { i, since: now },
@@ -2791,7 +2831,8 @@ impl SelfTest {
         if self.rests_only {
             RESTS.len()
         } else {
-            SCENES.len() + if self.theme == Theme::Diorama { RESTS.len() } else { 0 }
+            let rests = self.theme == Theme::Diorama && self.end == SCENES.len();
+            self.end - self.from + if rests { RESTS.len() } else { 0 }
         }
     }
 
@@ -4664,6 +4705,22 @@ fn sample_calendars(some: bool, now: i64) -> crate::pages::calendars::Calendars 
     ];
     Calendars { rows: if some { rows } else { Vec::new() }, ..Calendars::default() }
 }
+#[cfg(test)]
+mod part_tests {
+    use super::part_scenes;
+
+    #[test]
+    fn the_parts_of_a_run_cover_every_scene_once() {
+        for n in 1..=4 {
+            let parts: Vec<_> = (1..=n).map(|k| part_scenes(Some(&format!("{k}/{n}")), 121)).collect();
+            assert_eq!((parts[0].0, parts[n - 1].1), (0, 121));
+            assert!(parts.windows(2).all(|w| w[0].1 == w[1].0));
+        }
+        assert_eq!(part_scenes(None, 121), (0, 121));
+        assert_eq!(part_scenes(Some("3/2"), 121), (0, 121));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
