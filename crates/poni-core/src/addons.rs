@@ -315,8 +315,21 @@ pub const AI_USAGE: Addon = Addon {
     files: &[],
 };
 
+/// Dictation: the Voice page and its hotkey (`voice`). The files are the
+/// speech models, from their own repository at a pinned revision; other
+/// language packs come into the same folder when chosen. The recognizer
+/// itself is the separate `notchera-voice` program (`voice/` in the repo).
+pub const DICTATION: Addon = Addon {
+    id: "voice",
+    title: "Dictation",
+    blurb: "Hold a key, speak, and it's typed for you. All on this PC.",
+    mac_blurb: None,
+    tag: "tinyasr-fd84d0d",
+    files: &[crate::voice::DEFAULT_PACK_FILE, crate::voice::VAD_FILE, crate::voice::LID_FILE],
+};
+
 /// Every add-on, in the order the Add-ons page lists them.
-pub const ALL: [&Addon; 10] = [&PRAYER_TIMES, &JAPANESE_READINGS, &SCRIPT_READER, &SYSTEM, &HEALTH, &MEETING_NOTES, &CAFFEINE, &SCREEN_RECORDER, &AI_USAGE, &DOWNLOADER];
+pub const ALL: [&Addon; 11] = [&PRAYER_TIMES, &JAPANESE_READINGS, &SCRIPT_READER, &SYSTEM, &HEALTH, &MEETING_NOTES, &CAFFEINE, &SCREEN_RECORDER, &AI_USAGE, &DOWNLOADER, &DICTATION];
 
 /// Whether Japanese readings switch themselves on for a song whose kanji went
 /// unread for want of them (`wants`): only while the person reads
@@ -530,7 +543,7 @@ mod tests {
     fn add_ons_are_listed_in_order_each_with_its_own_id() {
         // The Add-ons page's order.
         let ids: Vec<&str> = ALL.iter().map(|a| a.id).collect();
-        assert_eq!(ids, ["sholat", "ja", "script", "system", "health", "notes", "caffeine", "recorder", "ai", "downloader"]);
+        assert_eq!(ids, ["sholat", "ja", "script", "system", "health", "notes", "caffeine", "recorder", "ai", "downloader", "voice"]);
         for (i, a) in ALL.iter().enumerate() {
             // The key in settings.json and the folder's name.
             assert!(!a.id.is_empty() && a.id.bytes().all(|b| b.is_ascii_lowercase()), "{}", a.id);

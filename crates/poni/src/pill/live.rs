@@ -96,6 +96,8 @@ pub fn geom(a: Activity, st: &AppState) -> Option<Geom> {
         Activity::Recording => TIMER_W,
         Activity::Meeting if st.meeting.elapsed(st.now) >= 3600.0 => TIMER_LONG_W,
         Activity::Meeting => TIMER_W,
+        // Its own card, sized before this is asked (`activities::geom`).
+        Activity::Dictation => crate::voice_ui::geom(st).w,
         Activity::Download if download_many(st) => TIMER_LONG_W,
         Activity::Download => TIMER_W,
     };
@@ -111,6 +113,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, a: Activity, body: Rect) -> bool {
         Activity::Game => draw_game(ui, st, body),
         Activity::Recording => draw_recording(ui, st, body),
         Activity::Meeting => crate::activities::draw_meeting(ui, st, body),
+        Activity::Dictation => crate::voice_ui::draw(ui, st, body),
         Activity::Download => draw_download(ui, st, body),
     }
     true

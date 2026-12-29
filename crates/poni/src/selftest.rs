@@ -960,6 +960,14 @@ enum Scene {
     MailCardCopied,
     MailPage,
     MailPageStore,
+    VoicePageListening,
+    VoiceQuiet,
+    VoiceListening,
+    VoiceFinishing,
+    VoiceDone,
+    VoiceNotTyped,
+    VoiceFailed,
+    VoiceAddons,
 }
 
 /// A later release than this build, as the update file describes one.
@@ -1052,7 +1060,9 @@ fn under_wine() -> bool {
 /// PONI_SELFTEST_ONLY=mail takes just the mail scenes and the Settings
 /// window: a debug build's run reaches its deadline before the last ones.
 fn first_scene() -> usize {
-    if std::env::var("PONI_SELFTEST_ONLY").is_ok_and(|v| v.trim() == "mail") {
+    if std::env::var("PONI_SELFTEST_ONLY").is_ok_and(|v| v.trim() == "voice") {
+        SCENES.iter().position(|&s| s == Scene::Page(PageKind::Voice)).unwrap_or(0)
+    } else if std::env::var("PONI_SELFTEST_ONLY").is_ok_and(|v| v.trim() == "mail") {
         SCENES.iter().position(|&s| s == Scene::MailCard).unwrap_or(0)
     } else {
         0
@@ -1076,12 +1086,52 @@ fn sample_codes(st: &mut AppState, scene: Scene, now: f64) -> Option<u32> {
     Some(id)
 }
 
+/// Made-up dictation for the Voice scenes (no microphone, no helper, nothing
+/// typed); off and empty everywhere else.
+fn sample_voice(st: &mut AppState, scene: Scene, now: f64) {
+    use crate::voice_ui::Phase;
+    let on = scene.page() == Some(PageKind::Voice)
+        || matches!(scene, Scene::VoiceQuiet | Scene::VoiceListening | Scene::VoiceFinishing | Scene::VoiceDone | Scene::VoiceNotTyped | Scene::VoiceFailed | Scene::VoiceAddons);
+    st.settings.set_addon(poni_core::addons::DICTATION.id, on);
+    st.addons.insert(poni_core::addons::DICTATION.id, if on { AddonStatus::Ready } else { AddonStatus::Off });
+    st.voice = Default::default();
+    st.settings.voice = Default::default();
+    if !on {
+        return;
+    }
+    let v = &mut st.voice;
+    v.pack_ready = true;
+    v.since = now - 7.0;
+    v.card_until = now + 30.0;
+    for i in 0..crate::voice_ui::BARS {
+        v.level([0.15, 0.4, 0.75, 0.55, 0.9, 0.35, 0.2, 0.6, 0.8, 0.45, 0.7, 0.5][i % 12]);
+    }
+    let long = "Hello, this is a test of dictation. Please send the report to Anna before Friday, and tell her the newest words stay in view";
+    match scene {
+        Scene::Page(PageKind::Voice) => {
+            st.settings.voice.history = true;
+            for (i, text) in ["We will meet at half past three.", "Please send the report to Anna before Friday.", "\u{41f}\u{440}\u{438}\u{432}\u{435}\u{442}! \u{41a}\u{430}\u{43a} \u{434}\u{435}\u{43b}\u{430}?", "Milk, eggs, bread."].into_iter().enumerate() {
+                st.voice.history.add(text, i as u64);
+            }
+        }
+        Scene::VoiceQuiet => (v.phase, v.levels) = (Phase::Listening, Default::default()),
+        Scene::VoiceListening | Scene::VoicePageListening => (v.phase, v.text) = (Phase::Listening, long.into()),
+        Scene::VoiceFinishing => (v.phase, v.text, v.length) = (Phase::Finishing, long.into(), Some(7.0)),
+        Scene::VoiceDone => (v.phase, v.text, v.typed) = (Phase::Done, "Please send the report to Anna before Friday.".into(), true),
+        Scene::VoiceNotTyped => {
+            (v.phase, v.text, v.note) = (Phase::Done, "Please send the report to Anna before Friday.".into(), crate::services::voice_insert::PASSWORD.into())
+        }
+        Scene::VoiceFailed => (v.phase, v.note) = (Phase::Failed, crate::services::voice::DAMAGED.into()),
+        _ => {}
+    }
+}
+
 /// What the Script page reads in its self-test scenes.
 const SAMPLE_SCRIPT: &str = "Hi everyone, this one takes two minutes. Today I'll show you the Shelf, and how to send a file to your phone.\n\n\
 Drop any file on the island and it waits on the Shelf. Press the phone button, scan the code, and the file is on your phone. \
 No cable, no account, nothing to install on the phone.\n\nThat's it. Thanks for watching.";
 
-const SCENES: [Scene; 114] = [
+const SCENES: [Scene; 123] = [
     Scene::IdleClock,
     Scene::IdleEyes,
     Scene::Media,
@@ -1238,6 +1288,16 @@ const SCENES: [Scene; 114] = [
     Scene::MailCardCopied,
     Scene::MailPage,
     Scene::MailPageStore,
+    // Dictation: kept last (PONI_SELFTEST_ONLY=voice starts here).
+    Scene::Page(PageKind::Voice),
+    Scene::VoicePageListening,
+    Scene::VoiceQuiet,
+    Scene::VoiceListening,
+    Scene::VoiceFinishing,
+    Scene::VoiceDone,
+    Scene::VoiceNotTyped,
+    Scene::VoiceFailed,
+    Scene::VoiceAddons,
 ];
 
 impl Scene {
@@ -1338,12 +1398,22 @@ impl Scene {
             Scene::MailCardCopied => "mail-card-copied".into(),
             Scene::MailPage => "mail-page-codes".into(),
             Scene::MailPageStore => "mail-page-codes-store".into(),
+            Scene::VoicePageListening => "voice-page-listening".into(),
+            Scene::VoiceQuiet => "voice-card-quiet".into(),
+            Scene::VoiceListening => "voice-card-listening".into(),
+            Scene::VoiceFinishing => "voice-card-finishing".into(),
+            Scene::VoiceDone => "voice-card-done".into(),
+            Scene::VoiceNotTyped => "voice-card-not-typed".into(),
+            Scene::VoiceFailed => "voice-card-failed".into(),
+            Scene::VoiceAddons => "voice-addons-row".into(),
         }
     }
 
     fn page(self) -> Option<PageKind> {
         match self {
             Scene::Page(p) => Some(p),
+            Scene::VoicePageListening => Some(PageKind::Voice),
+            Scene::VoiceAddons => Some(PageKind::Addons),
             Scene::HealthEmpty | Scene::HealthStale => Some(PageKind::Health),
             Scene::MeetingRecording | Scene::MeetingSaved => Some(PageKind::Meeting),
             Scene::TodayDay | Scene::TodayPicked => Some(PageKind::Today),
@@ -2934,6 +3004,7 @@ impl SelfTest {
         st.ui.today_scroll = 0.0;
         st.ui.today_drawn = now;
         // A made-up recording (nothing is recorded), and one saved.
+        sample_voice(st, scene, now);
         st.meeting = crate::state::Meeting::default();
         if matches!(scene, Scene::MeetingRecording | Scene::MeetingPill) {
             (st.meeting.since, st.meeting.mic, st.meeting.pc) = (Some(now - 754.0), true, true);

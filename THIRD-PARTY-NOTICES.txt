@@ -314,6 +314,24 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------------
+notchera-voice.exe (dictation): a separate program, NOT part of notchera.exe
+
+Notchera's optional dictation runs the speech recognizer in its own program,
+notchera-voice.exe (source: the voice/ folder), which the app starts and talks
+to over its standard input and output. That program is under the GNU General
+Public License, version 3 or later (voice/LICENSE), not the MIT license, and
+none of its code is in notchera.exe. Notchera builds and runs without it.
+
+It is built from tinyasr, https://github.com/dkaraush/tinyasr, commit
+8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0, copied to voice/tinyasr (GPL-3.0;
+see voice/tinyasr/LICENSE and LICENSE-EXCEPTION.md), with the crates
+serde_json and flate2 (MIT or Apache-2.0) and their dependencies.
+
+The speech models are not shipped. The app downloads them when Dictation is
+switched on, from https://huggingface.co/TelegramMessenger/TinyASR at revision
+fd84d0d9d53869464859e521b7e783ddae89f056 (GPL-3.0; the Silero voice activity
+detector among them is MIT, https://github.com/snakers4/silero-vad).
+------------------------------------------------------------------------------
 Rust crates built into poni.exe
 
 Written by tools/make_notices.py from Cargo.lock. Each of these crates offers the

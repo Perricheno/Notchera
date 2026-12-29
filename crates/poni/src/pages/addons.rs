@@ -97,7 +97,7 @@ fn icon(a: &Addon) -> Icon {
         "script" => Icon::Script,
         "system" => Icon::Gauge,
         "health" => Icon::Steps,
-        "notes" => Icon::Mic,
+        "notes" | "voice" => Icon::Mic,
         "caffeine" => Icon::Coffee,
         "notifications" => Icon::Bell,
         "recorder" => Icon::Recorder,

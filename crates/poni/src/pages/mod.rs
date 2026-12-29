@@ -35,6 +35,8 @@ pub mod tasks;
 pub mod terminal;
 pub mod today;
 pub mod usage;
+#[cfg(windows)]
+pub mod voice;
 
 use crate::commands::Command;
 use crate::gfx::{TextStyle, Weight};
@@ -81,6 +83,8 @@ pub enum PageKind {
     Health,
     /// The Meeting recorder add-on's page, while it is on ([`tabs`]; Windows).
     Meeting,
+    /// Dictation, while that add-on is on ([`tabs`]; Windows).
+    Voice,
     /// The System add-on's page, while it is on ([`tabs`]).
     System,
     /// The teleprompter: a script read under the webcam.
@@ -107,7 +111,7 @@ pub enum PageKind {
 impl PageKind {
     /// The tab row's order: the island's own pages, then the add-ons' pages
     /// and the "+".
-    pub const ALL: [PageKind; 20] = [
+    pub const ALL: [PageKind; 21] = [
         PageKind::Media,
         PageKind::Control,
         PageKind::Terminal,
@@ -119,6 +123,7 @@ impl PageKind {
         PageKind::Ai,
         PageKind::Health,
         PageKind::Meeting,
+        PageKind::Voice,
         PageKind::System,
         PageKind::Script,
         PageKind::Record,
@@ -140,6 +145,7 @@ impl PageKind {
             PageKind::Ai => "ai",
             PageKind::Health => "health",
             PageKind::Meeting => "notes",
+            PageKind::Voice => "voice",
             PageKind::Shelf => "shelf",
             PageKind::Tasks => "tasks",
             PageKind::Today => "today",
@@ -171,6 +177,7 @@ impl PageKind {
             PageKind::Ai => "AI",
             PageKind::Health => "Health",
             PageKind::Meeting => "Meeting",
+            PageKind::Voice => "Voice",
             PageKind::Shelf => "Shelf",
             PageKind::Tasks => "Tasks",
             PageKind::Today => "Today",
@@ -196,6 +203,7 @@ impl PageKind {
             PageKind::Ai => Icon::Ai,
             PageKind::Health => Icon::Steps,
             PageKind::Meeting => Icon::Mic,
+            PageKind::Voice => Icon::Mic,
             PageKind::Shelf => Icon::Tray,
             PageKind::Tasks => Icon::ListChecks,
             PageKind::Today => Icon::Calendar,
@@ -332,6 +340,7 @@ fn row(st: &AppState, open: Option<PageKind>) -> Vec<PageKind> {
             PageKind::System => st.system_on(),
             PageKind::Health => st.health_on(),
             PageKind::Meeting => st.meeting_on(),
+            PageKind::Voice => st.voice_on(),
             PageKind::Prayer => st.prayer_on(),
             PageKind::Script => st.script_on(),
             PageKind::Caffeine => st.caffeine_on(),
@@ -374,6 +383,10 @@ pub fn content_height(p: PageKind, st: &AppState) -> f32 {
         PageKind::Health => health::height(st),
         #[cfg(windows)]
         PageKind::Meeting => meeting::height(st),
+        #[cfg(windows)]
+        PageKind::Voice => voice::height(st),
+        #[cfg(not(windows))]
+        PageKind::Voice => 0.0,
         #[cfg(not(windows))]
         PageKind::Meeting => 0.0,
         PageKind::Script => script::height(st),
@@ -397,6 +410,8 @@ pub fn next_wake(page: PageKind, st: &AppState) -> Option<f64> {
         PageKind::Today => today::next_wake(st),
         #[cfg(windows)]
         PageKind::Meeting => meeting::next_wake(st),
+        #[cfg(windows)]
+        PageKind::Voice => voice::next_wake(st),
         #[cfg(windows)]
         PageKind::Control => control::next_wake(st),
         #[cfg(windows)]
@@ -528,8 +543,12 @@ pub(crate) fn draw_page(ui: &mut Ui, st: &mut AppState, area: Rect, page: PageKi
         PageKind::Health => health::draw(ui, st, area),
         #[cfg(windows)]
         PageKind::Meeting => meeting::draw(ui, st, area),
+        #[cfg(windows)]
+        PageKind::Voice => voice::draw(ui, st, area),
         #[cfg(not(windows))]
         PageKind::Meeting => {}
+        #[cfg(not(windows))]
+        PageKind::Voice => {}
         PageKind::Script => script::draw(ui, st, area),
         PageKind::Record => record::draw(ui, st, area),
         PageKind::Prayer => prayer::draw(ui, st, area),

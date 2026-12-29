@@ -261,6 +261,8 @@ pub struct Settings {
     pub notifications: crate::notifications::NotificationSettings,
     /// One-time codes from mail and notifications: shown, hidden, or off.
     pub codes: crate::mail::CodeShow,
+    /// Dictation: its key, language, microphone and history.
+    pub voice: crate::voice::VoiceSettings,
 }
 
 /// What the AI tab shows and whether it gives heads-up notices.
@@ -420,6 +422,7 @@ impl Default for Settings {
             record: RecordSettings::default(),
             notifications: crate::notifications::NotificationSettings::default(),
             codes: Default::default(),
+            voice: Default::default(),
         }
     }
 }
