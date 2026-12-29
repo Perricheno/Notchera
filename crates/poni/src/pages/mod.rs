@@ -218,7 +218,7 @@ impl PageKind {
             PageKind::Ai => Icon::Ai,
             PageKind::Health => Icon::Steps,
             PageKind::Meeting => Icon::Mic,
-            PageKind::Voice => Icon::Mic,
+            PageKind::Voice => Icon::Dictation,
             PageKind::Shelf => Icon::Tray,
             PageKind::Clipboard => Icon::Clipboard,
             PageKind::Tasks => Icon::ListChecks,

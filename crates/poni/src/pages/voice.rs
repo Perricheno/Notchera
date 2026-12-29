@@ -76,7 +76,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     let ready = st.voice.pack_ready && !st.voice.no_helper;
     let dim = if ready || st.voice.busy() { 1.0 } else { 0.45 };
     let mut clicked = false;
-    let icon = if listening { None } else { Some(Icon::Mic) };
+    let icon = if listening { None } else { Some(Icon::Dictation) };
     let resp = ui.pill(wid("voice.main"), main, label, icon, fill);
     if dim < 1.0 {
         ui.c.fill_rrect(main, main.h / 2.0, Color::black(0.55));
@@ -92,6 +92,11 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         (format!("Downloading the pack\u{2026} {:.0}% of {} MB", p * 100.0, (pack.file.size + 500_000) / 1_000_000), palette::TEXT_DIM)
     } else if !st.voice.pack_ready {
         ("This language pack isn't downloaded yet.".to_string(), palette::ORANGE)
+    } else if st.voice.capturing {
+        match st.voice.capture_note {
+            Some(why) => (why.to_string(), palette::ORANGE),
+            None => ("Press the keys now. Esc cancels. Nothing happens? Another app has them.".to_string(), palette::TEXT),
+        }
     } else if st.voice.phase == Phase::Listening {
         (format!("Listening\u{2026} {}", crate::voice_ui::clock(st.voice.elapsed(st.now))), palette::TEXT)
     } else if st.voice.phase == Phase::Finishing {
@@ -99,14 +104,18 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     } else if st.voice.phase == Phase::Failed {
         (st.voice.note.clone(), palette::ORANGE)
     } else if st.voice.key_taken {
-        (format!("{} is taken by another app. Pick another shortcut.", v.hotkey.label()), palette::ORANGE)
+        let what = v.chosen().map_or_else(|| "Every usual shortcut".to_string(), |c| c.label());
+        (format!("{what} is taken by another app. Dictate still works; press another shortcut below."), palette::ORANGE)
     } else {
         let how = match v.mode {
             poni_core::voice::Mode::HoldOrTap => "Hold or tap",
             poni_core::voice::Mode::Hold => "Hold",
             poni_core::voice::Mode::Tap => "Tap",
         };
-        (format!("{how} {} in any app.", v.hotkey.label()), palette::TEXT_DIM)
+        match st.voice.key {
+            Some(k) => (format!("{how} {} in any app.", k.label()), palette::TEXT_DIM),
+            None => ("Press Dictate to start.".to_string(), palette::TEXT_DIM),
+        }
     };
     ui.c.text(&said, beside, &TextStyle::footnote().color(color).wrap());
     ui.c.text("The mic is on only while you dictate. Nothing is recorded to disk.", Rect::new(area.x, area.y + 40.0, area.w, 16.0), &note);
@@ -115,7 +124,12 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     let codes: Vec<String> = pack.langs.iter().map(|(c, _)| c.to_uppercase()).collect();
     let pack_value = codes.join(" \u{b7} ");
     let mic_value = st.voice.mics.iter().find(|(id, _)| *id == v.mic).map_or("Default", |(_, n)| n.as_str()).to_string();
-    let (lang, key, mode) = (v.language_label(), v.hotkey.label(), v.mode.label());
+    let (lang, mode) = (v.language_label(), v.mode.label());
+    // The chosen one even when taken; else what the app picked.
+    let chosen = v.chosen();
+    let key = chosen.or(st.voice.key).map_or_else(|| "None free".to_string(), |c| c.label());
+    let key_title = if chosen.is_some() { "Shortcut" } else { "Shortcut \u{b7} automatic" };
+    let capturing = st.voice.capturing;
     let (insert, keep) = (v.insert, v.history);
     let cw = (area.w - 2.0 * CHIP_GAP) / 3.0;
     let at = |i: usize| Rect::new(area.x + (i % 3) as f32 * (cw + CHIP_GAP), area.y + 62.0 + (i / 3) as f32 * (CHIP_H + CHIP_GAP), cw, CHIP_H);
@@ -123,14 +137,29 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         ("voice.pack", "Language pack", pack_value.as_str(), VoiceCmd::NextPack),
         ("voice.lang", "Language", lang, VoiceCmd::NextLang),
         ("voice.mic", "Microphone", mic_value.as_str(), VoiceCmd::NextMic),
-        ("voice.key", "Shortcut", key, VoiceCmd::NextKey),
+        ("voice.key", key_title, key.as_str(), VoiceCmd::CaptureKey),
         ("voice.mode", "Press", mode, VoiceCmd::NextMode),
         ("voice.file", "Transcribe a file", "Choose a WAV\u{2026}", VoiceCmd::File),
     ];
     let mut picked = None;
     for (i, (id, label, value, cmd)) in choices.into_iter().enumerate() {
+        // While a shortcut is awaited, its row is the box that waits.
+        if capturing && i >= 3 {
+            continue;
+        }
         if chip(ui, id, at(i), label, value) {
             picked = Some(cmd);
+        }
+    }
+
+    if capturing {
+        let wide = Rect::new(at(3).x, at(3).y, 2.0 * cw + CHIP_GAP, CHIP_H);
+        if chip(ui, "voice.key", wide, "Shortcut \u{b7} click to cancel", "Press a shortcut\u{2026}") {
+            picked = Some(VoiceCmd::CaptureKey);
+        }
+        ui.c.stroke_rrect(wide, 8.0, st.accent, 1.5);
+        if chip(ui, "voice.auto", at(5), "Or leave it to Notchera", "Automatic") {
+            picked = Some(VoiceCmd::AutoKey);
         }
     }
 

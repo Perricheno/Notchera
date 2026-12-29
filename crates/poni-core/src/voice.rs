@@ -32,45 +32,156 @@ pub const WAV_MOST_BYTES: u64 = 200 * 1024 * 1024;
 
 // ---------------------------------------------------------------- settings
 
+/// A shortcut: its modifiers and one Windows virtual key.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Hotkey {
-    #[default]
-    CtrlAltSpace,
-    CtrlShiftSpace,
-    CtrlAltD,
-    AltShiftD,
-    F8,
-    F9,
+#[serde(default)]
+pub struct Chord {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub win: bool,
+    pub key: u16,
 }
 
-impl Hotkey {
-    pub const ALL: [Hotkey; 6] = [Hotkey::CtrlAltSpace, Hotkey::CtrlShiftSpace, Hotkey::CtrlAltD, Hotkey::AltShiftD, Hotkey::F8, Hotkey::F9];
+const VK_TAB: u16 = 0x09;
+const VK_RETURN: u16 = 0x0D;
+const VK_PAUSE: u16 = 0x13;
+const VK_ESCAPE: u16 = 0x1B;
+const VK_SPACE: u16 = 0x20;
+const VK_DELETE: u16 = 0x2E;
+const VK_F1: u16 = 0x70;
+const VK_F4: u16 = 0x73;
+const VK_F9: u16 = 0x78;
+const VK_F24: u16 = 0x87;
+const VK_SCROLL: u16 = 0x91;
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Hotkey::CtrlAltSpace => "Ctrl+Alt+Space",
-            Hotkey::CtrlShiftSpace => "Ctrl+Shift+Space",
-            Hotkey::CtrlAltD => "Ctrl+Alt+D",
-            Hotkey::AltShiftD => "Alt+Shift+D",
-            Hotkey::F8 => "F8",
-            Hotkey::F9 => "F9",
-        }
+impl Chord {
+    const fn new(ctrl: bool, alt: bool, shift: bool, key: u16) -> Chord {
+        Chord { ctrl, alt, shift, win: false, key }
     }
 
-    /// (Ctrl, Alt, Shift, Windows virtual key).
-    pub fn keys(self) -> (bool, bool, bool, u16) {
-        const SPACE: u16 = 0x20;
-        match self {
-            Hotkey::CtrlAltSpace => (true, true, false, SPACE),
-            Hotkey::CtrlShiftSpace => (true, false, true, SPACE),
-            Hotkey::CtrlAltD => (true, true, false, b'D' as u16),
-            Hotkey::AltShiftD => (false, true, true, b'D' as u16),
-            Hotkey::F8 => (false, false, false, 0x77),
-            Hotkey::F9 => (false, false, false, 0x78),
+    /// Tried in this order while the person hasn't pressed one of their own;
+    /// the first that nothing else has is used. None is a Windows shortcut, a
+    /// character on an AltGr layout, or the quick-entry key of Claude
+    /// (Ctrl+Alt+Space), ChatGPT (Alt+Space) or 1Password (Ctrl+Shift+Space).
+    /// Letting go of Alt+Shift or Ctrl+Shift can switch the keyboard layout,
+    /// so the ones holding neither pair come first.
+    pub const AUTO: [Chord; 5] = [
+        Chord::new(true, true, false, VK_RETURN),
+        Chord::new(true, true, false, VK_F9),
+        Chord::new(false, false, false, VK_F9),
+        Chord::new(false, true, true, VK_SPACE),
+        Chord::new(true, true, true, VK_SPACE),
+    ];
+
+    /// The key's name, for the keys that can be part of a shortcut.
+    fn key_name(key: u16) -> Option<String> {
+        let fixed = match key {
+            0x08 => "Backspace",
+            VK_TAB => "Tab",
+            0x0D => "Enter",
+            VK_PAUSE => "Pause",
+            VK_ESCAPE => "Esc",
+            VK_SPACE => "Space",
+            0x21 => "Page Up",
+            0x22 => "Page Down",
+            0x23 => "End",
+            0x24 => "Home",
+            0x25 => "Left",
+            0x26 => "Up",
+            0x27 => "Right",
+            0x28 => "Down",
+            0x2D => "Insert",
+            VK_DELETE => "Delete",
+            0x6A => "Num *",
+            0x6B => "Num +",
+            0x6D => "Num -",
+            0x6E => "Num .",
+            0x6F => "Num /",
+            VK_SCROLL => "Scroll Lock",
+            0xBA => ";",
+            0xBB => "=",
+            0xBC => ",",
+            0xBD => "-",
+            0xBE => ".",
+            0xBF => "/",
+            0xC0 => "`",
+            0xDB => "[",
+            0xDC | 0xE2 => "\\",
+            0xDD => "]",
+            0xDE => "'",
+            0x30..=0x39 | 0x41..=0x5A => return Some(char::from(key as u8).to_string()),
+            0x60..=0x69 => return Some(format!("Num {}", key - 0x60)),
+            VK_F1..=VK_F24 => return Some(format!("F{}", key - VK_F1 + 1)),
+            _ => return None,
+        };
+        Some(fixed.to_string())
+    }
+
+    pub fn label(self) -> String {
+        let mut out = String::new();
+        for (held, name) in [(self.ctrl, "Ctrl+"), (self.alt, "Alt+"), (self.shift, "Shift+"), (self.win, "Win+")] {
+            if held {
+                out.push_str(name);
+            }
         }
+        out + &Self::key_name(self.key).unwrap_or_else(|| format!("key {}", self.key))
+    }
+
+    /// Why the person can't have this one, in a few words.
+    pub fn refusal(self) -> Option<&'static str> {
+        const TYPING: &str = "That gets in the way of typing. Add Ctrl+Shift or Alt+Shift.";
+        let function = (VK_F1..=VK_F24).contains(&self.key);
+        let types = matches!(self.key, 0x30..=0x39 | 0x41..=0x5A | 0x60..=0x6F | 0xBA..=0xC0 | 0xDB..=0xE2);
+        if Self::key_name(self.key).is_none() {
+            return Some("That key can't be used.");
+        }
+        if self.win {
+            return Some("Windows keeps the Windows key for itself.");
+        }
+        if self.key == VK_ESCAPE {
+            return Some("Esc cancels dictation.");
+        }
+        if self.key == VK_TAB || (self.alt && self.key == VK_F4) || (self.ctrl && self.alt && self.key == VK_DELETE) {
+            return Some("Windows uses that one.");
+        }
+        // F12 is the debugger's; F1, F5 and F11 are Help, Reload and Full screen.
+        if function && !self.ctrl && !self.alt && !self.shift && matches!(self.key - VK_F1 + 1, 1 | 5 | 11 | 12) {
+            return Some("Apps need that key. Add Ctrl or Alt.");
+        }
+        if function || (!self.ctrl && !self.alt && !self.shift && matches!(self.key, VK_PAUSE | VK_SCROLL)) {
+            return None;
+        }
+        if !self.ctrl && !self.alt {
+            return Some(TYPING);
+        }
+        // AltGr is Ctrl+Alt, with Shift for the capitals.
+        if self.ctrl && self.alt && types {
+            return Some("Ctrl+Alt types characters on some keyboards (AltGr).");
+        }
+        if !(self.shift || (self.ctrl && self.alt)) {
+            return Some("Apps use that one. Add Shift.");
+        }
+        // Show over games, and the Script page.
+        if self.alt && self.shift && !self.ctrl && matches!(self.key, 0x46 | 0x53) {
+            return Some("Notchera already uses that one.");
+        }
+        None
+    }
+
+    /// A shortcut as versions that only had a list saved it. Ctrl+Alt+Space
+    /// was what everyone got, so it doesn't count as chosen.
+    fn from_list(name: &str) -> Option<Chord> {
+        Some(match name {
+            "CtrlShiftSpace" => Chord::new(true, false, true, VK_SPACE),
+            "CtrlAltD" => Chord::new(true, true, false, b'D' as u16),
+            "AltShiftD" => Chord::new(false, true, true, b'D' as u16),
+            "F8" => Chord::new(false, false, false, 0x77),
+            "F9" => Chord::new(false, false, false, 0x78),
+            _ => return None,
+        })
     }
 }
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {
     #[default]
@@ -104,7 +215,12 @@ impl Mode {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VoiceSettings {
-    pub hotkey: Hotkey,
+    /// The shortcut the person pressed; None: the first free of
+    /// [`Chord::AUTO`].
+    pub shortcut: Option<Chord>,
+    /// From versions with a list to choose from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hotkey: Option<String>,
     pub mode: Mode,
     /// A language pack's id ([`PACKS`]).
     pub pack: String,
@@ -120,13 +236,24 @@ pub struct VoiceSettings {
 
 impl Default for VoiceSettings {
     fn default() -> Self {
-        VoiceSettings { hotkey: Hotkey::default(), mode: Mode::default(), pack: PACKS[0].id.to_string(), lang: AUTO.to_string(), mic: String::new(), insert: true, history: false }
+        VoiceSettings { shortcut: None, hotkey: None, mode: Mode::default(), pack: PACKS[0].id.to_string(), lang: AUTO.to_string(), mic: String::new(), insert: true, history: false }
     }
 }
 
 pub const AUTO: &str = "auto";
 
 impl VoiceSettings {
+    /// The shortcut the person chose, if they did.
+    pub fn chosen(&self) -> Option<Chord> {
+        self.shortcut.or_else(|| self.hotkey.as_deref().and_then(Chord::from_list))
+    }
+
+    /// Choose one, or (None) leave it to the app.
+    pub fn choose(&mut self, shortcut: Option<Chord>) {
+        self.shortcut = shortcut;
+        self.hotkey = None;
+    }
+
     pub fn pack(&self) -> &'static Pack {
         PACKS.iter().find(|p| p.id == self.pack).unwrap_or(&PACKS[0])
     }
@@ -439,6 +566,55 @@ mod tests {
         assert_eq!(v.language(), AUTO, "the pack hasn't Russian");
         v.pack = "gone".into();
         assert_eq!(v.pack().id, "en-ru-uk");
+    }
+
+    #[test]
+    fn shortcuts_left_to_the_app_are_usable_and_clash_with_no_one() {
+        for c in Chord::AUTO {
+            assert_eq!(c.refusal(), None, "{}", c.label());
+        }
+        // No Alt+Shift or Ctrl+Shift pair to switch the layout with.
+        assert!(Chord::AUTO[..3].iter().all(|c| !(c.shift && (c.alt || c.ctrl))));
+        let labels: Vec<String> = Chord::AUTO.iter().map(|c| c.label()).collect();
+        assert_eq!(labels, ["Ctrl+Alt+Enter", "Ctrl+Alt+F9", "F9", "Alt+Shift+Space", "Ctrl+Alt+Shift+Space"]);
+    }
+
+    #[test]
+    fn unusable_shortcuts_are_refused() {
+        let c = |ctrl, alt, shift, win, key| Chord { ctrl, alt, shift, win, key };
+        let refused = [
+            c(false, false, false, false, b'A' as u16),
+            c(false, false, true, false, b'A' as u16),
+            c(true, false, false, false, b'C' as u16),
+            c(false, true, false, false, 0x20),
+            c(true, true, false, false, b'Q' as u16),
+            c(true, true, true, false, b'A' as u16),
+            c(false, true, false, false, 0x73),
+            c(true, true, false, false, 0x2E),
+            c(true, false, true, false, 0x1B),
+            c(false, true, false, false, 0x09),
+            c(false, false, false, true, b'H' as u16),
+            c(false, false, false, false, 0x74),
+            c(false, true, true, false, b'S' as u16),
+            c(true, false, true, false, 0x10),
+        ];
+        for r in refused {
+            assert!(r.refusal().is_some(), "{}", r.label());
+        }
+        for ok in [c(true, false, true, false, b'K' as u16), c(true, true, false, false, 0x20), c(false, false, false, false, 0x78), c(false, false, false, false, 0x13)] {
+            assert_eq!(ok.refusal(), None, "{}", ok.label());
+        }
+    }
+
+    #[test]
+    fn a_chosen_shortcut_stays_chosen() {
+        let old = |s: &str| serde_json::from_str::<VoiceSettings>(s).unwrap();
+        assert_eq!(old("{\"hotkey\":\"CtrlAltSpace\"}").chosen(), None, "what everyone got");
+        assert_eq!(old("{\"hotkey\":\"F9\"}").chosen().unwrap().label(), "F9");
+        let mut v = old("{\"hotkey\":\"F9\"}");
+        v.choose(Some(Chord::AUTO[2]));
+        let back = old(&serde_json::to_string(&v).unwrap());
+        assert_eq!((back.chosen(), back.hotkey), (Some(Chord::AUTO[2]), None));
     }
 
     #[test]

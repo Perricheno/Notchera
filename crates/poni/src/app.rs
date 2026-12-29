@@ -1317,7 +1317,7 @@ impl App {
                         // Held still on it, it doesn't open by itself either.
                         self.cancel_hover();
                     }
-                } else if self.text_focus && self.input.pressed_id != self.input.focused {
+                } else if self.text_focus && self.input.pressed_id != self.input.focused && !self.st.voice.capturing {
                     self.blur_text();
                 }
                 self.request_frame();
@@ -1427,6 +1427,13 @@ impl App {
                 Some(LRESULT(1))
             }
             WM_MOUSEACTIVATE => Some(LRESULT(if self.text_focus { MA_ACTIVATE as isize } else { MA_NOACTIVATE as isize })),
+            // Dictation's shortcut being pressed: every key is its, Alt's too
+            // (whose menu and system shortcuts must not act meanwhile).
+            WM_KEYDOWN | WM_SYSKEYDOWN if self.st.voice.capturing => {
+                self.voice_key(wp.0 as u16);
+                Some(LRESULT(0))
+            }
+            WM_CHAR | WM_SYSCHAR | WM_SYSKEYUP if self.st.voice.capturing => Some(LRESULT(0)),
             WM_CHAR => {
                 if self.text_focus {
                     let c = self.decode_char(wp.0 as u32);

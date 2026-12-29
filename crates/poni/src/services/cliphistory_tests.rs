@@ -11,7 +11,7 @@ use windows::Win32::System::StationsAndDesktops::{
     SetProcessWindowStation, DESKTOP_CONTROL_FLAGS, UOI_NAME,
 };
 use windows::Win32::System::Threading::{
-    CreateProcessW, GetExitCodeProcess, TerminateProcess, WaitForSingleObject, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTUPINFOW,
+    CreateMutexW, CreateProcessW, GetExitCodeProcess, TerminateProcess, WaitForSingleObject, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTUPINFOW,
 };
 
 const CHILD: &str = "PONI_CLIPBOARD_TEST_STATION";
@@ -294,6 +294,12 @@ fn child() {
 fn listens_and_writes_back_on_a_private_clipboard() {
     if std::env::var_os(CHILD).is_some() {
         return child();
+    }
+    // Without a name the station is the logon session's: every checkout's
+    // tests share its clipboard, so they take turns. Let go on exit.
+    unsafe {
+        let turn = CreateMutexW(None, false, w!("Local\\Notchera.ClipboardTest")).expect("a mutex");
+        WaitForSingleObject(turn, 120_000);
     }
     match in_private_station() {
         Ok(code) => assert_eq!(code, 0, "the run on the private clipboard failed (see its output above)"),

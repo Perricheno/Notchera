@@ -10,18 +10,20 @@ use crate::services::voice::{self, Dictation, Event, Model, Setup, Source};
 use crate::services::voice_insert::Inserted;
 use crate::voice_ui::{PackGet, Phase};
 use poni_core::addons::{AddonFile, DICTATION};
-use poni_core::voice::{next_pack, History, Hotkey, Mode as PressMode, CARD_S, LID_FILE, VAD_FILE};
+use poni_core::voice::{next_pack, Chord, History, Mode as PressMode, CARD_S, LID_FILE, VAD_FILE};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use windows::Win32::UI::Input::KeyboardAndMouse::{HOT_KEY_MODIFIERS, MOD_CONTROL, MOD_SHIFT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, HOT_KEY_MODIFIERS, MOD_CONTROL, MOD_SHIFT, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT};
 
 /// Ids on the helper window (1 to 4 are taken).
 const HOTKEY_VOICE: i32 = 5;
 const HOTKEY_ESC: i32 = 6;
 const HOTKEY_ESC_HELD: i32 = 7;
 const VK_ESC: u32 = 0x1B;
+/// Shift, Ctrl, Alt, the Windows keys and their left and right twins.
+const MODIFIERS: [u16; 11] = [0x10, 0x11, 0x12, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5];
 
 /// What dictation's threads send the UI.
 #[derive(Debug)]
@@ -37,7 +39,12 @@ pub enum VoiceReport {
 #[derive(Default)]
 pub(super) struct VoiceApp {
     dictation: Option<Dictation>,
-    hotkey: Option<Hotkey>,
+    /// The shortcut registered now.
+    hotkey: Option<Chord>,
+    /// What it was registered for: "the app picks" or the person's own.
+    wanted: Option<Option<Chord>>,
+    /// The Voice page was on screen at the last tick.
+    page_seen: bool,
     esc: bool,
     inserted: Option<Inserted>,
     /// The pack being downloaded, and the word to drop it.
@@ -69,33 +76,8 @@ impl App {
             self.st.voice.pack = PackGet::None;
             self.voice_idle();
         }
-        let want = (on && self.selftest.is_none()).then_some(self.st.settings.voice.hotkey);
-        if want != self.voice.hotkey {
-            if self.voice.hotkey.take().is_some() {
-                unsafe {
-                    let _ = UnregisterHotKey(self.helper, HOTKEY_VOICE);
-                }
-            }
-            self.st.voice.key_taken = false;
-            if let Some(key) = want {
-                let (ctrl, alt, shift, vk) = key.keys();
-                let mut mods = MOD_NOREPEAT;
-                for (held, m) in [(ctrl, MOD_CONTROL), (alt, MOD_ALT), (shift, MOD_SHIFT)] {
-                    if held {
-                        mods |= m;
-                    }
-                }
-                match unsafe { RegisterHotKey(self.helper, HOTKEY_VOICE, mods, u32::from(vk)) } {
-                    Ok(()) => self.voice.hotkey = Some(key),
-                    Err(e) => {
-                        pwarn!("dictation: {} is taken ({e})", key.label());
-                        self.st.voice.key_taken = true;
-                        self.voice_notice(format!("{} is taken", key.label()), "Pick another on the Voice page.");
-                    }
-                }
-            }
-        }
-        if on && self.selftest.is_none() {
+        self.voice_register();
+        if on && !self.in_selftest {
             self.st.voice.no_helper = voice::helper_path().is_none();
             let pack = self.st.settings.voice.pack();
             self.st.voice.pack_ready = [pack.file, VAD_FILE, LID_FILE].iter().all(here);
@@ -110,10 +92,112 @@ impl App {
         self.request_frame();
     }
 
+    /// Register the shortcut: the person's own and no other, or, while they
+    /// haven't pressed one, the first of [`Chord::AUTO`] that is free. None
+    /// while a new one is being pressed.
+    fn voice_register(&mut self) {
+        let on = self.st.voice_on() && !self.in_selftest && !self.st.voice.capturing;
+        let want = on.then(|| self.st.settings.voice.chosen());
+        if want == self.voice.wanted {
+            return;
+        }
+        self.voice.wanted = want;
+        if self.voice.hotkey.take().is_some() {
+            unsafe {
+                let _ = UnregisterHotKey(self.helper, HOTKEY_VOICE);
+            }
+        }
+        if self.in_selftest {
+            return;
+        }
+        self.st.voice.key = None;
+        self.st.voice.key_taken = false;
+        let Some(chosen) = want else { return };
+        let candidates = match &chosen {
+            Some(c) => std::slice::from_ref(c),
+            None => &Chord::AUTO[..],
+        };
+        for &key in candidates {
+            let mut mods = MOD_NOREPEAT;
+            for (held, m) in [(key.ctrl, MOD_CONTROL), (key.alt, MOD_ALT), (key.shift, MOD_SHIFT)] {
+                if held {
+                    mods |= m;
+                }
+            }
+            match unsafe { RegisterHotKey(self.helper, HOTKEY_VOICE, mods, u32::from(key.key)) } {
+                Ok(()) => {
+                    pinfo!("dictation: the shortcut is {}", key.label());
+                    self.voice.hotkey = Some(key);
+                    self.st.voice.key = Some(key);
+                    return;
+                }
+                Err(e) => pwarn!("dictation: {} is taken ({e})", key.label()),
+            }
+        }
+        self.st.voice.key_taken = true;
+        // The page says it itself.
+        if !(self.expanded && self.st.page == PageKind::Voice) {
+            let title = chosen.map_or_else(|| "No shortcut is free".to_string(), |c| format!("{} is taken", c.label()));
+            self.voice_notice(title, "Press another on the Voice page.");
+        }
+    }
+
+    /// The Voice page's "Press a shortcut": the island takes the keyboard,
+    /// and our own shortcut is let go so it can be pressed again.
+    fn voice_capture(&mut self) {
+        if self.st.voice.capturing || self.st.voice.busy() || self.in_selftest {
+            return self.voice_capture_end();
+        }
+        self.st.voice.capturing = true;
+        self.st.voice.capture_note = None;
+        self.voice_register();
+        self.focus_text();
+    }
+
+    fn voice_capture_end(&mut self) {
+        if !std::mem::take(&mut self.st.voice.capturing) {
+            return;
+        }
+        self.st.voice.capture_note = None;
+        self.blur_text();
+        self.voice_register();
+        self.request_frame();
+    }
+
+    /// A key pressed while the page waits for a shortcut.
+    pub(super) fn voice_key(&mut self, vk: u16) {
+        if MODIFIERS.contains(&vk) {
+            return;
+        }
+        let down = |k: u16| unsafe { GetKeyState(i32::from(k)) } < 0;
+        let chord = Chord { ctrl: down(VK_CONTROL.0), alt: down(VK_MENU.0), shift: down(VK_SHIFT.0), win: down(VK_LWIN.0) || down(VK_RWIN.0), key: vk };
+        let bare = !(chord.ctrl || chord.alt || chord.shift || chord.win);
+        match vk {
+            0x1B if bare => self.voice_capture_end(),
+            // Backspace and Delete: leave it to the app.
+            0x08 | 0x2E if bare => self.voice_choose(None),
+            _ => match chord.refusal() {
+                Some(why) => self.st.voice.capture_note = Some(why),
+                None => self.voice_choose(Some(chord)),
+            },
+        }
+        self.request_frame();
+    }
+
+    fn voice_choose(&mut self, shortcut: Option<Chord>) {
+        self.st.settings.voice.choose(shortcut);
+        self.save_settings();
+        // Even the same one is tried again: the app that had it may be gone.
+        self.voice.wanted = None;
+        self.voice_capture_end();
+        self.voice_register();
+        self.voice_sync();
+    }
+
     fn voice_notice(&mut self, title: String, subtitle: &str) {
         let now = clock::mono();
         self.st.notice = Some(Notice {
-            icon: Icon::Mic,
+            icon: Icon::Dictation,
             color: self.st.accent,
             title,
             title_dim: String::new(),
@@ -127,7 +211,7 @@ impl App {
 
     /// Esc is Poni's only while there is a dictation to cancel.
     fn voice_esc(&mut self) {
-        let want = self.st.voice.busy() && self.selftest.is_none();
+        let want = self.st.voice.busy() && !self.in_selftest;
         if want == self.voice.esc {
             return;
         }
@@ -191,8 +275,8 @@ impl App {
         self.voice.inserted = None;
     }
 
-    fn voice_begin(&mut self, key: Option<Hotkey>) {
-        if !self.st.voice_on() || self.st.voice.busy() || self.locked || self.selftest.is_some() {
+    fn voice_begin(&mut self, key: Option<Chord>) {
+        if !self.st.voice_on() || self.st.voice.busy() || self.locked || self.in_selftest {
             return;
         }
         self.voice_sync();
@@ -306,16 +390,8 @@ impl App {
                 self.st.settings.voice.mic = next.map(|(id, _)| id.clone()).unwrap_or_default();
                 self.voice_changed();
             }
-            VoiceCmd::NextKey => {
-                let all = Hotkey::ALL;
-                let at = all.iter().position(|k| *k == self.st.settings.voice.hotkey).unwrap_or(0);
-                self.st.settings.voice.hotkey = all[(at + 1) % all.len()];
-                // The notice would hide the page's own words about it.
-                self.voice_changed();
-                if self.st.voice.key_taken {
-                    self.st.notice = None;
-                }
-            }
+            VoiceCmd::CaptureKey => self.voice_capture(),
+            VoiceCmd::AutoKey => self.voice_choose(None),
             VoiceCmd::NextMode => {
                 let all = PressMode::ALL;
                 let at = all.iter().position(|m| *m == self.st.settings.voice.mode).unwrap_or(0);
@@ -470,7 +546,17 @@ impl App {
                 self.voice_idle();
             }
         }
-        let shown = self.expanded && self.st.page == PageKind::Voice && self.selftest.is_none();
+        let shown = self.expanded && self.st.page == PageKind::Voice && !self.in_selftest;
+        // Clicked away, closed or gone to another page: nothing waits for keys.
+        if self.st.voice.capturing && !self.in_selftest && !(shown && self.text_focus) {
+            self.voice_capture_end();
+        }
+        // A taken shortcut is tried again when the page is opened.
+        if shown && !self.voice.page_seen && self.st.voice.key_taken {
+            self.voice.wanted = None;
+            self.voice_register();
+        }
+        self.voice.page_seen = shown;
         if shown && !self.voice.mics_asked {
             let sink = self.sink.clone();
             let _ = std::thread::Builder::new()
@@ -547,7 +633,7 @@ impl App {
     /// Windows' own file picker, on a thread of its own (it runs a message
     /// loop, which the island's thread mustn't do inside a click).
     fn voice_pick_file(&mut self) {
-        if self.voice.picking || self.st.voice.busy() || self.selftest.is_some() {
+        if self.voice.picking || self.st.voice.busy() || self.in_selftest {
             return;
         }
         let sink = self.sink.clone();
