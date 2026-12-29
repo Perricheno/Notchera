@@ -2728,7 +2728,7 @@ impl App {
             AppEvent::Usage(ev) => self.on_usage(ev),
             // (One from a watcher already ended says nothing.)
             AppEvent::Code(from, report) => {
-                if from == self.code_generation && self.code_watch.is_some() {
+                if from == self.code_generation && (self.code_watch.is_some() || self.in_selftest) {
                     let news = self.st.settings.code.news;
                     let known = self.st.code.heard && self.st.code.repos == report.repos;
                     self.st.code.report(*report, news, now);
@@ -5124,6 +5124,37 @@ impl App {
     /// Self-test: what the closed island shows now, and whether it stepped aside.
     pub fn selftest_mode(&self) -> (Mode, bool) {
         (self.mode, self.st.aside)
+    }
+
+    /// Self-test only: four things happen at once in Code today. Each one's
+    /// picture has its turn, then the counter rests and nothing wakes the app.
+    pub fn selftest_code_run(&mut self) -> (bool, String) {
+        use poni_core::code_today::{News, Today, What};
+        let was = (self.st.code.clone(), self.st.now);
+        self.st.code.clear();
+        let all = [What::Commit, What::Push, What::Pull, What::Commit];
+        let news = all.map(|what| News { what, repo: "notchera".into(), commits: Some(1), lines: None }).to_vec();
+        let today = Today { commits: 2, pushes: 1, pulls: 1, ..Default::default() };
+        self.on_event(AppEvent::Code(self.code_generation, Box::new(services::code_today::Report { today, news, ..Default::default() })));
+        // As the app does: look when the wake it asked for comes.
+        let mut shown = 0;
+        let mut left = 40;
+        loop {
+            self.tick();
+            let mode = self.target_mode();
+            left -= 1;
+            match crate::code_mark::next_wake(&mode, &self.st) {
+                Some(at) if left > 0 => {
+                    shown += usize::from(mode == Mode::Code);
+                    self.st.now = at.max(self.st.now + 1e-6);
+                }
+                _ => break,
+            }
+        }
+        let mode = self.target_mode();
+        let rests = left > 0 && mode != Mode::Code && crate::code_mark::shows(&mode, &self.st);
+        (self.st.code, self.st.now) = was;
+        (shown == all.len() && rests, format!("{shown} of {} pictures, then {mode:?}", all.len()))
     }
 
     /// Self-test only: start the real Phone drop service, fetch its page from

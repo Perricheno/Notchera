@@ -4291,6 +4291,10 @@ impl SelfTest {
             let card = matches!(p, CodePicture::Commit | CodePicture::CommitPop | CodePicture::Push | CodePicture::PushFlies | CodePicture::Pull | CodePicture::PullFalls | CodePicture::CommitWorking | CodePicture::Still);
             let shown = if card { mode == Mode::Code } else { crate::code_mark::shows(&mode, &app.st) };
             checks.push(check("code-shown", shown, format!("{mode:?}")));
+            if p == CodePicture::Day {
+                let (ok, detail) = app.selftest_code_run();
+                checks.push(check("code-every-picture", ok, detail));
+            }
         }
         if scene.downloader() {
             // The Downloads tab shows once the Downloader is on, not while
