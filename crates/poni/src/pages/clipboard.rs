@@ -283,6 +283,10 @@ fn draw_list(ui: &mut Ui, st: &mut AppState, page: &mut Page, view: &View, shown
     if ui.input.just_pressed {
         page.dragged = false;
     }
+    // Said only once the worker has written the item to the clipboard.
+    if let Some(done) = view.copied.filter(|c| st.now - c.1 < COPIED_S) {
+        page.copied = Some(done);
+    }
     if page.copied.is_some_and(|(_, t)| st.now - t >= COPIED_S) {
         page.copied = None;
     }
@@ -330,7 +334,7 @@ fn draw_list(ui: &mut Ui, st: &mut AppState, page: &mut Page, view: &View, shown
     for a in actions {
         match a {
             Do::Copy(id) => {
-                page.copied = Some((id, st.now));
+                page.copied = None;
                 page.opened = None;
                 service::copy(id);
             }

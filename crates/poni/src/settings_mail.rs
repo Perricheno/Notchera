@@ -10,6 +10,8 @@ use crate::ui::{wid, PillStyle, Ui, PILL_SMALL};
 use poni_core::geom::{palette, Rect};
 use poni_core::mail::MailStatus;
 
+/// The app password's field: what is pasted into it is a secret.
+pub const PASSWORD_ID: &str = "mail.password";
 /// Google's page for app passwords; opened only by its button.
 pub const APP_PASSWORDS_URL: &str = "https://myaccount.google.com/apppasswords";
 
@@ -53,7 +55,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, r: Rect, sf: &Surfaces) {
         let mut row = Rect::new(inner.x, card.y + 14.0, inner.w, FIELD_H);
         let address = ui.text_input(wid("mail.address"), row, &mut st.codes.address, "you@gmail.com", 254);
         row.y += FIELD_H + GAP;
-        let password = ui.secret_input(wid("mail.password"), row, &mut st.codes.password, "App password (16 letters)", 64);
+        let password = ui.secret_input(wid(PASSWORD_ID), row, &mut st.codes.password, "App password (16 letters)", 64);
         if address.changed || password.changed {
             st.codes.note = None;
         }

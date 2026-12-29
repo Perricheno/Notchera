@@ -61,6 +61,10 @@ struct Shared {
     unavailable: bool,
     /// Something the person should know, and when (`clock::mono`).
     note: Option<(String, f64)>,
+    /// The entry last written back to the clipboard, and when.
+    copied: Option<(u64, f64)>,
+    /// Hashes of texts pasted into secret fields: never kept again this run.
+    secrets: HashSet<String>,
     thumbs: HashMap<u64, Option<Image>>,
     /// Thumbnails asked for and not yet answered.
     pending: HashSet<u64>,
@@ -88,6 +92,8 @@ static LISTENING: AtomicBool = AtomicBool::new(false);
 /// The self-test: never touch the clipboard.
 static FAKE: AtomicBool = AtomicBool::new(false);
 static REVISION: AtomicU64 = AtomicU64::new(1);
+/// The settings waiting to be written, and whether a thread is writing them.
+static SAVE: Mutex<(bool, Option<(PathBuf, Config)>)> = Mutex::new((false, None));
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -177,6 +183,7 @@ fn start() {
 }
 
 pub fn stop() {
+    finish_saving(Duration::from_millis(800));
     let Some((handle, done)) = lock(&WORKER).take() else { return };
     post(Request::Quit);
     // Never wait long: the worker may be sending a message to this thread.
@@ -227,6 +234,7 @@ pub struct View {
     pub loading: bool,
     pub unavailable: bool,
     pub note: Option<(String, f64)>,
+    pub copied: Option<(u64, f64)>,
 }
 
 /// Changes whenever [`view`] would.
@@ -243,6 +251,7 @@ pub fn view() -> View {
         loading: s.loading,
         unavailable: s.unavailable,
         note: s.note.clone(),
+        copied: s.copied,
     }
 }
 
@@ -251,27 +260,61 @@ pub fn config() -> Config {
 }
 
 pub fn set_config(config: Config) {
-    let (dir, on) = {
+    let (dir, config) = {
         let mut s = lock(&SHARED);
         s.config = config.sanitized();
-        if let Some(dir) = &s.dir {
-            let saved = std::fs::create_dir_all(dir).and_then(|_| {
-                let json = serde_json::to_vec_pretty(&s.config).map_err(std::io::Error::other)?;
-                store::write_atomic(&dir.join("config.json"), &json)
-            });
-            if let Err(e) = saved {
-                crate::pwarn!("clipboard history: settings not saved ({e})");
-            }
-        }
-        (s.dir.clone(), s.config.on)
+        (s.dir.clone(), s.config.clone())
     };
-    if on && dir.is_some() {
-        start();
+    if let Some(dir) = dir {
+        let on = config.on;
+        save_config(dir, config);
+        if on {
+            start();
+        }
     }
     post(Request::Sync);
     changed();
 }
 
+/// Writing flushes to disk, which can take a while: a short-lived thread does
+/// it, and changes made meanwhile are written once, as the last of them.
+fn save_config(dir: PathBuf, config: Config) {
+    let mut save = lock(&SAVE);
+    save.1 = Some((dir, config));
+    if save.0 {
+        return;
+    }
+    save.0 = true;
+    drop(save);
+    let spawned = std::thread::Builder::new().name("clipboard-settings".into()).spawn(|| loop {
+        let next = {
+            let mut save = lock(&SAVE);
+            let next = save.1.take();
+            save.0 = next.is_some();
+            next
+        };
+        let Some((dir, config)) = next else { break };
+        let saved = std::fs::create_dir_all(&dir).and_then(|_| {
+            let json = serde_json::to_vec_pretty(&config).map_err(std::io::Error::other)?;
+            store::write_atomic(&dir.join("config.json"), &json)
+        });
+        if let Err(e) = saved {
+            crate::pwarn!("clipboard history: settings not saved ({e})");
+        }
+    });
+    if spawned.is_err() {
+        lock(&SAVE).0 = false;
+        crate::pwarn!("clipboard history: settings not saved (no thread)");
+    }
+}
+
+/// Wait, a moment at most, for the settings to reach the disk.
+fn finish_saving(wait: Duration) {
+    let until = std::time::Instant::now() + wait;
+    while lock(&SAVE).0 && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
 pub fn turn_on() {
     set_config(Config { on: true, paused: false, ..config() });
 }
@@ -303,9 +346,58 @@ pub fn opened() {
     post(Request::Sync);
 }
 
-/// Take back a text that turned out to be a secret (the Apple Music token).
+/// Take back a text that was pasted into a secret field, exactly as it was on
+/// the clipboard: kept copies go, pinned ones and those on disk while the
+/// history is off too, and a copy still waiting to be read is not kept.
 pub fn forget_text(text: &str) {
-    post(Request::Forget(Payload { parts: vec![(Part::Text, text.as_bytes().to_vec())] }.hash()));
+    let hashes: Vec<String> = [text, text.trim()]
+        .iter()
+        .filter(|t| !t.is_empty())
+        .map(|t| Payload { parts: vec![(Part::Text, t.as_bytes().to_vec())] }.hash())
+        .collect();
+    let dir = {
+        let mut s = lock(&SHARED);
+        s.secrets.extend(hashes.iter().cloned());
+        s.dir.clone()
+    };
+    for hash in hashes {
+        if WINDOW.load(Ordering::Acquire) != 0 {
+            post(Request::Forget(hash));
+            continue;
+        }
+        let gone: Vec<u64> = {
+            let mut s = lock(&SHARED);
+            let ids: Vec<u64> = s.history.items.iter().filter(|m| m.hash == hash).map(|m| m.id).collect();
+            for &id in &ids {
+                s.history.remove(id);
+            }
+            ids
+        };
+        if !gone.is_empty() {
+            changed();
+        }
+    }
+    // The history off, never started this run: what it kept is still on disk.
+    if WINDOW.load(Ordering::Acquire) == 0 && !FAKE.load(Ordering::SeqCst) {
+        if let Some(dir) = dir.filter(|d| d.join("key.bin").is_file()) {
+            // Reading the entries takes a while: not on the UI thread.
+            if std::thread::Builder::new().name("clipboard-purge".into()).spawn(move || purge_secrets(&dir)).is_err() {
+                note("A pasted password may still be in the history: use Clear history");
+            }
+        }
+    }
+}
+
+/// Delete the kept entries whose text is a secret, with no worker running.
+fn purge_secrets(dir: &Path) {
+    let Ok(store) = Store::open(dir) else { return };
+    let secrets = lock(&SHARED).secrets.clone();
+    for m in store.load().0.iter().filter(|m| secrets.contains(&m.hash)) {
+        if let Err(e) = store.remove(m.id) {
+            crate::pwarn!("clipboard history: a secret couldn't be deleted ({e})");
+            note("A pasted password is still in the history: use Clear history");
+        }
+    }
 }
 
 pub fn thumb(id: u64) -> Option<Image> {
@@ -340,6 +432,8 @@ struct Engine {
     /// The clipboard's sequence number last dealt with.
     seen: u32,
     last_id: u64,
+    /// Entries on disk that didn't read back: Clear removes them too.
+    damaged: Vec<String>,
 }
 
 thread_local! {
@@ -373,7 +467,7 @@ fn run(dir: PathBuf, ready: mpsc::Sender<()>) {
     WINDOW.store(hwnd.0 as isize, Ordering::Release);
     let _ = ready.send(());
     QUIT.set(false);
-    let mut engine = Engine { dir, store: None, hwnd, seen: 0, last_id: 0 };
+    let mut engine = Engine { dir, store: None, hwnd, seen: 0, last_id: 0, damaged: Vec::new() };
     engine.load();
     engine.sync();
     let mut msg = MSG::default();
@@ -403,16 +497,28 @@ fn run(dir: PathBuf, ready: mpsc::Sender<()>) {
 impl Engine {
     fn load(&mut self) {
         let opened = Store::open(&self.dir);
-        let (items, skipped) = match &opened {
+        let (mut items, skipped) = match &opened {
             Ok(s) => s.load(),
             Err(e) => {
                 crate::pwarn!("clipboard history: {e}");
-                (Vec::new(), 0)
+                (Vec::new(), Vec::new())
             }
         };
-        if skipped > 0 {
-            crate::pwarn!("clipboard history: {skipped} damaged entries skipped");
+        if !skipped.is_empty() {
+            crate::pwarn!("clipboard history: {} damaged entries skipped", skipped.len());
         }
+        self.damaged = skipped;
+        // A secret pasted while nothing was running.
+        let secrets = lock(&SHARED).secrets.clone();
+        items.retain(|m| {
+            let keep = !secrets.contains(&m.hash);
+            if let (false, Ok(s)) = (keep, &opened) {
+                if let Err(e) = s.remove(m.id) {
+                    crate::pwarn!("clipboard history: a secret couldn't be deleted ({e})");
+                }
+            }
+            keep
+        });
         self.last_id = items.iter().map(|m| m.id).max().unwrap_or(0);
         self.store = opened.ok();
         let mut s = lock(&SHARED);
@@ -459,7 +565,10 @@ impl Engine {
     fn remove_files(&self, ids: &[u64]) {
         if let Some(store) = &self.store {
             for &id in ids {
-                store.remove(id);
+                if let Err(e) = store.remove(id) {
+                    crate::pwarn!("clipboard history: not deleted ({e})");
+                    note("An item couldn't be deleted from this PC");
+                }
             }
         }
     }
@@ -493,11 +602,17 @@ impl Engine {
                 } else {
                     let gone = lock(&SHARED).history.clear_unpinned();
                     self.remove_files(&gone);
+                    if let Some(store) = &self.store {
+                        self.damaged.retain(|stem| store.remove_damaged(stem).is_err());
+                        if !self.damaged.is_empty() {
+                            note("Some damaged items couldn't be deleted");
+                        }
+                    }
                     changed();
                 }
             }
             Request::Forget(hash) => {
-                let ids: Vec<u64> = lock(&SHARED).history.items.iter().filter(|m| m.hash == hash && !m.pinned).map(|m| m.id).collect();
+                let ids: Vec<u64> = lock(&SHARED).history.items.iter().filter(|m| m.hash == hash).map(|m| m.id).collect();
                 for id in ids {
                     self.handle(Request::Delete(id));
                 }
@@ -527,6 +642,8 @@ impl Engine {
     }
 
     fn put_back(&mut self, id: u64) {
+        // "Copied" shows for this one only once it is on the clipboard.
+        lock(&SHARED).copied = None;
         let Some(payload) = self.store.as_ref().and_then(|s| s.payload(id)) else {
             return note("That item couldn't be read");
         };
@@ -542,6 +659,7 @@ impl Engine {
         let meta = {
             let mut s = lock(&SHARED);
             s.history.touch(id, now());
+            s.copied = Some((id, crate::clock::mono()));
             s.history.get(id).cloned()
         };
         self.save_meta(meta.as_deref());
@@ -550,35 +668,39 @@ impl Engine {
 
     fn capture(&mut self) {
         let config = config();
-        let seq = unsafe { GetClipboardSequenceNumber() };
-        if !LISTENING.load(Ordering::SeqCst) || !config.recording() || (seq != 0 && seq == self.seen) || available(format_id(OWN_MARK)) {
+        if !LISTENING.load(Ordering::SeqCst) || !config.recording() {
             return;
         }
-        let source = Source::of_clipboard();
-        if config.ignores(&source.exe) {
-            self.seen = seq;
-            return;
-        }
-        let read = {
+        // Held open from here to the read, so whose copy it is, which copy it
+        // is and what it holds can't come from different programs.
+        let (seq, source, read) = {
             let Some(_open) = OpenGuard::open(self.hwnd) else {
                 crate::pwarn!("clipboard history: the clipboard stayed busy");
                 return;
             };
-            unsafe { read_clipboard() }
+            let seq = unsafe { GetClipboardSequenceNumber() };
+            if (seq != 0 && seq == self.seen) || available(format_id(OWN_MARK)) {
+                return;
+            }
+            let source = Source::of_clipboard();
+            let read = (!config.ignores(&source.exe)).then(|| unsafe { read_clipboard() });
+            (seq, source, read)
         };
         self.seen = seq;
         match read {
-            Read::Nothing => {}
-            Read::TooBig(bytes) => note(format!("A {} copy was too big to keep", core::size_text(bytes))),
-            Read::Got(payload) => self.keep(payload, source),
+            None | Some(Read::Nothing) => {}
+            Some(Read::TooBig(bytes)) => note(format!("A {} copy was too big to keep", core::size_text(bytes))),
+            Some(Read::Got(payload)) => self.keep(payload, source.named()),
         }
     }
-
     fn keep(&mut self, mut payload: Payload, source: Source) {
         if self.store.is_none() {
             return;
         }
         let hash = payload.hash();
+        if lock(&SHARED).secrets.contains(&hash) {
+            return;
+        }
         let mut meta = Meta { hash, used: now(), app: source.name, exe: source.exe, path: source.path, ..Meta::default() };
         let mut thumb = None;
         if let Some(text) = payload.get(Part::Text) {
@@ -663,6 +785,7 @@ struct Source {
     name: String,
     exe: String,
     path: String,
+    pid: u32,
 }
 
 impl Source {
@@ -673,8 +796,13 @@ impl Source {
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
         let Some(path) = (pid != 0).then(|| process_path(pid)).flatten() else { return Source::default() };
         let exe = core::file_name(&path).to_lowercase();
-        let name = crate::services::sysmon::app_name(pid).unwrap_or_else(|| exe.trim_end_matches(".exe").to_string());
-        Source { name, exe, path }
+        Source { name: String::new(), exe, path, pid }
+    }
+
+    /// With the program's own name, looked up once the clipboard is closed.
+    fn named(mut self) -> Source {
+        self.name = crate::services::sysmon::app_name(self.pid).unwrap_or_else(|| self.exe.trim_end_matches(".exe").to_string());
+        self
     }
 }
 
@@ -772,6 +900,9 @@ unsafe fn read_clipboard() -> Read {
         let units: Vec<u16> =
             bytes_of(unicode).unwrap_or_default().chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&u| u != 0).collect();
         let text = String::from_utf16_lossy(&units);
+        if text.len() as u64 > MAX_ITEM_BYTES {
+            return Read::TooBig(text.len() as u64);
+        }
         if !text.trim().is_empty() {
             let mut payload = Payload { parts: vec![(Part::Text, text.into_bytes())] };
             for (part, name) in [(Part::Html, w!("HTML Format")), (Part::Rtf, w!("Rich Text Format"))] {
@@ -828,6 +959,9 @@ unsafe fn read_files(hdrop: u32) -> Read {
         if n > 0 {
             list.extend_from_slice(String::from_utf16_lossy(&buf[..n]).as_bytes());
             list.push(0);
+        }
+        if list.len() as u64 > MAX_ITEM_BYTES {
+            return Read::TooBig(list.len() as u64);
         }
     }
     if list.is_empty() {

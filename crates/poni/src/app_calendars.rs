@@ -179,8 +179,8 @@ impl App {
     }
 
     fn calendar_add(&mut self) {
-        let text = services::clipboard::read_text(self.hwnd).unwrap_or_default();
-        let url = match callink::normalize(&text) {
+        // A private address: whoever has it can read the calendar.
+        let url = match services::clipboard::paste_secret(self.hwnd, callink::normalize) {
             Ok(url) => url,
             Err(why) => {
                 self.st.calendars.note = Some(why.into());

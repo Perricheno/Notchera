@@ -429,6 +429,7 @@ fn switch(key: Key, label: &str, sub: Option<&str>, on: bool) -> Item {
 
 #[path = "settings_mail.rs"]
 mod mail;
+pub use mail::PASSWORD_ID;
 
 /// A section's content, top to bottom.
 #[derive(Clone, Debug, PartialEq)]

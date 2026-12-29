@@ -143,6 +143,9 @@ fn child() {
     let second = view().items[1].id;
     copy(second);
     until("moved up", || previews() == ["second", "first"]);
+    assert_eq!(view().copied.map(|c| c.0), Some(second), "said once written");
+    copy(12345);
+    until("a failed copy says so", || view().note.is_some() && view().copied.is_none());
     assert_eq!(other.read(html).as_deref().map(|b| b.starts_with(b"<b>second</b>")), Some(true));
     settle();
     assert_eq!(view().items.len(), 2);
@@ -208,6 +211,54 @@ fn child() {
     until("reloaded", || previews() == ["after clear", "second"]);
     forget_text("after clear");
     until("forgotten", || previews() == ["second"]);
+
+    // Text that grows past the limit as it is converted: 36 MB of UTF-16
+    // here is 54 MB of UTF-8.
+    let n = view().items.len();
+    other.text(&"\u{4e2d}".repeat(18 * 1024 * 1024), &[]);
+    until("told it was too big", || view().note.is_some_and(|(t, _)| t.contains("too big")));
+    assert_eq!(view().items.len(), n);
+
+    // A secret pasted before the history has even heard of the copy, with
+    // the spaces it was copied with.
+    other.text(" abcd efgh ", &[]);
+    forget_text(" abcd efgh ");
+    settle();
+    assert_eq!(view().items.len(), n, "a pending copy of a pasted secret");
+
+    // One already pinned goes too.
+    other.text("pinned secret", &[]);
+    until("pinned secret", || previews()[0] == "pinned secret");
+    let id = view().items[0].id;
+    set_pinned(id, true);
+    until("pinned it", || view().items.iter().any(|m| m.id == id && m.pinned));
+    forget_text("pinned secret");
+    until("the pinned secret gone", || !previews().contains(&"pinned secret".to_string()));
+    // And copying it again keeps nothing.
+    other.text("pinned secret", &[]);
+    settle();
+    assert_eq!(view().items.len(), n);
+
+    // Pasted while the history is off and was never started this run.
+    other.text("kept on disk", &[]);
+    until("kept on disk", || previews()[0] == "kept on disk");
+    // Text the field turns down stays.
+    assert!(crate::services::clipboard::paste_secret(other.0, |_| Err::<(), ()>(())).is_err());
+    settle();
+    assert_eq!(previews()[0], "kept on disk");
+    other.text("sealed in a field", &[]);
+    until("a secret on the clipboard", || previews()[0] == "sealed in a field");
+    assert_eq!(crate::services::clipboard::paste_secret(other.0, |t| Ok::<_, ()>(t.len())), Ok(17));
+    until("pasted, so gone", || previews()[0] == "kept on disk");
+    set_config(Config { on: false, ..config() });
+    stop();
+    init_at(dir.clone());
+    assert!(!listening());
+    forget_text("kept on disk");
+    settle();
+    turn_on();
+    until("on again", || listening() && !view().loading);
+    assert!(!previews().contains(&"kept on disk".to_string()), "a secret left on disk");
     stop();
     let _ = std::fs::remove_dir_all(dir);
 }

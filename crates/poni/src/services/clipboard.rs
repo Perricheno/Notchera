@@ -31,6 +31,17 @@ pub fn read_text(hwnd: HWND) -> Option<String> {
     unsafe { read_unicode_text() }
 }
 
+/// The one way a secret is pasted (a password, a private calendar link, a
+/// token): if `accept` takes the clipboard's text, the clipboard history lets
+/// go of it, kept and pending copies alike. Text that isn't accepted is left
+/// alone.
+pub fn paste_secret<T, E>(hwnd: HWND, accept: impl FnOnce(&str) -> Result<T, E>) -> Result<T, E> {
+    let text = read_text(hwnd).unwrap_or_default();
+    let got = accept(&text)?;
+    crate::services::cliphistory::forget_text(&text);
+    Ok(got)
+}
+
 /// Put `text` on the clipboard for one paste: Windows' clipboard history,
 /// its cloud sync and monitors are asked to leave it be. False if it failed.
 pub fn set_secret_text(hwnd: HWND, text: &str) -> bool {

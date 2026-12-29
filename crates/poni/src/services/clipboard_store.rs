@@ -191,16 +191,16 @@ impl Store {
         self.items.join(format!("{id}.{ext}"))
     }
 
-    /// Every entry that reads back, and how many didn't. Files left over from
-    /// a write that never finished are deleted.
-    pub fn load(&self) -> (Vec<Meta>, usize) {
+    /// Every entry that reads back, and the names of those that didn't. Files
+    /// left over from a write that never finished are deleted.
+    pub fn load(&self) -> (Vec<Meta>, Vec<String>) {
         let mut names = Vec::new();
         if let Ok(dir) = fs::read_dir(&self.items) {
             names.extend(dir.filter_map(|e| e.ok()?.file_name().into_string().ok()));
         }
         let committed: HashSet<&str> = names.iter().filter_map(|n| n.strip_suffix(".m")).collect();
         let mut out = Vec::with_capacity(committed.len());
-        let mut skipped = 0;
+        let mut skipped = Vec::new();
         for name in &names {
             let Some((stem, ext)) = name.split_once('.') else { continue };
             if ext.ends_with("tmp") || (matches!(ext, "d" | "t") && !committed.contains(stem)) {
@@ -217,7 +217,7 @@ impl Store {
                 .filter(|m| m.id.to_string() == stem && self.path(m.id, "d").is_file());
             match meta {
                 Some(m) => out.push(m),
-                None => skipped += 1,
+                None => skipped.push(stem.to_string()),
             }
         }
         (out, skipped)
@@ -237,7 +237,7 @@ impl Store {
             self.write_meta(meta)
         })();
         if written.is_err() {
-            self.remove(meta.id);
+            let _ = self.remove(meta.id);
         }
         written
     }
@@ -257,10 +257,21 @@ impl Store {
     }
 
     /// The `.m` first: what remains is swept at the next start.
-    pub fn remove(&self, id: u64) {
+    pub fn remove(&self, id: u64) -> io::Result<()> {
+        self.remove_damaged(&id.to_string())
+    }
+
+    /// The files of an entry by name, as `load` reports one it couldn't read.
+    /// Every file is tried; the first failure is returned.
+    pub fn remove_damaged(&self, stem: &str) -> io::Result<()> {
+        let mut failed = Ok(());
         for ext in ["m", "d", "t"] {
-            let _ = fs::remove_file(self.path(id, ext));
+            match fs::remove_file(self.items.join(format!("{stem}.{ext}"))) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound && failed.is_ok() => failed = Err(e),
+                _ => {}
+            }
         }
+        failed
     }
 }
 
@@ -329,13 +340,18 @@ mod tests {
         let (mut metas, skipped) = again.load();
         metas.sort_by_key(|m| m.id);
         assert_eq!(metas.iter().map(|m| m.id).collect::<Vec<_>>(), [1, 3]);
-        assert_eq!(skipped, 2);
+        assert_eq!(skipped.len(), 2);
         assert_eq!(again.payload(1), Some(payload("very secret 1")));
         assert_eq!(again.thumb(1).as_deref(), Some(&b"thumb"[..]));
         assert_eq!(again.payload(3), None);
         assert!(!dir.join("items/9.d").exists() && !dir.join("items/9.m.tmp").exists());
-        again.remove(1);
+        again.remove(1).unwrap();
         assert_eq!(again.load().0.len(), 1);
+        // What didn't read back can be deleted by the name it was reported by.
+        for stem in again.load().1 {
+            again.remove_damaged(&stem).unwrap();
+        }
+        assert!(again.load().1.is_empty() && !dir.join("items/2.m").exists() && !dir.join("items/2.d").exists());
         // A key that can't be unsealed: nothing opens, nothing is lost.
         fs::write(dir.join("key.bin"), b"not sealed by us").unwrap();
         assert!(Store::open(&dir).is_err());

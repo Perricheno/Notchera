@@ -1807,7 +1807,14 @@ impl App {
                         VK_RIGHT => vec![KeyInput::Right],
                         VK_HOME => vec![KeyInput::Home],
                         VK_END => vec![KeyInput::End],
-                        VK_V if ctrl => services::clipboard::read_text(hwnd).map_or_else(Vec::new, |t| t.chars().filter(|c| !c.is_control()).map(KeyInput::Char).collect()),
+                        VK_V if ctrl => {
+                            let typed = |t: &str| t.chars().filter(|c| !c.is_control()).map(KeyInput::Char).collect::<Vec<_>>();
+                            if w.view.input.focused == Some(wid(crate::settings_window::PASSWORD_ID)) {
+                                services::clipboard::paste_secret(hwnd, |t| Some(typed(t)).filter(|k| !k.is_empty()).ok_or(())).unwrap_or_default()
+                            } else {
+                                services::clipboard::read_text(hwnd).map_or_else(Vec::new, |t| typed(&t))
+                            }
+                        }
                         _ => Vec::new(),
                     };
                     if !keys.is_empty() {
@@ -1952,8 +1959,7 @@ impl App {
     /// Save the Apple Music token copied from the browser (sealed with DPAPI)
     /// and take it off the clipboard.
     fn use_apple_music_token(&mut self) {
-        let text = services::clipboard::read_text(self.hwnd).unwrap_or_default();
-        let Some(token) = poni_core::applemusic::clean_user_token(&text) else {
+        let Ok(token) = services::clipboard::paste_secret(self.hwnd, |t| poni_core::applemusic::clean_user_token(t).ok_or(())) else {
             self.st.notify(Icon::Lyrics, palette::ORANGE, "No Apple Music token copied", "Copy media-user-token first", 6.0, None);
             return;
         };
@@ -1964,8 +1970,6 @@ impl App {
         }
         pinfo!("apple music: token saved");
         services::clipboard::set_text(self.helper, "");
-        // A secret: the clipboard history lets it go too.
-        services::cliphistory::forget_text(&text);
         if let Some(s) = self.services.as_ref() {
             s.apple_music_token_changed();
         }
