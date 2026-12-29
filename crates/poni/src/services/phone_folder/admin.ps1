@@ -1,25 +1,34 @@
-# Embedded verb and random receipt ID only. The unelevated app has already
+# Embedded verb, random receipt ID and typed LAN endpoint. The app has already
 # saved a per-user DPAPI receipt. No profile, script file or user module.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $env:PSModulePath = $PSHOME + '\Modules'
 $env:Path = [Environment]::SystemDirectory
+# Windows PowerShell may prepend a per-user module directory at startup.
+# Set the system-only path before the first cmdlet, and explicitly import
+# the cmdlets that do privileged work from their inbox manifests.
+$PSModuleAutoLoadingPreference = 'None'
+foreach ($module in 'Microsoft.PowerShell.Management','Microsoft.PowerShell.Utility','CimCmdlets','Microsoft.PowerShell.LocalAccounts','NetSecurity','SmbShare') {
+    Import-Module -Name "$PSHOME\Modules\$module\$module.psd1" -ErrorAction Stop
+}
 $exitCode = 16
 $locks = [Collections.Generic.List[IDisposable]]::new()
 
 # Keep these keys separate from any existing Notchera installation.
 $machine = [Microsoft.Win32.Registry]::LocalMachine
-$key = 'SOFTWARE\Notchera.iPhoneFolder'
+$key = 'SOFTWARE\Notchera.PhoneFolder'
 $winlogon = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts'
 $list = "$winlogon\UserList"
-$tag = "Notchera iPhone $id"
+$tag = "Notchera PhoneFolder $id"
 $user = 'Nch_' + $id.Substring(0,12)
-$rule = "Notchera-iPhone-$id"
+$rule = "Notchera-PhoneFolder-$id"
 $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 
 function Check-Network {
-    $profiles = @(Get-NetConnectionProfile)
-    if (!$profiles.Count -or @($profiles | Where-Object NetworkCategory -ne Private).Count) { throw 'network' }
+    $adapters = @(Get-NetAdapter -Physical)
+    $profiles = @(Get-NetConnectionProfile -InterfaceIndex $lanIndex)
+    $addresses = @(Get-NetIPAddress -InterfaceIndex $lanIndex -AddressFamily IPv4)
+    if (!(Test-FolderLan $lanIndex $lanIP $adapters $profiles $addresses)) { throw 'network' }
 }
 function Check-Isolation {
     if (@(Get-SmbShare | Where-Object { !$_.Special }).Count) { throw 'other share' }
@@ -56,9 +65,9 @@ function Check-Isolation {
 # Keep every ancestor pinned against rename while editing the ACL. Reject
 # reparse points even if their resolved target would still be in the profile.
 function Lock-Folder([string]$path) {
-    $homeDir = [Environment]::GetFolderPath('UserProfile')
+    # USERPROFILE in this process points at the protected scratch directory.
     $profileKey = $machine.OpenSubKey("SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$owner")
-    if (!$profileKey -or $profileKey.GetValue('ProfileImagePath') -ne $homeDir) { throw 'profile' }
+    $homeDir = $profileKey.GetValue('ProfileImagePath')
     if ($homeDir -notmatch '^[A-Za-z]:\\' -or !$path.StartsWith($homeDir + '\',[StringComparison]::OrdinalIgnoreCase)) { throw 'profile' }
     $tail = $path.Substring($homeDir.Length + 1)
     if ($tail -match '^Documents\\(WindowsPowerShell|PowerShell)(\\|$)') { throw 'profile scripts' }
@@ -155,7 +164,7 @@ function Undo-Setup {
 
 try {
     if ($op -cnotin 'Enable','Remove' -or $id -cnotmatch '^[A-Z2-7]{26}$') { throw 'protocol' }
-    $mutex = [Threading.Mutex]::new($false,'Global\Notchera.iPhoneFolder')
+    $mutex = [Threading.Mutex]::new($false,'Global\Notchera.PhoneFolder')
     $held = $mutex.WaitOne(0)
     if (!$held) { throw 'busy' }
     Add-Type -TypeDefinition @'
@@ -204,8 +213,13 @@ public static class PhonePolicy {
 }
 '@
     if ($op -eq 'Remove') { $exitCode = 1; Undo-Setup; exit 0 }
-    Add-Type -AssemblyName System.Security
-    $file = [IO.Path]::Combine([Environment]::GetFolderPath('LocalApplicationData'),'Notchera','iphone-folder.bin')
+    foreach ($module in 'NetAdapter','NetConnection','NetTCPIP') {
+        Import-Module -Name "$PSHOME\Modules\$module\$module.psd1" -ErrorAction Stop
+    }
+    $null = [Reflection.Assembly]::Load('System.Security, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a')
+    # The sole per-user input is data. No script, module or config is read
+    # from this directory. The native launcher supplies the known-folder path.
+    $file = $env:NOTCHERA_RECEIPT
     $raw = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($file),$null,'CurrentUser')
     $data = [Text.Encoding]::UTF8.GetString($raw) | ConvertFrom-Json
     [Array]::Clear($raw,0,$raw.Length)

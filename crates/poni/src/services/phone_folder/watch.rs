@@ -1,12 +1,13 @@
 //! Windows profile and directory notifications. Arm before enumerating,
 //! rearm before rescanning, and keep the baseline across lock/saver pauses.
 use super::*;
+use poni_core::phone_folder::{select_lan, Adapter, Endpoint};
 use std::collections::HashSet;
 use std::fs;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::sync::{Arc, Mutex};
 use windows::core::{HSTRING, PCWSTR};
-use windows::Networking::Connectivity::{NetworkConnectivityLevel, NetworkInformation, NetworkStatusChangedEventHandler};
+use windows::Networking::Connectivity::{NetworkInformation, NetworkStatusChangedEventHandler};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Storage::FileSystem::{
     FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, FILE_ATTRIBUTE_REPARSE_POINT,
@@ -16,45 +17,54 @@ use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleO
 use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
 
 pub fn address() -> String {
-    private_ip().ok().flatten().map(|ip| format!("smb://{ip}/Notchera")).unwrap_or_default()
+    lan().ok().flatten().map(Endpoint::address).unwrap_or_default()
 }
-fn private_ip() -> windows::core::Result<Option<std::net::Ipv4Addr>> {
-    use windows::Win32::Networking::NetworkListManager::{
-        INetworkListManager, NetworkListManager, NLM_ENUM_NETWORK_CONNECTED, NLM_NETWORK_CATEGORY_PRIVATE,
-    };
+
+/// Match NLM trust to the same interface as each unicast address.
+/// A VPN can have an Ethernet type, private IP and even a default route,
+/// so require the NDIS hardware flag too. Never fall back to a route probe.
+pub(super) fn lan() -> windows::core::Result<Option<Endpoint>> {
+    use windows::Win32::NetworkManagement::IpHelper::{GetIfEntry2, MIB_IF_ROW2};
+    use windows::Win32::Networking::NetworkListManager::{INetworkListManager, NetworkListManager, NLM_NETWORK_CATEGORY_PRIVATE};
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
     let manager: INetworkListManager = unsafe { CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL) }?;
-    let networks = unsafe { manager.GetNetworks(NLM_ENUM_NETWORK_CONNECTED) }?;
-    let mut any = false;
+    let connections = unsafe { manager.GetNetworkConnections() }?;
+    let mut profiles = Vec::new();
     loop {
         let mut next = [None];
         let mut count = 0;
-        unsafe { networks.Next(&mut next, Some(&mut count)) }?;
-        let Some(network) = next[0].take() else { break };
-        if unsafe { network.GetCategory() }? != NLM_NETWORK_CATEGORY_PRIVATE {
-            return Ok(None);
-        }
-        any = true;
+        unsafe { connections.Next(&mut next, Some(&mut count)) }?;
+        let Some(connection) = next[0].take() else { break };
+        let Ok(guid) = (unsafe { connection.GetAdapterId() }) else { continue };
+        let private = unsafe { connection.GetNetwork().and_then(|n| n.GetCategory()) }.ok() == Some(NLM_NETWORK_CATEGORY_PRIVATE);
+        profiles.push((guid, private));
     }
-    if !any {
-        return Ok(None);
-    }
-    let mut adapters = Vec::new();
-    for profile in NetworkInformation::GetConnectionProfiles()? {
-        if profile.GetNetworkConnectivityLevel()? == NetworkConnectivityLevel::None {
+    let mut candidates = Vec::new();
+    for a in super::super::phonedrop::adapter_ipv4s() {
+        if !matches!(a.if_type, 6 | 71) {
             continue;
-        }
-        adapters.push(profile.NetworkAdapter()?.NetworkAdapterId()?);
-    }
-    for host in NetworkInformation::GetHostNames()? {
-        let Ok(ip) = host.CanonicalName()?.to_string_lossy().parse::<std::net::Ipv4Addr>() else {
-            continue;
+        } // Ethernet / Wi-Fi
+        let mut row = MIB_IF_ROW2 {
+            InterfaceLuid: a.luid,
+            ..Default::default()
         };
-        if ip.is_private() && adapters.contains(&host.IPInformation()?.NetworkAdapter()?.NetworkAdapterId()?) {
-            return Ok(Some(ip));
+        if unsafe { GetIfEntry2(&mut row) }.is_err() {
+            continue;
         }
+        let mut matches = profiles.iter().filter(|(guid, _)| *guid == row.InterfaceGuid);
+        let private = matches.next().is_some_and(|(_, p)| *p) && matches.all(|(_, p)| *p);
+        candidates.push(Adapter {
+            endpoint: Endpoint {
+                index: row.InterfaceIndex,
+                ip: a.ip,
+            },
+            physical: row.InterfaceAndOperStatusFlags._bitfield & 0x03 == 0x01, // hardware, not a filter
+            gateway: a.gateway,
+            metric: a.metric,
+            private,
+        });
     }
-    Ok(None)
+    Ok(select_lan(&candidates))
 }
 pub type Snapshot = Arc<Mutex<Option<HashSet<PathBuf>>>>;
 struct Stop(HANDLE);
@@ -82,7 +92,7 @@ impl Watch {
         let stop = Arc::new(Stop(unsafe { CreateEventW(None, true, false, None).ok()? }));
         let worker = stop.clone();
         std::thread::Builder::new()
-            .name("iphone-notifications".into())
+            .name("phone_folder-notifications".into())
             .spawn(move || {
                 let init = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
                 let target = sink.clone();
@@ -198,7 +208,7 @@ mod tests {
         use std::time::Duration;
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../target")
-            .join(format!("iphone-notify-{}", std::process::id()));
+            .join(format!("phone_folder-notify-{}", std::process::id()));
         fs::create_dir(&dir)?;
         let watch = Watch(Arc::new(Stop(unsafe { CreateEventW(None, true, false, None).unwrap() })));
         let worker = watch.0.clone();
@@ -224,7 +234,7 @@ mod tests {
     fn initial_scan_is_quiet_and_copy_never_overwrites() -> std::io::Result<()> {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../target")
-            .join(format!("iphone-shelf-{}", std::process::id()));
+            .join(format!("phone_folder-shelf-{}", std::process::id()));
         fs::create_dir(&dir)?;
         let shared = dir.join("shared");
         fs::create_dir(&shared)?;

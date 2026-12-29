@@ -118,8 +118,9 @@ pub(crate) fn pc_name() -> String {
 /// last). Falls back to the address Windows would use for the internet.
 fn lan_ipv4() -> Option<Ipv4Addr> {
     let mut best: Option<(i32, Ipv4Addr)> = None;
-    for (if_type, gateway, ip) in adapter_ipv4s() {
-        let score = rank(if_type, gateway, ip);
+    for adapter in adapter_ipv4s() {
+        let ip = adapter.ip;
+        let score = rank(adapter.if_type, adapter.gateway, ip);
         if score > 0 && best.is_none_or(|(s, _)| score > s) {
             best = Some((score, ip));
         }
@@ -151,8 +152,15 @@ fn rank(if_type: u32, gateway: bool, ip: Ipv4Addr) -> i32 {
     s.max(1)
 }
 
-/// (IfType, has a gateway, address) for every IPv4 address of every adapter that is up.
-fn adapter_ipv4s() -> Vec<(u32, bool, Ipv4Addr)> {
+pub(super) struct AdapterV4 {
+    pub if_type: u32,
+    pub gateway: bool,
+    pub ip: Ipv4Addr,
+    pub luid: windows::Win32::NetworkManagement::Ndis::NET_LUID_LH,
+    pub metric: u32,
+}
+/// Every IPv4 address of every adapter that is up.
+pub(super) fn adapter_ipv4s() -> Vec<AdapterV4> {
     let flags = GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
     let mut size: u32 = 16 * 1024;
     for _ in 0..4 {
@@ -180,7 +188,7 @@ fn adapter_ipv4s() -> Vec<(u32, bool, Ipv4Addr)> {
                     if !sa.is_null() && unsafe { (*sa).sa_family } == AF_INET {
                         let sin = unsafe { &*(sa as *const SOCKADDR_IN) };
                         let raw = unsafe { sin.sin_addr.S_un.S_addr };
-                        out.push((a.IfType, gateway, Ipv4Addr::from(u32::from_be(raw))));
+                        out.push(AdapterV4 { if_type: a.IfType, gateway, ip: Ipv4Addr::from(u32::from_be(raw)), luid: a.Luid, metric: a.Ipv4Metric });
                     }
                     u = ua.Next as *const _;
                 }

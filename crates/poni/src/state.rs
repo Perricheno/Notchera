@@ -639,7 +639,7 @@ pub struct AppState {
     /// Phone drop, while it's open.
     pub phone: Option<PhoneDrop>,
     #[cfg(windows)]
-    pub iphone: crate::services::iphone::Model,
+    pub phone_folder: crate::services::phone_folder::Model,
     /// A notice that came while a full-screen app hid the island, and when.
     pub held: Option<(Notice, f64)>,
     /// Where each add-on stands, by id (every one in `poni_core::addons::ALL`).
@@ -737,7 +737,7 @@ impl AppState {
             drag_hover: false,
             phone: None,
             #[cfg(windows)]
-            iphone: Default::default(),
+            phone_folder: Default::default(),
             held: None,
             addons: BTreeMap::new(),
             update: UpdateView::default(),

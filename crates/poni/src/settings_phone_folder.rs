@@ -1,7 +1,7 @@
 //! Settings for a Windows share. Editing is only possible while it is off.
 use super::*;
-use crate::services::iphone::Action;
-use poni_core::iphone::PRIVATE;
+use crate::services::phone_folder::Action;
+use poni_core::phone_folder::PRIVATE;
 
 pub(super) const HEIGHT: f32 = 466.0;
 
@@ -29,7 +29,7 @@ fn line(ui: &mut Ui, r: Rect, label: &str, value: &str, space: f32) {
 
 pub(super) fn draw(ui: &mut Ui, st: &mut AppState, r: Rect, view: Rect, sf: &Surfaces) {
     let accent = st.accent;
-    let m = &mut st.iphone;
+    let m = &mut st.phone_folder;
     let mut action = None;
     if !m.visible {
         m.visible = true;
@@ -66,13 +66,13 @@ pub(super) fn draw(ui: &mut Ui, st: &mut AppState, r: Rect, view: Rect, sf: &Sur
         &TextStyle::footnote().color(palette::TEXT_DIM),
     );
     if m.recovery {
-        if button(ui, view, title, "Clean up", "iphone.cleanup", Icon::Reset) && !m.busy {
+        if button(ui, view, title, "Clean up", "phone_folder.cleanup", Icon::Reset) && !m.busy {
             action = Some(Action::Remove)
         }
     } else {
         let sw = Rect::new(title.right() - SWITCH_W, title.center().y - SWITCH_H / 2., SWITCH_W, SWITCH_H);
         draw_switch_at(ui.c, sw, if configured { 1. } else { 0. }, accent);
-        if !m.busy && visible(title, view).is_some_and(|hit| ui.button(wid("iphone.toggle"), hit).clicked) {
+        if !m.busy && visible(title, view).is_some_and(|hit| ui.button(wid("phone_folder.toggle"), hit).clicked) {
             action = Some(if configured { Action::Remove } else { Action::Enable });
         }
     }
@@ -88,7 +88,17 @@ pub(super) fn draw(ui: &mut Ui, st: &mut AppState, r: Rect, view: Rect, sf: &Sur
     };
     let reset = editable && !path.ends_with(r"\Notchera");
     line(ui, folder, "Folder", path, if reset { 200. } else { 108. });
-    if !m.busy && !m.recovery && button(ui, view, folder, if editable { "Choose" } else { "Open" }, "iphone.pick", Icon::Folder) {
+    if !m.busy
+        && !m.recovery
+        && button(
+            ui,
+            view,
+            folder,
+            if editable { "Choose" } else { "Open" },
+            "phone_folder.pick",
+            Icon::Folder,
+        )
+    {
         if editable {
             action = Some(Action::Pick)
         } else {
@@ -98,7 +108,7 @@ pub(super) fn draw(ui: &mut Ui, st: &mut AppState, r: Rect, view: Rect, sf: &Sur
     if reset {
         let mut left = folder;
         left.w -= ui.pill_width("Choose", true, true) + PILL_GAP;
-        if button(ui, view, left, "Default", "iphone.default", Icon::Reset) {
+        if button(ui, view, left, "Default", "phone_folder.default", Icon::Reset) {
             action = Some(Action::Default)
         }
     }
@@ -110,7 +120,7 @@ pub(super) fn draw(ui: &mut Ui, st: &mut AppState, r: Rect, view: Rect, sf: &Sur
             view,
             access,
             if m.folder.write { "Read only" } else { "Allow writes" },
-            "iphone.access",
+            "phone_folder.access",
             Icon::Folder,
         )
     {
@@ -131,7 +141,7 @@ pub(super) fn draw(ui: &mut Ui, st: &mut AppState, r: Rect, view: Rect, sf: &Sur
             view,
             encryption,
             if m.folder.unencrypted { "Require" } else { "Make optional" },
-            "iphone.encrypt",
+            "phone_folder.encrypt",
             Icon::Reset,
         )
     {
@@ -148,7 +158,7 @@ pub(super) fn draw(ui: &mut Ui, st: &mut AppState, r: Rect, view: Rect, sf: &Sur
         if online { &m.address } else { "Available when sharing is on" },
         100.,
     );
-    if !m.busy && button(ui, view, account(0), "Refresh", "iphone.refresh", Icon::Reset) {
+    if !m.busy && button(ui, view, account(0), "Refresh", "phone_folder.refresh", Icon::Reset) {
         action = Some(Action::Refresh)
     }
     line(ui, account(1), "User name", if online { &m.user } else { "—" }, 0.);
@@ -166,12 +176,19 @@ pub(super) fn draw(ui: &mut Ui, st: &mut AppState, r: Rect, view: Rect, sf: &Sur
         174.,
     );
     if online {
-        if button(ui, view, pass, "Copy", "iphone.copy", Icon::Copy) {
+        if button(ui, view, pass, "Copy", "phone_folder.copy", Icon::Copy) {
             action = Some(Action::Copy)
         }
         let mut left = pass;
         left.w -= ui.pill_width("Copy", true, true) + PILL_GAP;
-        if button(ui, view, left, if reveal.is_some() { "Hide" } else { "Show" }, "iphone.show", Icon::Eye) {
+        if button(
+            ui,
+            view,
+            left,
+            if reveal.is_some() { "Hide" } else { "Show" },
+            "phone_folder.show",
+            Icon::Eye,
+        ) {
             action = Some(Action::Show)
         }
     }
@@ -185,7 +202,9 @@ pub(super) fn draw(ui: &mut Ui, st: &mut AppState, r: Rect, view: Rect, sf: &Sur
         } else {
             "Choose a subfolder of Documents, Downloads, Desktop, Pictures, Music or Videos."
         },
-        if m.folder.unencrypted {
+        if !m.busy && (m.address.is_empty() || m.message == PRIVATE) {
+            "For home Wi-Fi, go to Settings → Network & internet → Wi-Fi → your network → Private."
+        } else if m.folder.unencrypted {
             "Optional encryption allows unencrypted transfers. Use only on trusted networks."
         } else {
             "Encryption requires SMB 3 support on your iPhone."
@@ -200,13 +219,13 @@ pub(super) fn draw(ui: &mut Ui, st: &mut AppState, r: Rect, view: Rect, sf: &Sur
         ui.c.text(text, Rect::new(r.x + 2., r.y + 340. + i as f32 * 20., r.w - 4., 20.), &style);
     }
     if let Some(a) = action {
-        st.cmd(Command::Iphone(a))
+        st.cmd(Command::PhoneFolder(a))
     }
 }
 
 /// Exercise the real Settings view without a window, network or service.
 #[test]
-fn iphone_folder_scenes() {
+fn phone_folder_scenes() {
     use windows::Win32::Foundation::{HWND, RECT};
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
     let init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
@@ -225,20 +244,20 @@ fn iphone_folder_scenes() {
         right: 880,
         bottom: 620,
     };
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/iphone-settings");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/phone_folder-settings");
     std::fs::create_dir_all(&dir).unwrap();
     gfx.set_surface(full.right, full.bottom).unwrap();
     for (light, name) in [(false, "on"), (true, "public")] {
-        let mut view = View::new(Section::Iphone);
-        st.iphone = crate::services::iphone::Model::scene(light);
+        let mut view = View::new(Section::PhoneFolder);
+        st.phone_folder = crate::services::phone_folder::Model::scene(light);
         gfx.set_look(poni_core::look::glass(light));
         gfx.request_capture(full);
         view.draw(&mut gfx.begin(full).unwrap(), &mut st, 1., frame, light);
         gfx.end().unwrap();
         let px = gfx.take_capture();
         assert_eq!(px.len(), 880 * 620 * 4);
-        assert_eq!(view.hit_rect(wid("iphone.copy")).is_some(), !light);
-        assert!(view.hit_rect(wid("iphone.toggle")).is_some());
+        assert_eq!(view.hit_rect(wid("phone_folder.copy")).is_some(), !light);
+        assert!(view.hit_rect(wid("phone_folder.toggle")).is_some());
         assert!(st.cmds.is_empty());
         crate::png::save_pbgra(dir.join(format!("{name}.png")), 880, 620, &px).unwrap();
     }

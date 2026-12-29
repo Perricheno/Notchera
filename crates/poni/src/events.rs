@@ -117,7 +117,7 @@ pub enum LyricsResult {
 }
 
 pub enum AppEvent {
-    Iphone(crate::services::iphone::Event),
+    PhoneFolder(crate::services::phone_folder::Event),
     /// The current media session changed (None = nothing playing / no session).
     Media(Option<MediaSession>),
     /// Only the timeline/playback state of the current track changed.

@@ -2,6 +2,39 @@
 //! cancelled removal, interrupted helper or failed rollback must leave a
 //! route back to Off, including after a restart.
 use serde::{Deserialize, Serialize};
+use std::net::Ipv4Addr;
+
+/// The exact LAN identity checked again before activation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Endpoint {
+    pub index: u32,
+    pub ip: Ipv4Addr,
+}
+
+impl Endpoint {
+    pub fn address(self) -> String {
+        format!("smb://{}/Notchera", self.ip)
+    }
+}
+
+pub struct Adapter {
+    pub endpoint: Endpoint,
+    pub physical: bool,
+    pub private: bool,
+    pub gateway: bool,
+    pub metric: u32,
+}
+
+/// Choose the primary physical LAN before checking its trust level. A
+/// lower-metric tunnel, or a secondary Private network, cannot lend its
+/// category to a Public home connection.
+pub fn select_lan(adapters: &[Adapter]) -> Option<Endpoint> {
+    let lan = adapters
+        .iter()
+        .filter(|a| a.physical && a.endpoint.index != 0 && a.endpoint.ip.is_private())
+        .min_by_key(|a| (!a.gateway, a.metric, a.endpoint.index, a.endpoint.ip))?;
+    lan.private.then_some(lan.endpoint)
+}
 
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -78,7 +111,7 @@ pub enum State {
 }
 
 pub const RECOVER: &str = "Setup interrupted. Choose Clean up to remove any remaining changes.";
-pub const PRIVATE: &str = "Off on Public or unknown networks. Connect to a Private network.";
+pub const PRIVATE: &str = "Off on Public or unknown networks. Use Private Wi-Fi or Ethernet.";
 
 pub fn change(admin: &impl Admin, journal: &impl Journal, id: &str, op: Operation, private: bool) -> (State, &'static str) {
     let enabling = op == Operation::Enable;
@@ -115,6 +148,49 @@ pub fn change(admin: &impl Admin, journal: &impl Journal, id: &str, op: Operatio
 #[cfg(test)]
 mod tests {
     use super::*;
+    const HOME: Endpoint = Endpoint {
+        index: 12,
+        ip: Ipv4Addr::new(192, 168, 1, 20),
+    };
+    fn networks(home: bool, vpn: bool) -> [Adapter; 2] {
+        [
+            Adapter {
+                endpoint: Endpoint {
+                    index: 3,
+                    ip: Ipv4Addr::new(10, 1, 0, 8),
+                },
+                physical: false,
+                private: vpn,
+                gateway: true,
+                metric: 1,
+            },
+            Adapter {
+                endpoint: HOME,
+                physical: true,
+                private: home,
+                gateway: true,
+                metric: 20,
+            },
+        ]
+    }
+    #[test]
+    fn home_private_vpn_public() {
+        assert_eq!(select_lan(&networks(true, false)), Some(HOME));
+        assert_eq!(select_lan(&networks(true, true)), Some(HOME));
+    }
+    #[test]
+    fn home_public_vpn_private() {
+        assert_eq!(select_lan(&networks(false, true)), None);
+    }
+    #[test]
+    fn both_public() {
+        assert_eq!(select_lan(&networks(false, false)), None);
+    }
+    #[test]
+    fn no_network() {
+        assert_eq!(select_lan(&[]), None);
+        assert_eq!(select_lan(&networks(true, true)[..1]), None);
+    }
     use std::cell::{Cell, RefCell};
 
     #[test]

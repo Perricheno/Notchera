@@ -21,7 +21,7 @@ pub mod glass;
 pub mod hdr;
 pub mod health;
 pub mod hijri;
-pub mod iphone;
+pub mod phone_folder;
 pub mod look;
 pub mod lrc;
 pub mod lrclib;

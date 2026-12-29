@@ -1,6 +1,8 @@
 //! The UI never owns a password unless the user clicked Show. A single
 //! request at a time, and only one sleeping notification worker while on.
 mod admin;
+mod launch;
+pub use launch::{helper, HELPER};
 mod watch;
 
 use crate::commands::Command;
@@ -9,7 +11,7 @@ use crate::icons::Icon;
 use crate::state::AppState;
 use admin::Receipt;
 use poni_core::geom::palette;
-use poni_core::iphone::{allowed, change, Folder, Operation, State, PRIVATE, RECOVER};
+use poni_core::phone_folder::{allowed, change, Folder, Operation, State, PRIVATE, RECOVER};
 use std::path::{Path, PathBuf};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
 use windows::Win32::UI::Shell::FOLDERID_Profile;
@@ -87,7 +89,7 @@ pub enum Event {
     Failed(u64),
 }
 fn send(sink: &EventSink, event: Event) {
-    sink.send(AppEvent::Iphone(event))
+    sink.send(AppEvent::PhoneFolder(event))
 }
 
 impl Service {
@@ -104,9 +106,9 @@ impl Service {
         self.away = away;
         if away {
             self.stop();
-            st.iphone.choosing = false;
-            st.iphone.revealed = None;
-        } else if st.iphone.configured() || st.iphone.visible {
+            st.phone_folder.choosing = false;
+            st.phone_folder.revealed = None;
+        } else if st.phone_folder.configured() || st.phone_folder.visible {
             self.run(st, sink, Action::Refresh)
         }
     }
@@ -115,16 +117,16 @@ impl Service {
         self.watch = None;
     }
     fn listen(&mut self, st: &mut AppState, sink: &EventSink) {
-        if self.watch.is_some() || self.away || !st.iphone.configured() || st.iphone.recovery {
+        if self.watch.is_some() || self.away || !st.phone_folder.configured() || st.phone_folder.recovery {
             return;
         }
-        self.watch = watch::Watch::start(st.iphone.folder.path.clone(), self.generation, self.snapshot.clone(), sink.clone());
+        self.watch = watch::Watch::start(st.phone_folder.folder.path.clone(), self.generation, self.snapshot.clone(), sink.clone());
         if self.watch.is_none() {
-            st.iphone.message = "Shelf notifications are unavailable."
+            st.phone_folder.message = "Shelf notifications are unavailable."
         }
     }
     pub fn run(&mut self, st: &mut AppState, sink: &EventSink, action: Action) {
-        let m = &mut st.iphone;
+        let m = &mut st.phone_folder;
         if m.busy {
             if action == Action::Refresh {
                 self.refresh = true
@@ -152,7 +154,7 @@ impl Service {
         let folder = m.folder.clone();
         let target = sink.clone();
         if std::thread::Builder::new()
-            .name("iphone-action".into())
+            .name("phone_folder-action".into())
             .spawn(move || {
                 let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
                 let result = perform(&action, folder, target.hwnd());
@@ -170,7 +172,7 @@ impl Service {
     }
 
     pub fn event(&mut self, st: &mut AppState, sink: &EventSink, event: Event) {
-        let m = &mut st.iphone;
+        let m = &mut st.phone_folder;
         match event {
             Event::Result(action, result) => {
                 m.busy = false;
@@ -230,8 +232,9 @@ fn perform(action: &Action, mut folder: Folder, hwnd: SendHwnd) -> Result<Model,
     if folder.path.is_empty() || *action == Action::Default {
         folder.path = default.to_string_lossy().into_owned()
     }
+    let lan = watch::lan().ok().flatten();
     let mut m = Model {
-        address: watch::address(),
+        address: lan.map(|l| l.address()).unwrap_or_default(),
         folder,
         ..Default::default()
     };
@@ -289,7 +292,7 @@ fn perform(action: &Action, mut folder: Folder, hwnd: SendHwnd) -> Result<Model,
         } else {
             Operation::Remove
         };
-        let (state, message) = change(&admin::Windows(hwnd), &receipt, &receipt.id, op, !m.address.is_empty());
+        let (state, message) = change(&admin::Windows(hwnd, lan), &receipt, &receipt.id, op, lan.is_some());
         m.message = message;
         m.address = watch::address();
         if state == State::Off {
