@@ -453,6 +453,35 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_that_changed_shows_only_its_new_limits() {
+        // A paid plan's week, then the free plan's one limit, 30 days long.
+        let line = |at: &str, plan: &str, used: f64, minutes: u32, resets: i64| {
+            format!(
+                "{{\"timestamp\":\"{at}\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\",\"info\":null,\"rate_limits\":{{\"limit_id\":\"codex\",\"primary\":{{\"used_percent\":{used:.1},\"window_minutes\":{minutes},\"resets_at\":{resets}}},\"secondary\":null,\"plan_type\":\"{plan}\"}}}}}}\n"
+            )
+        };
+        let (paid_at, free_at) = ("2026-10-27T01:00:00Z", "2026-10-27T03:36:00Z");
+        let now = parse_time("2026-10-27T04:00:00Z").unwrap();
+        let paid = line(paid_at, "prolite", 61.0, 10_080, now + 86_400);
+        let free = line(free_at, "free", 3.0, 43_200, now + 29 * 86_400);
+        let month = vec![(WindowKind::Monthly, "Monthly", 3, Some(now + 29 * 86_400), Some(43_200 * 60))];
+        // In one session's log, and in two of which the older is listed first.
+        for logs in [vec![format!("{paid}{free}")], vec![paid.clone(), free.clone()], vec![free.clone(), paid.clone()]] {
+            let logs: Vec<&str> = logs.iter().map(String::as_str).collect();
+            let s = refresh(None, &logs, Reach::Local, now, None).unwrap();
+            assert_eq!((s.plan.as_deref(), bars(&s)), (Some("Free"), month.clone()));
+        }
+        // The server's answer after the change stays over the log from before
+        // it, whole; a log line newer than the answer takes its place, whole.
+        let old = refresh(None, &[&paid], Reach::Local, now, None).unwrap();
+        assert_eq!(bars(&old).iter().map(|b| b.1).collect::<Vec<_>>(), ["Weekly"]);
+        let new = refresh(None, &[&free], Reach::Local, now, None).unwrap();
+        let answer = |s: &Snapshot| Snapshot { source: Source::Online, ..s.clone() };
+        assert!(!crate::pace::replaces(Some(&answer(&new)), &old));
+        assert!(crate::pace::replaces(Some(&answer(&old)), &new));
+    }
+
+    #[test]
     fn older_codex_logs_count_resets_from_the_line() {
         let s = refresh(None, &[LOG_OLD], Reach::Local, LOG_OLD_AT + 60, None).unwrap();
         assert_eq!(bars(&s), vec![(WindowKind::Session, "5-hour", 80, Some(LOG_OLD_AT + 3_600), Some(18_000)), (WindowKind::Weekly, "Weekly", 55, Some(LOG_OLD_AT + 400_000), Some(604_800))]);

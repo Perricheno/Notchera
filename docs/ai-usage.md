@@ -12,13 +12,30 @@
 - **A refresh makes at most 4 requests** to one service, and runs at most 2 programs (only [Antigravity](#antigravity) runs one).
 - **A program is never run for the notices.** Starting one costs far more than a request, so Antigravity's numbers are read only while the tab is open, at most every 15 minutes, and when you press **Refresh**. With the tab closed, the notices use the last numbers.
 
+- **Claude Code's and Codex's logs** are counted on a thread of their own, for [what you used](#what-you-used): as the tab opens, then every 15 seconds while it is on screen, and once a day with the notices on. After the first look, only what the logs gained is read.
+
 ## What every reader keeps to
 
 - **Read only.** It never writes another app's files and never renews another app's sign-in: a renewal can sign you out of that app. When a sign-in has run out, the card keeps the last numbers it had and asks you to open that app once.
 - **A sign-in goes only to its own service's server.** Never to anyone else, and never into the log, an error message or the numbers kept for the card.
 - **It asks as Notchera.** Every request carries the User-Agent `Notchera/<version> (+https://github.com/Perricheno/Notchera)`, never one that pretends to be the service's own app. A service that answers only its own app shows as refused; Notchera doesn't work around it. (Google's server answers Antigravity's limits only to Antigravity itself, so [Antigravity](#antigravity) is read by asking its own command line instead.)
 - **Unknown is not zero.** A number the service doesn't give stays off the card.
-- **Your usage stays with you.** The numbers come from each service to your computer and stay in Notchera's memory.
+- **Your usage stays with you.** The numbers come from each service to your computer and stay in Notchera's memory; what it counts from Claude Code's and Codex's logs is kept in one file on your computer ([below](#what-you-used)).
+
+## What you used
+
+Claude Code and Codex get the first two cards: the plan's limits, with a switch between the ones the plan has now (named by their length: **5-hour**, **Weekly**, **Monthly**), and what you used on this computer today. The star chooses which comes first; with only one of them here, its card takes the whole width. The map under them shows every day you used either, brighter for more fresh tokens; point at a day or tap it for its date and tokens.
+
+- **Fresh tokens** are the input, the cache writes and the output. **Processed** adds the context read again from the cache, which is most of the traffic and costs little.
+- **Input** never includes cached tokens, for either tool. Codex's reasoning is part of its output.
+- **Sessions** are the ones with an answer that day; a subagent belongs to the session that started it. Days are your computer's local days.
+- **The API estimate** is what the same answers would cost at the providers' list prices, cache prices included. It is not what you pay. The prices are a table in `crates/studio-usage/src/prices.rs`, read on 29 December 2026 from [Anthropic's](https://platform.claude.com/docs/en/about-claude/pricing) and [OpenAI's](https://developers.openai.com/api/docs/pricing) pages; they don't update by themselves. A model that isn't in the table counts its tokens but no money, and the estimate then says it is partial. Fees for web searches are left out.
+
+**Read:** every `.jsonl` file under `~/.claude/projects` (subagents' included) and under `~/.codex/sessions` and `~/.codex/archived_sessions`, and the same folders under `CLAUDE_CONFIG_DIR` and `CODEX_HOME` when those are set. Only use on this computer is there: not claude.ai, not ChatGPT, not another computer.
+
+**What it takes from them:** these files hold your whole conversations. Notchera takes only the type of a line, its time, ids, model, folder and token counts, and skips the text. Each answer counts once, by its id, though the logs repeat it over several lines and in resumed or forked sessions.
+
+**What it keeps:** `usage-days.json`, in `%APPDATA%\Notchera\` on Windows and `~/Library/Application Support/Notchera/` on a Mac: totals by day, the last model and the name of the last project's folder (never your home folder's), and one-way hashes of ids and file paths with how far each file was read. So old days stay after the tools delete their logs. Delete the file to start over from the logs that are still there. Nothing of it is sent anywhere.
 
 ## The services
 
@@ -41,10 +58,10 @@ With the tab closed and notices on, every server is asked at most every 10 minut
 
 ### Codex
 
-- **Reads:** Codex's sign-in, `~/.codex/auth.json` (its ChatGPT access token, account id, and the email and plan inside its id token), and the last 128 KB of the four newest session logs in `~/.codex/sessions/`, for the latest limits Codex itself wrote there. Those logs hold your Codex sessions too: only the limit lines are used, and nothing else in them is kept or sent. With `CODEX_HOME` set, both are read under it.
+- **Reads:** Codex's sign-in, `~/.codex/auth.json` (its ChatGPT access token, account id, and the email and plan inside its id token), and the last 128 KB of the four newest session logs in `~/.codex/sessions/`, for the latest limits Codex itself wrote there. Those logs hold your Codex sessions too: only the limit lines are used here, and the token counts for [what you used](#what-you-used). With `CODEX_HOME` set, both are read under it.
 - **Asks:** `GET https://chatgpt.com/backend-api/wham/usage`, with the access token and the ChatGPT account id, as Codex does. One request a refresh. Codex's `chatgpt_base_url` setting isn't followed: the token only ever goes to chatgpt.com.
 - **How often:** the logs every minute while the tab is open, chatgpt.com at most every 2 minutes.
-- **The card:** the plan (Free, Plus, Pro, Team, Business, Enterprise and the rest), the account's email (masked), **5-hour** and **Weekly** with when each resets, and credits left on plans that have them. Offline, or once its sign-in has run out, it shows the numbers from the logs, with how old they are.
+- **The card:** the plan (Free, Plus, Pro, Team, Business, Enterprise and the rest), the account's email (masked), the limits the plan has (**5-hour** and **Weekly**, or one **Monthly** on the free plan) with when each resets, and credits left on plans that have them. Offline, or once its sign-in has run out, it shows the numbers from the logs, with how old they are.
 - **Typed key:** none.
 - **Not shown:** a Codex signed in with an API key, a personal access token or Amazon Bedrock (paid per use, no plan limits). Codex inside WSL isn't seen unless Windows' `CODEX_HOME` points at it (`\\wsl.localhost\<distro>\home\<you>\.codex`).
 
@@ -57,7 +74,7 @@ With the tab closed and notices on, every server is asked at most every 10 minut
 - **How often:** at most every 2 minutes while the tab is open. There is nothing to read offline.
 - **The card:** the plan (Pro, Max 5x, Ultra 10x, Team, Enterprise), the account's email (masked), **5-hour** and **Weekly** with when each resets, a weekly bar for each model your plan limits on its own (**Weekly · Opus**, **Weekly · Sonnet** and the like), extra usage this month against its cap when you've turned it on, and a credit balance for Claude's cloud sessions when Anthropic has given you one.
 - **Typed key:** none.
-- **Not read:** Claude Code's logs (they carry no running total), and a sign-in kept in Windows' Credential Manager, which newer Claude Code versions can use instead of the file: such a computer reads as signed out for now.
+- **Not read:** a sign-in kept in Windows' Credential Manager, which newer Claude Code versions can use instead of the file: such a computer reads as signed out for now.
 
 ### OpenCode Go
 
@@ -152,6 +169,7 @@ Google's Antigravity CLI (`agy`), which took over from Gemini CLI. Mac only for 
 - **Hide** a service with its switch under **Services**, and it is no longer read.
 - **Remove** a key you typed and its sealed copy is deleted. To make the key useless everywhere, delete it on the service's own site too.
 - **Switch off Tell me before I run out** and nothing is read while the tab is closed.
+- **Delete `usage-days.json`** and the counted days are gone.
 - **Signing out** of a service in its own app works too: Notchera then has no sign-in to send.
 
 ## Where this comes from

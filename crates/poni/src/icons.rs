@@ -56,6 +56,8 @@ pub enum Icon {
     Undo,
     Reset,
     Sliders,
+    Star,
+    StarFill,
     Open,
     Phone,
     Eye,
@@ -184,6 +186,7 @@ const fn f(d: &'static str) -> Part {
 }
 
 include!("icon_paths.rs");
+const STAR: &str = "M12 3.2L14.47 9.3L21.04 9.76L15.99 14L17.58 20.39L12 16.9L6.42 20.39L8.01 14L2.96 9.76L9.53 9.3Z";
 
 /// Builds a `&'static [Part]` (const-promoted so it can be returned).
 macro_rules! p {
@@ -246,6 +249,8 @@ pub fn parts(icon: Icon) -> &'static [Part] {
         Undo => p![f(PH_UNDO)],
         Reset => p![f(PH_RESET)],
         Sliders => p![f(PH_SLIDERS)],
+        Star => p![line(STAR)],
+        StarFill => p![f(STAR), line(STAR)],
         Open => p![f(PH_OPEN)],
         Phone => p![f(PH_PHONE)],
         Eye => p![f(PH_EYE)],
@@ -385,7 +390,7 @@ mod tests {
         Icon::Close, Icon::Clipboard, Icon::Copy, Icon::Search, Icon::Calendar, Icon::Clock, Icon::Cpu, Icon::Memory, Icon::Disk,
         Icon::Battery, Icon::Bolt, Icon::Bluetooth, Icon::Headphones, Icon::Volume, Icon::VolumeLow, Icon::VolumeMute,
         Icon::Pin, Icon::PinFill, Icon::Folder, Icon::File, Icon::Trash, Icon::Undo, Icon::Reset,
-        Icon::Sliders, Icon::Open, Icon::Phone, Icon::Eye, 
+        Icon::Sliders, Icon::Star, Icon::StarFill, Icon::Open, Icon::Phone, Icon::Eye, 
         Icon::Unlink, Icon::Gear,
         Icon::Gauge, Icon::App, Icon::Windows, Icon::Addons, Icon::Moon, Icon::Stop, Icon::Script, Icon::Record, Icon::Download,
         

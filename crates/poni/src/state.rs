@@ -508,6 +508,9 @@ pub struct UsageState {
     pub keys: BTreeSet<&'static str>,
     /// A refresh is under way.
     pub refreshing: bool,
+    /// What Claude Code and Codex used on this computer, by day; a tool is
+    /// missing until its logs were read once.
+    pub used: BTreeMap<ProviderId, studio_usage::logs::Used>,
     /// Heads-up notices waiting for the island, one per service, most
     /// urgent first, each with when it came (mono seconds):
     /// [`AppState::hold_usage_alerts`].
@@ -551,6 +554,9 @@ impl UsageState {
             }
             UsageEvent::Keys(keys) => self.keys = keys,
             UsageEvent::Refreshing(on) => self.refreshing = on,
+            UsageEvent::Used(id, used) => {
+                self.used.insert(id, used);
+            }
             UsageEvent::Alerts(_) => {}
         }
     }

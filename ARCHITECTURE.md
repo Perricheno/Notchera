@@ -12,7 +12,7 @@ the `PONI_` prefix. The binary is `notchera.exe`.
 | Crate | What |
 |---|---|
 | `crates/poni-core` | Pure logic and models: geometry and colour, springs, lyrics parsing, romaji, Pomodoro, tasks, shelf, screen time, settings, the JSON store, the phone drop web server, add-ons with their sizes and SHA-256, the sun and moon, the weather and its provider. No OS calls beyond `std` file and socket I/O, so its tests run on any system. |
-| `crates/studio-usage` | The AI usage readers, one per service behind one contract. Pure. |
+| `crates/studio-usage` | The AI usage readers, one per service behind one contract, and the counting of Claude Code's and Codex's logs with the dated API prices. |
 | `crates/studio-diorama` | The Diorama theme's pixel-art picture. Pure, no dependencies. |
 | `crates/poni` | The app: Win32, Direct2D and WinRT through the `windows` crate. A Mac port lives in `src/mac/`; releases are Windows only. |
 

@@ -25,19 +25,24 @@
 //! worker. The page is as tall as the System page and scrolls inside, so
 //! the window never grows for it, and nothing on it moves by itself.
 
+#[path = "usage_detail.rs"]
+mod detail;
+
 use crate::commands::{Command, UsageCmd};
 use crate::gfx::{TextStyle, Weight};
 use crate::icons::Icon;
 use crate::pages::PageKind;
 use crate::state::{AppState, Reading};
 use crate::ui::{wid, wid_n, CursorKind, Input, KeyInput, PillStyle, Ui, WidgetId, PILL_GAP, PILL_SMALL};
-use poni_core::datetime::{civil_from_days, fmt_clock, fmt_date_short, LocalDateTime, MONTH_SHORT, WEEKDAY_SHORT};
+use poni_core::datetime::{civil_from_days, fmt_clock, fmt_date_short, weekday_from_days, LocalDateTime, MONTH_SHORT, WEEKDAY_SHORT};
 use poni_core::geom::{palette, Color, Point, Rect};
 use studio_usage::{self as usage, DayUse, KeyAsk, Money, ProviderId, Snapshot, Source, Spend, Trouble, Window};
 
-/// The System page's height: the window never grows for this page, and the
-/// cards scroll inside it.
+/// The System page's height, and the one with Claude Code's or Codex's use,
+/// which the window (as tall as the Terminal page) has room for; a Mac's, with
+/// no Terminal page, hasn't. The rest scrolls inside.
 const HEIGHT: f32 = 256.0;
+const TALL: f32 = if cfg!(windows) { 344.0 } else { HEIGHT };
 /// The row above the cards, and where the cards (or the Services list) start.
 const TOP_H: f32 = 28.0;
 const BODY_Y: f32 = 36.0;
@@ -85,8 +90,12 @@ const KEY_MAX: usize = 256;
 const STALE_S: f64 = 1.0;
 const CHECKING: &str = "Checking…";
 
-pub fn height(_st: &AppState) -> f32 {
-    HEIGHT
+pub fn height(st: &AppState) -> f32 {
+    if detail::tools(st).is_empty() {
+        HEIGHT
+    } else {
+        TALL
+    }
 }
 
 /// The AI tab's own state between frames (`st.ui.usage`).
@@ -114,6 +123,12 @@ pub struct UsageUi {
     /// Still pictures (the self-test, the Mac renders): every glide is at
     /// its end.
     still: bool,
+    /// Windows' animations are off: no glides, no fades.
+    pub calm: bool,
+    /// The limit chosen on a tool's switch, by its name (none: the first).
+    limit: Vec<(ProviderId, String)>,
+    /// The day tapped on the map, in days since 1970.
+    day: Option<i32>,
 }
 
 /// Never shows the key being typed: the page state can end up printed.
@@ -143,7 +158,8 @@ impl UsageUi {
         self.services = services;
         self.scroll = 0.0;
         self.shown_scroll = 0.0;
-        self.swap = if self.still { 0.0 } else { 1.0 };
+        self.swap = if self.still || self.calm { 0.0 } else { 1.0 };
+        self.day = None;
         if !services {
             self.close_key();
         }
@@ -157,8 +173,20 @@ impl UsageUi {
 }
 
 pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
+    if !ui.preview {
+        return page(ui, st, area);
+    }
+    // Beside the page on screen, mid-swipe: only a picture. It changes
+    // nothing, and nothing on it moves.
+    let kept = st.ui.usage.clone();
+    st.ui.usage.calm = true;
+    page(ui, st, area);
+    st.ui.usage = kept;
+}
+
+fn page(ui: &mut Ui, st: &mut AppState, area: Rect) {
     // A fixed layout height: the island's spring may still be opening.
-    let area = Rect::new(area.x, area.y, area.w, HEIGHT);
+    let area = Rect::new(area.x, area.y, area.w, height(st));
     let now = ui.now;
     let s = &mut st.ui.usage;
     // Opened again after a while (the island closed, or another tab showed):
@@ -170,7 +198,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     }
     // After an idle gap (the frame clock was parked) step as if one frame
     // passed; still pictures jump to the end.
-    let dt = if s.still {
+    let dt = if s.still || s.calm {
         1.0
     } else if now > s.drawn {
         (now - s.drawn).min(1.0 / 30.0) as f32
@@ -242,7 +270,7 @@ fn top(ui: &mut Ui, st: &mut AppState, r: Rect) {
 // ---------------------------------------------------------------- what shows
 
 /// The service has a card: not hidden, and added by the person, or found on
-/// this computer or by its key.
+/// this computer, by its key or by what it used here lately.
 pub fn shown(st: &AppState, id: ProviderId) -> bool {
     let u = &st.settings.usage;
     let has = |list: &[String]| list.iter().any(|k| k == id.key());
@@ -253,9 +281,9 @@ pub fn shown(st: &AppState, id: ProviderId) -> bool {
         return true;
     }
     match st.usage.readings.get(&id) {
-        Some(r) => !matches!(r.trouble, Some(Trouble::NotFound | Trouble::NeedsKey)),
+        Some(r) => !matches!(r.trouble, Some(Trouble::NotFound | Trouble::NeedsKey)) || detail::used_lately(st, id),
         // A key just typed, before its first reading.
-        None => usage::provider(id).takes_key().is_some_and(|k| st.usage.keys.contains(k.secret)),
+        None => usage::provider(id).takes_key().is_some_and(|k| st.usage.keys.contains(k.secret)) || detail::used_lately(st, id),
     }
 }
 
@@ -469,11 +497,15 @@ fn trouble_line() -> TextStyle {
 // ---------------------------------------------------------------- the cards
 
 fn cards(ui: &mut Ui, st: &mut AppState, view: Rect, dt: f32, moving: &mut bool) {
-    let ids: Vec<ProviderId> = ProviderId::ALL.into_iter().filter(|id| shown(st, *id)).collect();
-    if ids.is_empty() {
+    // Claude Code and Codex with their use, then the other services' cards.
+    let tools = detail::tools(st);
+    let ids: Vec<ProviderId> = ProviderId::ALL.into_iter().filter(|id| shown(st, *id) && !tools.contains(id)).collect();
+    if ids.is_empty() && tools.is_empty() {
         empty(ui, st, view);
         return;
     }
+    let lead = (!tools.is_empty()).then(|| detail::Lead::new(ui, st, &tools, view.w));
+    let lead_h = lead.as_ref().map_or(0.0, |l| l.h + GAP);
     let cols = if view.w >= 3.0 * CARD_MIN_W + 2.0 * GAP + 60.0 {
         3
     } else if view.w >= 2.0 * CARD_MIN_W + GAP {
@@ -492,7 +524,7 @@ fn cards(ui: &mut Ui, st: &mut AppState, view: Rect, dt: f32, moving: &mut bool)
         })
         .collect();
     // Each card goes under the shortest column so far, in order.
-    let mut tops = vec![0.0f32; cols];
+    let mut tops = vec![lead_h; cols];
     let mut at = Vec::with_capacity(cards.len());
     for c in &cards {
         let col = (0..cols).min_by(|a, b| tops[*a].total_cmp(&tops[*b])).unwrap_or(0);
@@ -501,12 +533,15 @@ fn cards(ui: &mut Ui, st: &mut AppState, view: Rect, dt: f32, moving: &mut bool)
     }
     let content_h = tops.iter().copied().fold(0.0, f32::max) - GAP;
     let reveal = st.ui.usage.reveal.take();
-    let target = reveal.and_then(|id| cards.iter().position(|c| c.id == id)).map(|i| (at[i].1, cards[i].h));
+    let target = reveal.and_then(|id| lead.as_ref().and_then(|l| l.place(id)).or_else(|| cards.iter().position(|c| c.id == id).map(|i| (at[i].1, cards[i].h))));
     let scroll = scroll_to(ui, &mut st.ui.usage, view, content_h, target, dt, moving);
 
-    let pill_card = super::card::pill_card(st, Rect::new(view.x, view.y - BODY_Y, view.w, HEIGHT));
+    let pill_card = super::card::pill_card(st, Rect::new(view.x, view.y - BODY_Y, view.w, view.h + BODY_Y));
     let mut acts = Vec::new();
     ui.c.clip(view);
+    if let Some(l) = &lead {
+        l.draw(ui, st, view.x, view.y - scroll, view, pill_card, &mut acts);
+    }
     for (i, c) in cards.iter().enumerate() {
         let (col, y) = at[i];
         let r = Rect::new(view.x + col as f32 * (card_w + GAP), view.y + y - scroll, card_w, c.h);
@@ -1084,7 +1119,7 @@ fn scroll_to(ui: &mut Ui, s: &mut UsageUi, view: Rect, content_h: f32, target: O
         }
     }
     s.scroll = s.scroll.clamp(0.0, max);
-    s.shown_scroll = if s.still || ui.dragging_in(view) { s.scroll } else { glide(s.shown_scroll.clamp(0.0, max), s.scroll, dt, 0.25, moving) };
+    s.shown_scroll = if s.still || s.calm || ui.dragging_in(view) { s.scroll } else { glide(s.shown_scroll.clamp(0.0, max), s.scroll, dt, 0.25, moving) };
     s.shown_scroll
 }
 
@@ -1146,12 +1181,13 @@ fn group(n: u64) -> String {
     out
 }
 
-/// "1.2M", "820K", "950".
+/// "3.4B", "1.2M", "820K", "950".
 fn tokens(n: u64) -> String {
     match n {
         0..=999 => n.to_string(),
-        1_000..=999_999 => format!("{}K", (n + 500) / 1000),
-        _ => format!("{:.1}M", n as f64 / 1e6),
+        1_000..=999_499 => format!("{}K", (n + 500) / 1000),
+        999_500..=999_949_999 => format!("{:.1}M", n as f64 / 1e6),
+        _ => format!("{:.1}B", n as f64 / 1e9),
     }
 }
 
@@ -1254,8 +1290,22 @@ fn soon(retry_after_s: Option<u64>) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Picture {
     /// Codex, Claude Code (past the notice line on its 5-hour limit) and
-    /// OpenCode Go; notices on.
+    /// OpenCode Go, with months of use; notices on.
     Plans,
+    /// The same two tools scrolled to the days' map, a day tapped; Codex
+    /// starred.
+    Map,
+    /// Claude Code alone.
+    One,
+    /// Both tools signed in, nothing used here yet (Codex: not today).
+    Unused,
+    /// Long model and project names, big numbers, many limits, an unknown
+    /// model.
+    Long,
+    /// `Plans` on the narrowest island.
+    Narrow,
+    /// Codex on the free plan: one limit, a month long.
+    Free,
     /// A trouble mix: Codex's sign-in expired (numbers from its log), Claude
     /// Code used up, Gemini CLI offline, GitHub Copilot's account switched
     /// off, an OpenRouter key refused.
@@ -1273,12 +1323,18 @@ pub enum Picture {
 
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 impl Picture {
-    pub const ALL: [Picture; 6] = [Picture::Plans, Picture::Troubles, Picture::Empty, Picture::Looking, Picture::Services, Picture::Key];
+    pub const ALL: [Picture; 12] = [Picture::Plans, Picture::Map, Picture::One, Picture::Unused, Picture::Long, Picture::Narrow, Picture::Free, Picture::Troubles, Picture::Empty, Picture::Looking, Picture::Services, Picture::Key];
 
     /// The picture's file name: "page-ai", "page-ai-troubles", ...
     pub fn name(self) -> &'static str {
         match self {
             Picture::Plans => "page-ai",
+            Picture::Map => "page-ai-map",
+            Picture::One => "page-ai-one",
+            Picture::Unused => "page-ai-unused",
+            Picture::Long => "page-ai-long",
+            Picture::Narrow => "page-ai-narrow",
+            Picture::Free => "page-ai-free",
             Picture::Troubles => "page-ai-troubles",
             Picture::Empty => "page-ai-empty",
             Picture::Looking => "page-ai-looking",
@@ -1342,8 +1398,62 @@ pub fn picture(st: &mut AppState, shows: Picture, now: f64) {
             put(st, id, outcome);
         }
     };
+    let months = |st: &mut AppState, tools: &[ProviderId]| {
+        for id in tools {
+            let (busy, model) = if *id == Claude { (1, "claude-opus-5-6") } else { (2, "gpt-6.1-terra") };
+            let used = detail::made_up(st, busy, 200, model, "developer-island");
+            st.usage.used.insert(*id, used);
+        }
+    };
     match shows {
-        Picture::Plans | Picture::Services | Picture::Key => {
+        Picture::Map => {
+            readings(st, vec![(Codex, Ok(codex())), (Claude, Ok(claude()))]);
+            months(st, &[Claude, Codex]);
+            st.settings.usage.first = Codex.key().into();
+            let today = (st.unix + offset_s(st)).div_euclid(DAY) as i32;
+            st.ui.usage.day = Some(today - 32);
+            st.ui.usage.scroll = 10_000.0;
+        }
+        Picture::One => {
+            readings(st, vec![(Claude, Ok(claude()))]);
+            months(st, &[Claude]);
+        }
+        Picture::Unused => {
+            readings(st, vec![(Codex, Ok(codex())), (Claude, Ok(claude()))]);
+            st.usage.used.insert(Claude, Default::default());
+            let mut u = detail::made_up(st, 1, 9, "gpt-6-luna", "kite");
+            u.days.pop_last();
+            if let Some(l) = &mut u.last {
+                l.at = unix - 2 * DAY;
+            }
+            st.usage.used.insert(Codex, u);
+        }
+        Picture::Long => {
+            let mut c = claude();
+            c.plan = Some("Enterprise".into());
+            c.windows.push(week("Weekly · Sonnet", 0.93, t + 4 * DAY));
+            c.windows.push(week("Weekly · Fable", 0.05, t + 4 * DAY));
+            readings(st, vec![(Codex, Ok(codex())), (Claude, Ok(c))]);
+            let long = "a-project-with-a-very-long-folder-name-that-goes-on-and-on";
+            let mut a = detail::made_up(st, 90, 320, "claude-opus-5-6", long);
+            let mut b = detail::made_up(st, 700, 320, "gpt-6.3-astra-experimental-long-context-preview", long);
+            for (_, d) in a.days.iter_mut() {
+                d.unpriced = d.input;
+            }
+            for (_, d) in b.days.iter_mut() {
+                d.unpriced = d.processed();
+            }
+            st.usage.used.insert(Claude, a);
+            st.usage.used.insert(Codex, b);
+        }
+        Picture::Free => {
+            let mut s = snap(Codex, "Free", vec![Window::new(Monthly, "Monthly", 0.12).resets(Some(t + 29 * DAY)).length(Some(43_200 * 60))]);
+            s.account = None;
+            readings(st, vec![(Codex, Ok(s)), (Claude, Ok(claude()))]);
+            months(st, &[Claude, Codex]);
+        }
+        Picture::Plans | Picture::Narrow | Picture::Services | Picture::Key => {
+            months(st, &[Claude, Codex]);
             readings(st, vec![(Codex, Ok(codex())), (Claude, Ok(claude())), (OpenCode, Ok(opencode()))]);
             st.settings.usage.notices = shows == Picture::Plans;
         }
@@ -1538,6 +1648,29 @@ mod tests {
     }
 
     #[test]
+    fn the_starred_tool_comes_first_and_use_alone_makes_a_card() {
+        use ProviderId::*;
+        let mut st = state();
+        assert!(detail::tools(&st).is_empty() && height(&st) == HEIGHT);
+        // Used here, though its plan can't be found.
+        read(&mut st, Codex, None, Some(Trouble::NotFound));
+        let used = detail::made_up(&st, 1, 5, "gpt-6-luna", "kite");
+        st.usage.used.insert(Codex, used);
+        assert_eq!((detail::tools(&st), height(&st)), (vec![Codex], TALL));
+        let snap = Snapshot::new(Claude, st.unix, Source::Online);
+        read(&mut st, Claude, Some(snap), None);
+        assert_eq!(detail::tools(&st), [Claude, Codex]);
+        st.settings.usage.first = "codex".into();
+        assert_eq!(detail::tools(&st), [Codex, Claude]);
+        // Hidden wins, and so does time: months-old use alone is no card.
+        st.settings.usage.hidden.push("claude".into());
+        assert_eq!(detail::tools(&st), [Codex]);
+        st.unix += 60 * 86_400;
+        st.local = st.local.add_days(60);
+        assert!(detail::tools(&st).is_empty());
+    }
+
+    #[test]
     fn a_typed_key_never_prints() {
         let mut st = state();
         st.ui.usage.key = "sk-or-v1-secret".into();
@@ -1553,7 +1686,9 @@ mod tests {
             let ids: Vec<ProviderId> = ProviderId::ALL.into_iter().filter(|id| shown(&st, *id)).collect();
             use ProviderId::*;
             let want: &[ProviderId] = match p {
-                Picture::Plans | Picture::Services | Picture::Key => &[Codex, Claude, OpenCode],
+                Picture::Plans | Picture::Narrow | Picture::Services | Picture::Key => &[Codex, Claude, OpenCode],
+                Picture::Map | Picture::Unused | Picture::Long | Picture::Free => &[Codex, Claude],
+                Picture::One => &[Claude],
                 Picture::Troubles => &[Codex, Claude, Gemini, Copilot, OpenRouter],
                 Picture::Empty | Picture::Looking => &[],
             };

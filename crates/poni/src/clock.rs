@@ -1,10 +1,12 @@
 //! Clocks: monotonic seconds for animation/timers, local wall time for display.
 
-use poni_core::datetime::LocalDateTime;
+use poni_core::datetime::{civil_from_days, LocalDateTime};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use windows::Win32::Foundation::SYSTEMTIME;
 use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::Time::SystemTimeToTzSpecificLocalTimeEx;
 
 static START: OnceLock<Instant> = OnceLock::new();
 /// Self-test loop recordings hold `mono()` here (f64 bits; `u64::MAX` = not held).
@@ -40,7 +42,31 @@ pub fn filetime_now() -> i64 {
 }
 
 pub fn local_now() -> LocalDateTime {
-    let st = unsafe { GetLocalTime() };
+    from_system(unsafe { GetLocalTime() })
+}
+
+/// The wall clock for `unix` in the PC's time zone, with the summer time of
+/// that day.
+pub fn local_at(unix: i64) -> LocalDateTime {
+    let (year, month, day) = civil_from_days(unix.div_euclid(86_400));
+    let s = unix.rem_euclid(86_400);
+    let utc = SYSTEMTIME {
+        wYear: year.clamp(1601, 30_000) as u16,
+        wMonth: month.into(),
+        wDay: day.into(),
+        wHour: (s / 3600) as u16,
+        wMinute: (s / 60 % 60) as u16,
+        wSecond: (s % 60) as u16,
+        ..Default::default()
+    };
+    let mut local = SYSTEMTIME::default();
+    match unsafe { SystemTimeToTzSpecificLocalTimeEx(None, &utc, &mut local) } {
+        Ok(()) => from_system(local),
+        Err(_) => from_system(utc),
+    }
+}
+
+fn from_system(st: SYSTEMTIME) -> LocalDateTime {
     LocalDateTime {
         year: st.wYear as i32,
         month: st.wMonth as u8,
@@ -87,6 +113,15 @@ pub fn day_start_unix(local: &LocalDateTime, unix: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn now_reads_the_same_both_ways() {
+        // Unless the minute turned in between, which the second try settles.
+        assert!((0..2).any(|_| {
+            let (a, b) = (local_at(unix_now()), local_now());
+            (a.day_key(), a.hour, a.minute) == (b.day_key(), b.hour, b.minute)
+        }));
+    }
 
     #[test]
     fn a_held_local_time_reads_back_as_it_was_set() {

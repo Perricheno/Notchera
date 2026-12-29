@@ -286,11 +286,14 @@ pub struct UsageSettings {
     pub notices: bool,
     /// The notice for a limit getting close comes once this much of it is used (percent).
     pub near_pct: u8,
+    /// Claude Code or Codex, by key: the one whose use shows first (empty:
+    /// Claude Code).
+    pub first: String,
 }
 
 impl Default for UsageSettings {
     fn default() -> Self {
-        Self { hidden: Vec::new(), added: Vec::new(), notices: false, near_pct: 80 }
+        Self { hidden: Vec::new(), added: Vec::new(), notices: false, near_pct: 80, first: String::new() }
     }
 }
 
@@ -881,7 +884,7 @@ mod tests {
     #[test]
     fn the_ai_tab_hides_nothing_and_keeps_notices_off_until_asked() {
         let u = Settings::default().usage;
-        assert_eq!(u, UsageSettings { hidden: vec![], added: vec![], notices: false, near_pct: 80 });
+        assert_eq!(u, UsageSettings { hidden: vec![], added: vec![], notices: false, near_pct: 80, first: String::new() });
         // Files from before the AI tab, and a hand-written half, fill the rest.
         let old: Settings = serde_json::from_str(r#"{"settings_version":4}"#).unwrap();
         assert_eq!(old.usage, u);

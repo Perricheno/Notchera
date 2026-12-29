@@ -27,6 +27,10 @@
 //! change of a service's state and one per run of `agy`: never a token, a
 //! key, an answer or an email.
 
+// Beside this file, whichever app takes it (the Mac's `mac/services.rs` too).
+#[path = "usage_log.rs"]
+mod usage_log;
+
 use crate::commands::UsageCmd;
 use crate::events::{AppEvent, EventSink};
 use crate::services::http::{Client, FetchError, Method, MtaGuard};
@@ -84,26 +88,34 @@ pub enum UsageEvent {
     Alerts(Vec<Alert>),
     /// A look at the services started (true) or ended, while the tab is open.
     Refreshing(bool),
+    /// What a tool used on this computer, by day (`usage_log`).
+    Used(ProviderId, studio_usage::logs::Used),
 }
 
 pub struct UsageService {
     shared: Arc<Shared>,
+    /// Counts the use from the tools' own logs; without it the limits still show.
+    counter: Option<usage_log::Counter>,
 }
 
 impl UsageService {
     pub fn start(sink: EventSink) -> Result<Self, String> {
         let shared = Arc::new(Shared { q: Mutex::new(Queue::default()), cv: Condvar::new() });
         let worker = shared.clone();
+        let counter = usage_log::Counter::start(sink.clone()).map_err(|e| crate::pwarn!("usage: could not start the log thread: {e}")).ok();
         std::thread::Builder::new()
             .name("poni-usage".into())
             .spawn(move || worker_main(worker, sink))
             .map_err(|e| format!("could not start the AI usage thread: {e}"))?;
-        Ok(Self { shared })
+        Ok(Self { shared, counter })
     }
 
     /// The tab opened or closed, someone came or went, the notices, battery
     /// saver or the tab's choices changed (UI thread safe).
     pub fn set_watch(&self, w: Watch) {
+        if let Some(c) = &self.counter {
+            c.set_watch(w);
+        }
         let mut q = self.shared.lock();
         if q.watch != w {
             q.watch = w;
@@ -114,6 +126,9 @@ impl UsageService {
 
     /// Something the AI tab asked for (UI thread safe).
     pub fn command(&self, c: UsageCmd) {
+        if let (UsageCmd::Refresh, Some(l)) = (&c, &self.counter) {
+            l.refresh();
+        }
         self.shared.lock().cmds.push(c);
         self.shared.cv.notify_all();
     }
