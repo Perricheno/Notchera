@@ -215,7 +215,12 @@ pub fn watch(account: Account, connect: Connector, timing: Timing, report: impl 
 struct Mark {
     validity: u64,
     next: u64,
+    /// Times message `next` has been asked for without arriving.
+    tries: u8,
 }
+
+/// A message that fails this many times is passed over.
+const MAX_TRIES: u8 = 3;
 
 fn run(account: Account, connect: Connector, timing: Timing, mut waiter: Waiter, report: &dyn Fn(Report)) {
     let mut mark = None;
@@ -397,12 +402,15 @@ impl Session<'_> {
             Some(n) => n,
             None => self.fetch("*", "(UID)", "UID")?.and_then(|f| number(&f, "UID")).map_or(1, |u| u + 1),
         };
-        Ok(Mark { validity: find("UIDVALIDITY").unwrap_or(0), next })
+        Ok(Mark { validity: find("UIDVALIDITY").unwrap_or(0), next, tries: 0 })
     }
 
     /// `UID FETCH`: the list of the answer that holds `wanted`.
     fn fetch(&mut self, uid: &str, what: &str, wanted: &str) -> Result<Option<Vec<Value>>, Trouble> {
         let reply = self.command(&format!("UID FETCH {uid} {what}"))?;
+        if !reply.ok && uid != "*" {
+            return Err(Trouble::Protocol);
+        }
         for line in &reply.untagged {
             if words(line).get(2).is_none_or(|w| w != "FETCH") {
                 continue;
@@ -432,10 +440,16 @@ impl Session<'_> {
         uids.dedup();
         let skip = uids.len().saturating_sub(MAX_NEW);
         for &uid in &uids[skip..] {
-            // Moved on first: a message that breaks the connection is not
-            // met again.
-            mark.next = uid + 1;
-            self.message(uid, report)?;
+            // Moved past only once it has arrived, or after enough tries: one
+            // that breaks the connection every time is not met for ever.
+            if mark.next != uid {
+                (mark.next, mark.tries) = (uid, 0);
+            }
+            if mark.tries < MAX_TRIES {
+                mark.tries += 1;
+                self.message(uid, report)?;
+            }
+            (mark.next, mark.tries) = (uid + 1, 0);
         }
         Ok(())
     }

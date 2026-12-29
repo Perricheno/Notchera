@@ -157,7 +157,10 @@ fn start(port: u16, timing: Timing) -> (Watcher, mpsc::Receiver<Report>) {
 }
 
 fn next_code(reports: &mpsc::Receiver<Report>) -> (String, String) {
+    // Status reports keep coming while it reconnects, so the wait has an end.
+    let until = std::time::Instant::now() + WAIT;
     loop {
+        assert!(std::time::Instant::now() < until, "a code");
         if let Report::Code { sender, code } = reports.recv_timeout(WAIT).expect("a code") {
             return (sender, code);
         }
@@ -227,6 +230,57 @@ fn idle_is_begun_again_before_the_server_ends_it() {
     while idles < 3 {
         idles += usize::from(server.heard.recv_timeout(WAIT).unwrap().ends_with("IDLE"));
     }
+    drop(watcher);
+    server.thread.join().unwrap();
+}
+
+#[test]
+fn a_message_that_failed_to_arrive_is_asked_for_again_but_not_for_ever() {
+    let cut_off = || {
+        script(|p| {
+            p.sign_in(10);
+            p.search(10, "11");
+            p.expect("UID FETCH 11");
+        })
+    };
+    let again = |p: &mut Peer| {
+        p.sign_in(12);
+        p.search(11, "11");
+    };
+    // Once: the next connection gets it.
+    let server = serve(vec![
+        cut_off(),
+        script(move |p| {
+            again(p);
+            p.message(11, "Example <a@example.com>", "Your code: 482913\r\n");
+            p.idle();
+            p.linger();
+        }),
+    ]);
+    let (watcher, reports) = start(server.port, quick());
+    assert_eq!(next_code(&reports).1, "482913");
+    drop(watcher);
+    server.thread.join().unwrap();
+
+    // Every time: after three tries it is left, and the watcher goes on.
+    let fail = move || {
+        script(move |p| {
+            again(p);
+            p.expect("UID FETCH 11");
+        })
+    };
+    let server = serve(vec![
+        cut_off(),
+        fail(),
+        fail(),
+        script(move |p| {
+            again(p);
+            p.idle();
+            p.linger();
+        }),
+    ]);
+    let (watcher, _reports) = start(server.port, quick());
+    while !server.heard.recv_timeout(WAIT).expect("it goes idle").ends_with("IDLE") {}
     drop(watcher);
     server.thread.join().unwrap();
 }

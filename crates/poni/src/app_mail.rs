@@ -5,7 +5,7 @@
 use super::*;
 use crate::commands::MailCmd;
 use crate::services::mail::{self, Account, Report, Timing, Watcher};
-use poni_core::codes::find_code;
+use poni_core::codes::{find_code, reveals};
 use poni_core::mail::{CodeShow, MailStatus, CARD_S};
 
 #[derive(Default)]
@@ -127,7 +127,7 @@ impl App {
                     }
                 }
             }
-            Report::Code { sender, code } => self.found_code(&sender, code),
+            Report::Code { sender, code } => self.found_code(&sender, "", code),
         }
     }
 
@@ -143,14 +143,17 @@ impl App {
             _ => (seen.app.clone(), seen.lines.join("\n")),
         };
         let Some(code) = find_code(&sender, &sender, &text) else { return false };
-        self.found_code(&sender, code);
+        self.found_code(&sender, &seen.app, code);
         true
     }
 
-    fn found_code(&mut self, sender: &str, code: String) {
+    fn found_code(&mut self, sender: &str, app: &str, code: String) {
         if self.st.settings.codes == CodeShow::Off {
             return;
         }
+        // The name shows beside the hidden code: one that spells it out is
+        // replaced by the app's, or by nothing telling.
+        let sender = [sender, app].into_iter().find(|n| !n.is_empty() && !reveals(n, &code)).unwrap_or("New code");
         let now = clock::mono();
         let Some(id) = self.st.codes.codes.add(sender, code, now) else { return };
         // Behind the lock screen, a dark display or a full-screen app it

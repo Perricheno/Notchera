@@ -73,6 +73,13 @@ pub fn find_code(sender: &str, subject: &str, text: &str) -> Option<String> {
     best.map(|b| b.1)
 }
 
+/// Whether `name` (a sender, a notification's title) spells the code out, so
+/// that showing it would show the code too.
+pub fn reveals(name: &str, code: &str) -> bool {
+    let bare = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_uppercase).collect::<String>();
+    bare(name).contains(&bare(code))
+}
+
 /// The code as the card shows it: digits in two groups from six up.
 pub fn grouped(code: &str) -> String {
     let n = code.chars().count();
@@ -232,7 +239,8 @@ impl Page {
         if (joint(p1) && p2.is_ascii_digit()) || (joint(n1) && n2.is_ascii_digit()) {
             return true;
         }
-        if (p1 == ' ' && (p2.is_ascii_digit() || p2 == ')')) || (n1 == ' ' && (n2.is_ascii_digit() || n2 == '(')) {
+        // "8 (495)" is a phone number; "482913 (expires soon)" is not.
+        if (p1 == ' ' && (p2.is_ascii_digit() || p2 == ')')) || (n1 == ' ' && (n2.is_ascii_digit() || (n2 == '(' && at(e + 2).is_ascii_digit()))) {
             return true;
         }
         // "G-482913" is Google's; other letters glued on by a dash are a reference.
@@ -492,5 +500,25 @@ mod tests {
         assert_eq!(grouped("4829137"), "482 9137");
         assert_eq!(grouped("4829"), "4829");
         assert_eq!(grouped("R7K2MX"), "R7K2MX");
+    }
+}
+
+#[cfg(test)]
+mod shown_tests {
+    use super::*;
+
+    #[test]
+    fn a_bracket_after_the_code_is_only_a_phone_number_before_digits() {
+        assert_eq!(find_code("Acme", "Sign in", "Your verification code is 482913 (expires in 5 minutes)").as_deref(), Some("482913"));
+        assert_eq!(find_code("Acme", "Code", "Your code: call 8 (495) 123-45-67"), None);
+    }
+
+    #[test]
+    fn a_name_that_holds_the_code_says_so() {
+        assert!(reveals("Your code is 482913", "482913"));
+        assert!(reveals("482 913 is your code", "482913"));
+        assert!(reveals("G-482-913", "482913"));
+        assert!(reveals("steam r7k2m", "R7K2M"));
+        assert!(!reveals("Bank 24", "482913"));
     }
 }
