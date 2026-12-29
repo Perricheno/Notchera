@@ -3,6 +3,9 @@
 ## Unreleased
 
 - **Sun & weather page** (an add-on): the weather now, the next hours and seven days (Open-Meteo), the sun's path with golden and blue hours, day length and the moon. Optional pop-ups for rain, snow, sunrise and sunset. It takes the place of the earlier times page.
+- **Dictation** (an add-on): hold or tap a shortcut in any app and speak; the words are typed for you. Speech is recognized on this PC by a separate helper, `notchera-voice.exe` (GPL-3.0).
+- **iPhone folder**: share one folder with the iPhone's Files app over your private network (SMB 3, encrypted, read only).
+- **AI usage** also works from the Claude desktop app's sign-in.
 
 ## 0.1.0
 
