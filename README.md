@@ -64,6 +64,7 @@ Notchera has no account, ads, analytics or tracking.
 - **Phone drop:** a web page on your local network, only while its panel is open.
 - **Add-ons:** their files are downloaded from GitHub. Japanese readings switches itself on the first time a Japanese song needs it; you can switch it off.
 - **Sun & weather:** nothing is sent until you choose a place or allow location. Then the place, rounded to about 10 km, goes to [Open-Meteo](https://open-meteo.com) for the forecast (weather data by Open-Meteo.com, CC BY 4.0), what you type in the place search goes to Open-Meteo's search, and the name of your location is looked up in files on GitHub. Sunrise, sunset and the moon are worked out on your PC.
+- **Code today:** reads the files Git keeps in your projects and asks the Git on your PC to count lines. It changes nothing in them and nothing leaves the PC ([details](docs/code-today.md)).
 - **AI usage:** reads each service's sign-in on your PC and asks that service only ([details](docs/ai-usage.md)).
 - **Downloader:** contacts the site of the link you paste.
 - **Terminal:** whatever you run in it does what it does.

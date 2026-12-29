@@ -51,6 +51,8 @@ pub enum Mode {
     Activity(Activity),
     Hud(HudTag),
     Notice,
+    /// A commit, push or pull just happened (`code_mark`; Windows only).
+    Code,
     Expanded(PageKind),
     /// Stepped aside (`AppState::aside`): an app window sits under where
     /// the island rests (a maximized browser's tabs), so what would rest
@@ -109,6 +111,7 @@ pub fn content_key(m: &Mode) -> u32 {
         Mode::Activity(Activity::Dictation) => 15,
         Mode::Hud(t) => 10 + *t as u32,
         Mode::Notice => 20,
+        Mode::Code => 25,
         Mode::Expanded(_) => 30,
         Mode::Aside => 40,
     }
@@ -184,12 +187,25 @@ pub fn collapsed_mode(st: &AppState) -> Mode {
         Mode::Notice
     } else if let Some(h) = &st.hud {
         Mode::Hud(hud_tag(&h.kind))
+    } else if code_news(st) {
+        Mode::Code
     } else if st.aside && !new_song_peek(st) {
         // What rests waits out of the way; what just happened (the pop-ups
         // and notices above, a new song's title) still drops down.
         Mode::Aside
     } else {
         resting_mode(st)
+    }
+}
+
+/// A commit's, push's or pull's picture has its turn.
+fn code_news(st: &AppState) -> bool {
+    #[cfg(windows)]
+    return st.code.showing();
+    #[cfg(not(windows))]
+    {
+        let _ = st;
+        false
     }
 }
 
@@ -234,7 +250,7 @@ pub fn geom(m: &Mode, st: &AppState) -> Geom {
     };
     let g = card.or_else(|| crate::pill::geom(m, st)).unwrap_or_else(|| classic_geom(m, st));
     #[cfg(windows)]
-    let g = crate::agent_mark::widen(m, st, g);
+    let g = crate::code_mark::widen(m, st, crate::agent_mark::widen(m, st, g));
     closed_sized(m, st, g)
 }
 
@@ -269,7 +285,8 @@ pub(crate) fn pick_accent(settings: &poni_core::settings::Settings, theme: Color
 fn closed_sized(m: &Mode, st: &AppState, g: Geom) -> Geom {
     let applies = match m {
         Mode::Idle => st.settings.idle_style != IdleStyle::Hidden && !crate::pill::diorama::shows(st),
-        Mode::Activity(_) => true,
+        // A commit's picture is one of the closed island's own.
+        Mode::Activity(_) | Mode::Code => true,
         _ => false,
     };
     let Some((w, h, r)) = closed_least(st).filter(|_| applies) else { return g };
@@ -348,6 +365,10 @@ fn classic_geom(m: &Mode, st: &AppState) -> Geom {
             let h = pages::HEADER_H + pages::content_height(*p, st) + pages::PAD;
             Geom::new(open_width(*p, st), h.round(), st.settings.corner_radius)
         }
+        #[cfg(windows)]
+        Mode::Code => crate::code_mark::card_geom(st),
+        #[cfg(not(windows))]
+        Mode::Code => hidden_strip(),
         Mode::Aside => hidden_strip(),
     }
 }
@@ -416,7 +437,7 @@ pub fn next_wake(m: &Mode, st: &AppState) -> Option<f64> {
         consider(t);
     }
     #[cfg(windows)]
-    if let Some(t) = crate::agent_mark::next_wake(m, st) {
+    for t in [crate::agent_mark::next_wake(m, st), crate::code_mark::next_wake(m, st)].into_iter().flatten() {
         consider(t);
     }
     next
@@ -426,12 +447,20 @@ const BLINK_PERIOD: f64 = 5.5;
 const BLINK_LEN: f64 = 0.14;
 
 pub fn draw(ui: &mut Ui, st: &mut AppState, m: &Mode, body: Rect) {
-    // Who is working now sits beside whatever else rests here.
+    // Whatever else rests here sits between who is working now, at the left,
+    // and the day's code, at the right.
     #[cfg(windows)]
-    let (whole, body) = (body, crate::agent_mark::beside(m, st, body));
+    let whole = body;
+    #[cfg(windows)]
+    let left = crate::code_mark::beside(m, st, whole);
+    #[cfg(windows)]
+    let body = crate::agent_mark::beside(m, st, left);
     draw_mode(ui, st, m, body);
     #[cfg(windows)]
-    crate::agent_mark::draw(ui, st, m, whole);
+    {
+        crate::agent_mark::draw(ui, st, m, left);
+        crate::code_mark::draw(ui, st, m, whole);
+    }
 }
 
 fn draw_mode(ui: &mut Ui, st: &mut AppState, m: &Mode, body: Rect) {
@@ -452,6 +481,10 @@ fn draw_mode(ui: &mut Ui, st: &mut AppState, m: &Mode, body: Rect) {
         Mode::Activity(a) => draw_activity(ui, st, *a, body),
         Mode::Hud(_) => draw_hud(ui, st, body),
         Mode::Notice => draw_notice(ui, st, body),
+        #[cfg(windows)]
+        Mode::Code => crate::code_mark::draw_card(ui, st, body),
+        #[cfg(not(windows))]
+        Mode::Code => {}
         Mode::Expanded(_) | Mode::Aside => {}
     }
 }

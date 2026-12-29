@@ -159,6 +159,11 @@ pub const LONG: f32 = 190.0;
 /// width with the hour) and the badge need it. An even number, so the
 /// centred pill sits on whole pixels.
 pub fn width(clock: Option<Clock>, badge: Option<Badge>) -> f32 {
+    width_with(clock, badge, 0.0)
+}
+
+/// [`width`], with room for `aside` ([`View::aside`]).
+pub fn width_with(clock: Option<Clock>, badge: Option<Badge>, aside: f32) -> f32 {
     let mid = match clock {
         None => scene::MID_BARE,
         Some(c) => {
@@ -166,7 +171,7 @@ pub fn width(clock: Option<Clock>, badge: Option<Badge>) -> f32 {
             written + 2 * scene::MID_PAD
         }
     };
-    let w = (scene::HOUSE_ZONE + mid + scene::TREE_ZONE).max(LONG as i32);
+    let w = (scene::HOUSE_ZONE + mid + scene::TREE_ZONE.max(aside.clamp(0.0, 300.0).ceil() as i32)).max(LONG as i32);
     (w + (w & 1)) as f32
 }
 
@@ -181,6 +186,9 @@ pub struct View {
     /// it keep this size, centred; what the body has beyond it is frame.
     pub rest_w: f32,
     pub rest_h: f32,
+    /// The app draws over this much of the end the glass ball isn't at, in
+    /// DIPs: the clock keeps clear of it.
+    pub aside: f32,
     /// Device pixels per DIP.
     pub scale: f32,
 }
@@ -249,7 +257,7 @@ pub fn render(m: &Moment, v: &View) -> Picture {
     let ah = (v.rest_h.round() as i32).clamp(8, 100);
     let pw = ((v.w.min(aw as f32 + 64.0) * s).round() as i32).max(1);
     let ph = ((v.h.min(ah as f32 + 64.0) * s).round() as i32).max(1);
-    let art = scene::paint(m, aw, ah);
+    let art = scene::paint(m, aw, ah, v.aside.clamp(0.0, 300.0) as i32);
     let dark = scene::darkness(m);
 
     // The place stays its size, centred on whole pixels; the body in DIPs.
@@ -377,7 +385,25 @@ mod tests {
 
     fn view(m: &Moment, scale: f32) -> View {
         let w = width(m.clock, m.badge);
-        View { w, h: H, rest_w: w, rest_h: H, scale }
+        View { w, h: H, rest_w: w, rest_h: H, aside: 0.0, scale }
+    }
+
+    #[test]
+    fn the_clock_keeps_clear_of_what_lies_over_the_picture() {
+        for minute in [720.0, 1300.0] {
+            let m = moment(minute);
+            let aside = 150.0;
+            let w = width_with(m.clock, m.badge, aside);
+            assert!(w > LONG && w % 2.0 == 0.0);
+            let v = View { w, rest_w: w, aside, ..view(&m, 1.0) };
+            // Only the clock's digits tell these two apart.
+            let at = |hour, minute| render(&Moment { clock: Some(Clock { hour, minute, h24: true }), ..m }, &v);
+            let (with, without) = (at(10, 11), at(23, 58));
+            let apart: Vec<f32> = (0..with.bgra.len() / 4).filter(|i| with.bgra[i * 4..][..4] != without.bgra[i * 4..][..4]).map(|i| (i % with.w as usize) as f32).collect();
+            let (lo, hi) = (apart.iter().copied().fold(f32::MAX, f32::min), apart.iter().copied().fold(0.0, f32::max));
+            assert!(if m.night() { lo > aside } else { hi < w - aside }, "{minute}: {lo} to {hi} of {w}");
+        }
+        assert_eq!(width_with(None, None, 0.0), width(None, None));
     }
 
     fn luma(p: &Picture) -> f32 {
@@ -527,11 +553,11 @@ mod tests {
     fn odd_views_do_not_panic() {
         let m = moment(720.0);
         for v in [
-            View { w: 0.0, h: 0.0, rest_w: 0.0, rest_h: 0.0, scale: 1.0 },
-            View { w: 40.0, h: 12.0, rest_w: 100.0, rest_h: 38.0, scale: 1.0 },
-            View { w: 100.0, h: 38.0, rest_w: 100.0, rest_h: 38.0, scale: f32::NAN },
-            View { w: 300.0, h: 200.0, rest_w: 100.0, rest_h: 38.0, scale: 0.1 },
-            View { w: 1.0e9, h: f32::INFINITY, rest_w: 1.0e9, rest_h: 1.0e9, scale: 1.0e9 },
+            View { w: 0.0, h: 0.0, rest_w: 0.0, rest_h: 0.0, aside: 0.0, scale: 1.0 },
+            View { w: 40.0, h: 12.0, rest_w: 100.0, rest_h: 38.0, aside: 0.0, scale: 1.0 },
+            View { w: 100.0, h: 38.0, rest_w: 100.0, rest_h: 38.0, aside: 0.0, scale: f32::NAN },
+            View { w: 300.0, h: 200.0, rest_w: 100.0, rest_h: 38.0, aside: 0.0, scale: 0.1 },
+            View { w: 1.0e9, h: f32::INFINITY, rest_w: 1.0e9, rest_h: 1.0e9, aside: 0.0, scale: 1.0e9 },
         ] {
             let p = render(&m, &v);
             assert_eq!(p.bgra.len(), (p.w * p.h * 4) as usize);

@@ -129,7 +129,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect) -> bool {
 
     // The glow lies under everything else.
     #[cfg(windows)]
-    glow(ui, crate::agent_mark::around(st, body), accent, level);
+    glow(ui, crate::code_mark::around(st, crate::agent_mark::around(st, body)), accent, level);
     #[cfg(not(windows))]
     glow(ui, body, accent, level);
     let art = Rect::new(body.x + ART_INSET, cy - ART / 2.0, ART, ART);

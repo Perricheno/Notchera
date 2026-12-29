@@ -210,9 +210,17 @@ fn timed(st: &AppState) -> bool {
     matches!(st.settings.idle_style, IdleStyle::Clock | IdleStyle::Status)
 }
 
+/// How much of the picture the day's code and who is working lie on.
+fn aside(_st: &AppState) -> f32 {
+    #[cfg(windows)]
+    return crate::code_mark::on_picture_w(_st);
+    #[cfg(not(windows))]
+    0.0
+}
+
 /// The resting pill's size, or `None` where it isn't the picture.
 pub fn geom(st: &AppState) -> Option<Geom> {
-    shows(st).then(|| Geom::new(studio_diorama::width(clock(st), badge(st)), studio_diorama::H, studio_diorama::H / 2.0))
+    shows(st).then(|| Geom::new(studio_diorama::width_with(clock(st), badge(st), aside(st)), studio_diorama::H, studio_diorama::H / 2.0))
 }
 
 /// The time in the sky; Minimal is the place alone.
@@ -488,7 +496,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect) -> bool {
     let (w, h) = (body.w.clamp(rest.w, rest.w + SWELL), body.h.clamp(rest.h, rest.h + SWELL));
     let scale = ui.c.scale();
     let at = super::shape::snap(Rect::new(body.center().x - w / 2.0, body.y, w, h), scale);
-    let key = Key { moment: m, view: View { w: at.w, h: at.h, rest_w: rest.w, rest_h: rest.h, scale } };
+    let key = Key { moment: m, view: View { w: at.w, h: at.h, rest_w: rest.w, rest_h: rest.h, aside: aside(st), scale } };
 
     let image = KEPT.with(|kept| {
         let mut kept = kept.borrow_mut();

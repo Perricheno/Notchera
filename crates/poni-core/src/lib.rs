@@ -17,6 +17,7 @@ pub mod artlight;
 pub mod astro;
 pub mod caffeine;
 pub mod cliphistory;
+pub mod code_today;
 pub mod codes;
 pub mod callink;
 pub mod datetime;

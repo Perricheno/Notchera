@@ -747,6 +747,121 @@ impl AgentPicture {
     }
 }
 
+/// Code today (`code_mark`), on an invented day.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CodePicture {
+    /// Lines only, before the first commit; and while they roll.
+    Lines,
+    Rolling,
+    Commit,
+    /// The commit's icon as it pops in, the lines on their way.
+    CommitPop,
+    Push,
+    PushFlies,
+    Pull,
+    PullFalls,
+    /// A commit's picture while both tools work.
+    CommitWorking,
+    Day,
+    /// A big day: large numbers, several sessions.
+    BigDay,
+    Working,
+    Music,
+    /// A sung line needs the room: the short counter.
+    Lyric,
+    Timer,
+    Status,
+    /// Windows' animations are off.
+    Still,
+    /// With the Hidden look: the counter alone, and with the marks.
+    Hidden,
+    HiddenWorking,
+}
+
+impl CodePicture {
+    const ALL: [Self; 19] = [
+        Self::Lines,
+        Self::Rolling,
+        Self::Commit,
+        Self::CommitPop,
+        Self::Push,
+        Self::PushFlies,
+        Self::Pull,
+        Self::PullFalls,
+        Self::CommitWorking,
+        Self::Day,
+        Self::BigDay,
+        Self::Working,
+        Self::Music,
+        Self::Lyric,
+        Self::Timer,
+        Self::Status,
+        Self::Still,
+        Self::Hidden,
+        Self::HiddenWorking,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Lines => "code-lines",
+            Self::Rolling => "code-lines-rolling",
+            Self::Commit => "code-commit",
+            Self::CommitPop => "code-commit-pop",
+            Self::Push => "code-push",
+            Self::PushFlies => "code-push-flies",
+            Self::Pull => "code-pull",
+            Self::PullFalls => "code-pull-falls",
+            Self::CommitWorking => "code-commit-working",
+            Self::Day => "code-day",
+            Self::BigDay => "code-day-big",
+            Self::Working => "code-day-working",
+            Self::Music => "code-day-music",
+            Self::Lyric => "code-day-lyric",
+            Self::Timer => "code-day-timer",
+            Self::Status => "code-day-status",
+            Self::Still => "code-still",
+            Self::Hidden => "code-hidden",
+            Self::HiddenWorking => "code-hidden-working",
+        }
+    }
+
+    fn working(self) -> bool {
+        matches!(self, Self::CommitWorking | Self::BigDay | Self::Working | Self::HiddenWorking)
+    }
+
+    /// Something of it moves by design in the picture.
+    fn moves(self) -> bool {
+        matches!(self, Self::Rolling | Self::CommitPop | Self::PushFlies | Self::PullFalls | Self::Music | Self::Lyric)
+    }
+
+    fn seed(self, st: &mut AppState) {
+        use poni_core::code_today::{Lines, News, Today, What};
+        let lines = |added, removed| Lines { added, removed };
+        let first = Today { lines: lines(142, 36), ..Default::default() };
+        let day = Today { commits: 7, pushes: 3, pulls: 2, lines: lines(842, 210) };
+        let news = |what, commits, l: Option<Lines>| News { what, repo: "notchera".into(), commits: Some(commits), lines: l };
+        let commit = news(What::Commit, 1, Some(lines(46, 12)));
+        if self == Self::Music {
+            // Nothing to sing: the counter is whole.
+            st.lyrics = Default::default();
+        }
+        // (A picture is taken so long after the event, every time.)
+        let (today, card) = match self {
+            Self::Rolling => return crate::code_mark::roll(st, Today { lines: lines(87, 29), ..Default::default() }, first, 0.2),
+            Self::Lines => (first, None),
+            Self::Commit | Self::CommitWorking | Self::Still => (day, Some((commit, if self == Self::Still { 0.0 } else { 1.5 }))),
+            Self::CommitPop => (day, Some((commit, 0.27))),
+            Self::Push => (day, Some((news(What::Push, 3, None), 1.5))),
+            Self::PushFlies => (day, Some((news(What::Push, 3, None), 0.35))),
+            Self::Pull => (day, Some((news(What::Pull, 5, None), 1.5))),
+            Self::PullFalls => (day, Some((news(What::Pull, 5, None), 0.35))),
+            Self::BigDay => (Today { commits: 73, pushes: 21, pulls: 12, lines: lines(100_835, 23_544) }, None),
+            _ => (day, None),
+        };
+        crate::code_mark::settle(st, today, card, self == Self::Still);
+    }
+}
+
 /// The Clipboard page's pictures, all on invented entries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ClipPicture {
@@ -1292,6 +1407,8 @@ enum Scene {
     Clipboard(ClipPicture),
     /// Claude's and Codex's marks on the closed island while they work.
     Agents(AgentPicture),
+    /// Commits, pushes, pulls and lines of the day (`code_mark`).
+    Code(CodePicture),
     /// The AI tab's heads-up notice: Claude Code close to its 5-hour limit.
     AiNotice,
     /// ...and Codex out of it.
@@ -1461,6 +1578,8 @@ fn first_scene() -> usize {
         SCENES.iter().position(|&s| s == Scene::MailCard).unwrap_or(0)
     } else if std::env::var("PONI_SELFTEST_ONLY").is_ok_and(|v| v.trim() == "agents") {
         SCENES.iter().position(|&s| s == Scene::Agents(AgentPicture::Claude)).unwrap_or(0)
+    } else if std::env::var("PONI_SELFTEST_ONLY").is_ok_and(|v| v.trim() == "code") {
+        SCENES.iter().position(|&s| s == Scene::Code(CodePicture::Lines)).unwrap_or(0)
     } else {
         0
     }
@@ -1538,7 +1657,7 @@ const SAMPLE_SCRIPT: &str = "Hi everyone, this one takes two minutes. Today I'll
 Drop any file on the island and it waits on the Shelf. Press the phone button, scan the code, and the file is on your phone. \
 No cable, no account, nothing to install on the phone.\n\nThat's it. Thanks for watching.";
 
-const SCENES: [Scene; 176] = [
+const SCENES: [Scene; 195] = [
     Scene::IdleClock,
     Scene::IdleEyes,
     Scene::Media,
@@ -1716,6 +1835,26 @@ const SCENES: [Scene; 176] = [
     Scene::Agents(AgentPicture::Timer),
     Scene::Agents(AgentPicture::Still),
     Scene::Agents(AgentPicture::Hidden),
+    // Code today (PONI_SELFTEST_ONLY=code starts here).
+    Scene::Code(CodePicture::Lines),
+    Scene::Code(CodePicture::Rolling),
+    Scene::Code(CodePicture::Commit),
+    Scene::Code(CodePicture::CommitPop),
+    Scene::Code(CodePicture::Push),
+    Scene::Code(CodePicture::PushFlies),
+    Scene::Code(CodePicture::Pull),
+    Scene::Code(CodePicture::PullFalls),
+    Scene::Code(CodePicture::CommitWorking),
+    Scene::Code(CodePicture::Day),
+    Scene::Code(CodePicture::BigDay),
+    Scene::Code(CodePicture::Working),
+    Scene::Code(CodePicture::Music),
+    Scene::Code(CodePicture::Lyric),
+    Scene::Code(CodePicture::Timer),
+    Scene::Code(CodePicture::Status),
+    Scene::Code(CodePicture::Still),
+    Scene::Code(CodePicture::Hidden),
+    Scene::Code(CodePicture::HiddenWorking),
     // Not the Terminal page: drawing it starts a real shell.
     Scene::Page(PageKind::Control),
     Scene::Page(PageKind::ScreenTime),
@@ -1869,6 +2008,7 @@ impl Scene {
             Scene::MailPageStore => "mail-page-codes-store".into(),
             Scene::Clipboard(p) => p.name().into(),
             Scene::Agents(p) => p.name().into(),
+            Scene::Code(p) => p.name().into(),
             Scene::VoicePageListening => "voice-page-listening".into(),
             Scene::VoiceQuiet => "voice-card-quiet".into(),
             Scene::VoiceListening => "voice-card-listening".into(),
@@ -1991,7 +2131,7 @@ impl Scene {
     }
 
     fn media_playing(self) -> bool {
-        matches!(self, Scene::Media | Scene::MediaTimer | Scene::MediaLyric | Scene::AsideLyric | Scene::AsidePeek | Scene::IslandDrag | Scene::Agents(AgentPicture::Music)) || self.expanded()
+        matches!(self, Scene::Media | Scene::MediaTimer | Scene::MediaLyric | Scene::AsideLyric | Scene::AsidePeek | Scene::IslandDrag | Scene::Agents(AgentPicture::Music) | Scene::Code(CodePicture::Music | CodePicture::Lyric)) || self.expanded()
     }
 
     /// The island is off the middle of the screen.
@@ -2010,7 +2150,7 @@ impl Scene {
     }
 
     fn timer_running(self) -> bool {
-        matches!(self, Scene::Timer | Scene::MediaTimer | Scene::Agents(AgentPicture::Timer)) || self.expanded()
+        matches!(self, Scene::Timer | Scene::MediaTimer | Scene::Agents(AgentPicture::Timer) | Scene::Code(CodePicture::Timer)) || self.expanded()
     }
 }
 
@@ -2180,7 +2320,7 @@ impl Sight {
 fn picture_match(frame: &Frame, body: Rect, origin: (i32, i32), scale: f32, m: &Moment, rest: (f32, f32), shown: (f32, f32)) -> (usize, usize, u8) {
     // Where `pill::diorama::draw` puts it: the body's top middle, on whole pixels.
     let at = crate::pill::shape::snap(Rect::new(body.center().x - shown.0 / 2.0, body.y, shown.0, shown.1), scale);
-    let p = studio_diorama::render(m, &View { w: at.w, h: at.h, rest_w: rest.0, rest_h: rest.1, scale });
+    let p = studio_diorama::render(m, &View { w: at.w, h: at.h, rest_w: rest.0, rest_h: rest.1, aside: 0.0, scale });
     let (x0, y0) = ((at.x * scale).round() as i32 - origin.0, (at.y * scale).round() as i32 - origin.1);
     let (bw, bh) = (p.w as f32 / scale, p.h as f32 / scale);
     let r = bw.min(bh) / 2.0;
@@ -2989,6 +3129,10 @@ impl SelfTest {
                         if section == crate::settings_window::Section::PhoneFolder {
                             app.st.phone_folder = crate::services::phone_folder::Model::scene(light);
                         }
+                        if section == crate::settings_window::Section::Code {
+                            app.st.code.repos = [("notchera", r"C:\Users\someone\Documents\notchera"), ("website", r"D:\work\website")].map(|(n, p)| crate::services::code_today::Followed { name: n.into(), path: p.into() }).to_vec();
+                            app.st.code.heard = true;
+                        }
                         if section == crate::settings_window::Section::Profile {
                             self.checks.extend(profile_pictures(&mut app.st, &self.dir));
                             sample_profile(&mut app.st, false);
@@ -2998,6 +3142,7 @@ impl SelfTest {
                             seed_profile(&mut app.st, Scene::IdleClock);
                         }
                         app.st.phone_folder = Default::default();
+                        app.st.code = Default::default();
                         if let Some(was) = phone_was {
                             app.st.iphone = was;
                         }
@@ -3374,7 +3519,8 @@ impl SelfTest {
         st.settings.idle_style = match scene {
             Scene::IdleEyes => IdleStyle::Eyes,
             Scene::IdleStatus => IdleStyle::Status,
-            Scene::Agents(AgentPicture::Hidden) => IdleStyle::Hidden,
+            Scene::Agents(AgentPicture::Hidden) | Scene::Code(CodePicture::Hidden | CodePicture::HiddenWorking) => IdleStyle::Hidden,
+            Scene::Code(CodePicture::Status) => IdleStyle::Status,
             _ => IdleStyle::Clock,
         };
         if st.settings.theme != self.theme {
@@ -3459,7 +3605,7 @@ impl SelfTest {
         }
 
         if scene.media_playing() {
-            let pos = if matches!(scene, Scene::MediaLyric | Scene::AsideLyric) { self.lyric_pos } else { TRACK_POS_S };
+            let pos = if matches!(scene, Scene::MediaLyric | Scene::AsideLyric | Scene::Code(CodePicture::Lyric)) { self.lyric_pos } else { TRACK_POS_S };
             let timeline = Timeline::new(pos, TRACK_LEN_S, now, true);
             match st.media.as_mut() {
                 Some(m) if m.track_key == self.track_key => m.timeline = timeline,
@@ -3627,7 +3773,13 @@ impl SelfTest {
         st.settings.expanded_width = if matches!(scene, Scene::Ai(AiPicture::Narrow | AiPicture::LiveNarrow)) { 480.0 } else { poni_core::settings::Settings::default().expanded_width };
         match scene {
             Scene::Agents(p) => crate::agent_mark::settle(st, p.marks(), p == AgentPicture::Still),
+            Scene::Code(CodePicture::BigDay) => crate::agent_mark::settle(st, AgentPicture::Several.marks(), false),
+            Scene::Code(p) if p.working() => crate::agent_mark::settle(st, AgentPicture::Both.marks(), false),
             _ => st.agents = Default::default(),
+        }
+        match scene {
+            Scene::Code(p) => p.seed(st),
+            _ => st.code = Default::default(),
         }
         seed_clipboard(st, scene);
         if let Some(p) = scene.page() {
@@ -4045,8 +4197,9 @@ impl SelfTest {
                 let held = (l.year, l.month, l.day, l.hour, l.minute) == (t.year, t.month, t.day, t.hour, t.minute);
                 checks.push(check("diorama-time", held, format!("the app's clock reads {} {:02}:{:02}, the picture is of {} {:02}:{:02}", l.day_key(), l.hour, l.minute, t.day_key(), t.hour, t.minute)));
             }
-            // (The marks of who is working lie on the picture: not compared.)
-            if picture && !matches!(scene, Scene::Agents(_)) {
+            // (The marks of who is working and the day's code lie on the
+            // picture: not compared.)
+            if picture && !matches!(scene, Scene::Agents(_) | Scene::Code(_)) {
                 let sight = Sight::of(&app.st, rest);
                 let origin = app.selftest_capture_rect();
                 diorama_checks(&frame, app.island_body(), (origin.left, origin.top), scale, &sight, crate::pill::diorama::geom(&app.st), &mut checks);
@@ -4134,6 +4287,20 @@ impl SelfTest {
                 app.st.page = PageKind::Media;
                 let opened = app.selftest_press(at);
                 checks.push(check("agents-click", opened && app.st.page == PageKind::Ai, format!("opened: {opened}, on page '{}'", app.st.page.key())));
+            }
+        }
+        if let Scene::Code(p) = scene {
+            // Still once it has moved: no frame is drawn for it.
+            if !p.moves() {
+                checks.push(check("code-frame-clock", !wants_frames, format!("the frame clock is {}", if wants_frames { "running" } else { "parked" })));
+            }
+            let (mode, _) = app.selftest_mode();
+            let card = matches!(p, CodePicture::Commit | CodePicture::CommitPop | CodePicture::Push | CodePicture::PushFlies | CodePicture::Pull | CodePicture::PullFalls | CodePicture::CommitWorking | CodePicture::Still);
+            let shown = if card { mode == Mode::Code } else { crate::code_mark::shows(&mode, &app.st) };
+            checks.push(check("code-shown", shown, format!("{mode:?}")));
+            if p == CodePicture::Day {
+                let (ok, detail) = app.selftest_code_run();
+                checks.push(check("code-every-picture", ok, detail));
             }
         }
         if scene.downloader() {
@@ -5150,7 +5317,7 @@ mod tests {
         // Under the pointer the pill reaches 2 DIPs up into its 8 DIP gap.
         let body = Rect::new(cx - shown.0 / 2.0, if shown.1 > rest.1 { 6.0 } else { 8.0 }, shown.0, shown.1);
         let at = crate::pill::shape::snap(body, scale);
-        let p = studio_diorama::render(m, &View { w: at.w, h: at.h, rest_w: rest.0, rest_h: rest.1, scale });
+        let p = studio_diorama::render(m, &View { w: at.w, h: at.h, rest_w: rest.0, rest_h: rest.1, aside: 0.0, scale });
         let (w, h) = (((body.right() + 20.0) * scale).ceil() as i32 - origin.0, ((body.bottom() + 20.0) * scale).ceil() as i32 - origin.1);
         let (x0, y0) = ((at.x * scale).round() as i32 - origin.0, (at.y * scale).round() as i32 - origin.1);
         let mut px = vec![0u8; (w * h * 4) as usize];

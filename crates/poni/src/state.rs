@@ -715,6 +715,9 @@ pub struct AppState {
     /// What each agent does, while the AI page is open (`pages::usage`).
     #[cfg(windows)]
     pub agent_live: crate::pages::usage::LiveView,
+    /// Today's commits, pushes, pulls and lines, there too (`code_mark`).
+    #[cfg(windows)]
+    pub code: crate::code_mark::CodeView,
     /// Calendar links: Settings' rows, and the events for the Today page.
     pub calendars: crate::pages::calendars::Calendars,
     /// The iPhone link: Settings' rows, and the readings for the Health page.
@@ -802,6 +805,8 @@ impl AppState {
             agents: Default::default(),
             #[cfg(windows)]
             agent_live: Default::default(),
+            #[cfg(windows)]
+            code: Default::default(),
             calendars: Default::default(),
             iphone: Default::default(),
             cmds: Vec::new(),

@@ -260,6 +260,8 @@ pub struct Settings {
     pub game_peek: bool,
     /// The AI tab's choices (its readers are the `studio-usage` crate).
     pub usage: UsageSettings,
+    /// Commits, pushes, pulls and lines of today on the closed island.
+    pub code: CodeSettings,
     /// The Record page's choices (the recorder app).
     pub record: RecordSettings,
     /// Notifications' choices: which apps the island shows, and
@@ -271,6 +273,31 @@ pub struct Settings {
     pub voice: crate::voice::VoiceSettings,
 }
 
+/// Code today (`crate::code_today`). The projects Claude Code and Codex
+/// worked on are found without any choice made here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CodeSettings {
+    /// A picture for each commit, push and pull.
+    pub news: bool,
+    /// The day's counter resting on the closed island.
+    pub counter: bool,
+    /// Folders the person added, and ones they took off.
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+}
+
+impl Default for CodeSettings {
+    fn default() -> Self {
+        Self { news: true, counter: true, added: Vec::new(), removed: Vec::new() }
+    }
+}
+
+impl CodeSettings {
+    pub fn on(&self) -> bool {
+        self.news || self.counter
+    }
+}
 /// What the AI tab shows and whether it gives heads-up notices.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -439,6 +466,7 @@ impl Default for Settings {
             game_stats: false,
             game_peek: false,
             usage: UsageSettings::default(),
+            code: CodeSettings::default(),
             record: RecordSettings::default(),
             notifications: crate::notifications::NotificationSettings::default(),
             codes: Default::default(),

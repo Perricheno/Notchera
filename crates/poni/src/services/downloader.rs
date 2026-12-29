@@ -51,7 +51,8 @@ use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32};
 #[cfg(windows)]
 use windows::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
+    TerminateJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 #[cfg(windows)]
@@ -245,15 +246,10 @@ fn spawn(exe: &str, args: &[String], temp: &Path, run: &Run) -> io::Result<(Pipe
         // below normal priority (so is what it starts), and suspended until
         // it is in the job.
         .creation_flags((CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS | CREATE_SUSPENDED).0);
-    let mut child = cmd.spawn()?;
+    let child = run.job.spawn(&mut cmd)?;
     // `cmd` held the pipe's writing end: with it gone, the output ends once
     // yt-dlp and what inherited it from yt-dlp have closed theirs.
     drop(cmd);
-    // SAFETY: the process handle stays open as long as `child`.
-    if let Err(e) = unsafe { AssignProcessToJobObject(run.job.0, HANDLE(child.as_raw_handle())) } {
-        let _ = child.kill();
-        return Err(e.into());
-    }
     if run.stopped.load(Ordering::SeqCst) {
         // Stopped while it started: it ends before running.
         run.job.end();
@@ -304,7 +300,7 @@ fn spawn(exe: &str, args: &[String], temp: &Path, run: &Run) -> io::Result<(Pipe
 /// so it is found in a snapshot of the system's threads (a new process has
 /// only that one).
 #[cfg(windows)]
-fn resume(pid: u32) -> io::Result<()> {
+pub(super) fn resume(pid: u32) -> io::Result<()> {
     // SAFETY: plain calls on handles opened and closed here.
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)?;
@@ -478,7 +474,7 @@ fn tidy(folder: &Path, video: &str, id: u64, runs: &Runs) {
 /// when its last handle closes (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), even if
 /// Poni itself is ended. What yt-dlp starts joins it on its own.
 #[cfg(windows)]
-struct Job(HANDLE);
+pub(super) struct Job(HANDLE);
 
 // SAFETY: a kernel handle, usable from any thread; closed once, in Drop.
 #[cfg(windows)]
@@ -488,7 +484,7 @@ unsafe impl Sync for Job {}
 
 #[cfg(windows)]
 impl Job {
-    fn new() -> windows::core::Result<Self> {
+    pub(super) fn new() -> windows::core::Result<Self> {
         // SAFETY: plain calls; the Job owns the handle from here on.
         unsafe {
             let job = Job(CreateJobObjectW(None, PCWSTR::null())?);
@@ -501,8 +497,29 @@ impl Job {
         }
     }
 
+    /// Start `cmd`, which asks for CREATE_SUSPENDED, in the job: it doesn't
+    /// run before [`resume`].
+    pub(super) fn spawn(&self, cmd: &mut Command) -> io::Result<Child> {
+        let mut child = cmd.spawn()?;
+        // SAFETY: the process handle stays open as long as `child`.
+        if let Err(e) = unsafe { AssignProcessToJobObject(self.0, HANDLE(child.as_raw_handle())) } {
+            let _ = child.kill();
+            return Err(e.into());
+        }
+        Ok(child)
+    }
+    /// The processor time its processes have taken so far.
+    pub(super) fn used(&self) -> Duration {
+        let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        let size = std::mem::size_of_val(&info) as u32;
+        // SAFETY: our handle; Windows writes `size` bytes at most.
+        let _ = unsafe { QueryInformationJobObject(self.0, JobObjectBasicAccountingInformation, (&mut info as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(), size, None) };
+        // (In steps of 100 ns.)
+        Duration::from_nanos((info.TotalUserTime + info.TotalKernelTime).max(0) as u64 * 100)
+    }
+
     /// End every process in the job (none left: nothing happens).
-    fn end(&self) {
+    pub(super) fn end(&self) {
         // SAFETY: our handle, open until Drop.
         unsafe {
             let _ = TerminateJobObject(self.0, 1);

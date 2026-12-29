@@ -141,6 +141,8 @@ pub enum Command {
     Profile(crate::pages::profile::ProfileCmd),
     #[cfg(windows)]
     PhoneFolder(crate::services::phone_folder::Action),
+    #[cfg(windows)]
+    Code(CodeCmd),
     Meeting(MeetingCmd),
     Media(MediaCmd),
     /// Open a file/folder with its default handler.
@@ -232,4 +234,12 @@ pub enum DownloadCmd {
     Reveal(u64),
     /// Put the clipboard's link in the page's link field.
     PasteLink,
+}
+
+/// What Settings' Code today section asks for.
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodeCmd {
+    /// Let the person pick a folder.
+    AddFolder,
 }

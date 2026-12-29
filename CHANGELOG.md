@@ -14,6 +14,7 @@
 - **AI usage shows what you used**, not only what is left: Claude Code and Codex side by side with their limits, today's tokens, sessions, last model and project, and an estimate at API list prices, over a map of your active days. Counted on this PC from the tools' own logs; only the counts are kept.
 - **Who is working now** (with AI usage, on Windows): Claude's and Codex's marks on the closed island while they work, with a dot when Claude waits for you and a tick when a turn is done. A click opens the AI tab; a switch in Settings, AI, turns it off.
 - **What agents are doing** (with AI usage, on Windows): the AI tab shows each Claude Code and Codex session and each of their subagents while they work: what it reads, edits, runs, searches or calls right now, for how long, and the last things it did. Names only, never the conversation; collected only while the tab is open and kept nowhere. A switch in Settings, AI, turns it off.
+- **Code today** (Windows): today's commits, pushes, pulls and changed lines rest on the closed island, and each commit, push and pull gets its own short animation. Projects where Claude Code or Codex worked are found by themselves; add or remove others in Settings, Code today ([details](docs/code-today.md)). It only reads.
 - **Fixed:** with a mail account connected, Notchera could crash at any moment while talking to the server.
 
 ## 0.1.0

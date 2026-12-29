@@ -198,6 +198,11 @@ pub enum AppEvent {
     Agents(u32, poni_core::agent_activity::Marks),
     /// What each agent does, while the AI page is open.
     AgentLive(u32, Vec<poni_core::agent_live::Panel>),
+    /// Commits, pushes, pulls and lines of today, and which watcher says so
+    /// (`services::code_today`).
+    Code(u32, Box<crate::services::code_today::Report>),
+    /// The projects in the folder the person picked; `None` = they picked none.
+    CodeFolder(Option<Vec<String>>),
 
     /// Start with Windows is on (true) or off, read for the Settings page.
     Autostart(bool),

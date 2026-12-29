@@ -16,27 +16,22 @@
 #[path = "agent_live.rs"]
 mod live;
 
+use super::folders::{long, Folder, Handle};
 use crate::events::{AppEvent, EventSink};
 use poni_core::agent_activity::{codex_thread, marks, running, Agent, Follow, Kind, Live, Marks, Running, Session, TOOL_SILENCE_S};
 use std::collections::{HashMap, HashSet};
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::io::Read;
-use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
-use windows::core::{PCWSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, BOOL, FILETIME, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
-use windows::Win32::Storage::FileSystem::{
-    CreateFileW, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_FILE_NAME,
-    FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
-};
+use windows::core::PWSTR;
+use windows::Win32::Foundation::{FILETIME, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
 use windows::Win32::System::Threading::{
     CreateEventW, GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, SetEvent, WaitForMultipleObjects, WaitForSingleObject, INFINITE,
     PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
 };
-use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
 /// Changes come in bursts (a row, its file's time, the next row): they are
 /// read together, this long after the first.
@@ -58,19 +53,6 @@ const RETRIES: u8 = 4;
 const MOST_PROCESSES: usize = 48;
 /// Windows' buffer for the names of changed files.
 const NAMES: usize = 64 * 1024;
-
-/// A Windows handle, closed when dropped.
-struct Handle(HANDLE);
-// Kernel objects: any thread may signal and wait for them.
-unsafe impl Send for Handle {}
-unsafe impl Sync for Handle {}
-impl Drop for Handle {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = CloseHandle(self.0);
-        }
-    }
-}
 
 /// The watcher's thread; dropping this ends it.
 pub struct AgentWatch(Arc<Handle>, Arc<live::Ask>);
@@ -107,127 +89,26 @@ impl AgentWatch {
 }
 
 /// The folders the tools write to.
-struct Roots {
-    projects: PathBuf,
+pub(super) struct Roots {
+    pub projects: PathBuf,
     running: PathBuf,
-    codex: PathBuf,
+    pub codex: PathBuf,
 }
 
 impl Roots {
-    fn here() -> Self {
+    pub fn here() -> Self {
         let home = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default();
         let or_home = |var: &str, name: &str| std::env::var_os(var).filter(|v| !v.is_empty()).map_or_else(|| home.join(name), PathBuf::from);
         Self::at(&or_home("CLAUDE_CONFIG_DIR", ".claude"), &or_home("CODEX_HOME", ".codex"))
     }
-    fn at(claude: &Path, codex: &Path) -> Self {
+    pub fn at(claude: &Path, codex: &Path) -> Self {
         let (claude, codex) = (long(claude), long(codex));
         Self { projects: claude.join("projects"), running: claude.join("sessions"), codex: codex.join("sessions") }
     }
 }
 
-/// `p` in the form Windows takes at any length (`\\?\C:\...`): Claude Code
-/// names a project's folder after its whole path, so its logs easily pass
-/// the 260 characters where plain paths end, and are silently missing there.
-fn long(p: &Path) -> PathBuf {
-    // Absolute, and with backslashes only: Windows changes nothing in this form.
-    let p = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
-    let s = p.as_os_str().to_string_lossy();
-    if s.starts_with(r"\\?\") || s.starts_with(r"\\.\") {
-        return p;
-    }
-    let mut out = OsString::from(if s.starts_with(r"\\") { r"\\?\UNC\" } else { r"\\?\" });
-    if s.starts_with(r"\\") {
-        out.push(OsString::from_wide(&p.as_os_str().encode_wide().skip(2).collect::<Vec<_>>()));
-    } else {
-        out.push(&p);
-    }
-    out.into()
-}
-
 fn now() -> f64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
-}
-
-// ------------------------------------------------------------------- folders
-
-/// Windows' notices about one folder.
-struct Folder {
-    path: PathBuf,
-    deep: bool,
-    dir: Handle,
-    event: Handle,
-    // Both are written by Windows while a request is out: they stay put.
-    io: Box<OVERLAPPED>,
-    names: Box<[u32]>,
-}
-
-impl Folder {
-    fn open(path: &Path, deep: bool) -> Option<Self> {
-        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-        let dir = unsafe {
-            CreateFileW(
-                PCWSTR(wide.as_ptr()),
-                FILE_LIST_DIRECTORY.0,
-                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                None,
-                OPEN_EXISTING,
-                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
-                None,
-            )
-        };
-        let dir = Handle(dir.ok()?);
-        let event = Handle(unsafe { CreateEventW(None, true, false, None).ok()? });
-        let io = Box::new(OVERLAPPED { hEvent: event.0, ..Default::default() });
-        let mut f = Self { path: path.to_path_buf(), deep, dir, event, io, names: vec![0u32; NAMES / 4].into_boxed_slice() };
-        f.arm().then_some(f)
-    }
-
-    fn arm(&mut self) -> bool {
-        let what = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
-        unsafe { ReadDirectoryChangesW(self.dir.0, self.names.as_mut_ptr().cast(), NAMES as u32, BOOL::from(self.deep), what, None, Some(&mut *self.io), None) }.is_ok()
-    }
-
-    /// The files that changed, `Err(false)` when there were too many to name
-    /// and `Err(true)` when the folder is gone.
-    fn changed(&mut self) -> Result<Vec<PathBuf>, bool> {
-        let mut bytes = 0;
-        let got = unsafe { GetOverlappedResult(self.dir.0, &*self.io, &mut bytes, false) };
-        let mut out = Vec::new();
-        if got.is_ok() {
-            // FILE_NOTIFY_INFORMATION: next entry's offset, action, the
-            // name's length in bytes, the name.
-            // (The last name can end halfway through a word.)
-            let words = &self.names[..(bytes as usize).div_ceil(4).min(self.names.len())];
-            let mut at = 0;
-            while let Some(&[next, _, len]) = words.get(at..at + 3) {
-                let name = words[at + 3..].iter().flat_map(|w| [*w as u16, (*w >> 16) as u16]).take(len as usize / 2).collect::<Vec<_>>();
-                out.push(self.path.join(OsString::from_wide(&name)));
-                if next == 0 {
-                    break;
-                }
-                at += next as usize / 4;
-            }
-        }
-        if got.is_err() || !self.arm() {
-            return Err(true);
-        }
-        if out.is_empty() {
-            return Err(false);
-        }
-        Ok(out)
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        // Windows must be done with the buffer before it is freed.
-        unsafe {
-            if CancelIoEx(self.dir.0, Some(&*self.io)).is_ok() {
-                let mut n = 0;
-                let _ = GetOverlappedResult(self.dir.0, &*self.io, &mut n, true);
-            }
-        }
-    }
 }
 
 // ----------------------------------------------------------------- processes
@@ -326,7 +207,7 @@ impl Watcher {
         // One that isn't there yet (the tool was never used) is looked for
         // again the next time the watcher starts.
         let mut folders: Vec<Folder> =
-            [(&self.roots.projects, true), (&self.roots.running, false), (&self.roots.codex, true)].into_iter().filter_map(|(p, deep)| Folder::open(p, deep)).collect();
+            [(&self.roots.projects, true), (&self.roots.running, false), (&self.roots.codex, true)].into_iter().filter_map(|(p, deep)| Folder::open(p, deep, NAMES)).collect();
         if folders.is_empty() {
             return;
         }
@@ -601,7 +482,7 @@ impl Watcher {
 
 /// Every log under `dir` with the time in its folder entry. Links are not
 /// followed.
-fn logs_in(dir: &Path, out: &mut Vec<(SystemTime, PathBuf)>) {
+pub(super) fn logs_in(dir: &Path, out: &mut Vec<(SystemTime, PathBuf)>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for e in entries.flatten() {
         let Ok(kind) = e.file_type() else { continue };
@@ -689,13 +570,6 @@ mod tests {
     }
 
     #[test]
-    fn any_path_becomes_a_long_one() {
-        assert_eq!(long(Path::new(r"C:\Users\x/.claude")), Path::new(r"\\?\C:\Users\x\.claude"));
-        assert_eq!(long(Path::new(r"\\server\share\a")), Path::new(r"\\?\UNC\server\share\a"));
-        assert_eq!(long(Path::new(r"\\?\C:\a")), Path::new(r"\\?\C:\a"));
-    }
-
-    #[test]
     fn a_session_past_260_characters_is_seen_from_start_to_end() {
         let t = Temp::new("long");
         let project = t.roots().projects.join("p".repeat(200));
@@ -727,22 +601,6 @@ mod tests {
         // Closed: gone at once.
         std::fs::remove_file(t.roots().running.join(format!("{}.json", std::process::id()))).unwrap();
         assert_ne!(w.next(), WORKING);
-    }
-
-    #[test]
-    fn a_changed_files_name_arrives_whole_whatever_its_length() {
-        let t = Temp::new("names");
-        let dir = t.roots().projects;
-        let mut f = Folder::open(&dir, true).unwrap();
-        for name in ["a.jsonl", "ab.jsonl", "abc.jsonl", "abcd.jsonl"] {
-            std::fs::write(dir.join(name), "x").unwrap();
-            assert_eq!(unsafe { WaitForSingleObject(f.event.0, 5000) }, WAIT_OBJECT_0);
-            // Every notice of this file, the late ones too.
-            while unsafe { WaitForSingleObject(f.event.0, 200) } == WAIT_OBJECT_0 {
-                let got = f.changed().unwrap();
-                assert!(got.iter().all(|p| *p == dir.join(name)), "{name}: {got:?}");
-            }
-        }
     }
 
     #[test]

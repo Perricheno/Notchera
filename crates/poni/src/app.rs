@@ -3,7 +3,7 @@
 
 use crate::activities::{self, Mode};
 use crate::clock;
-use crate::commands::{Command, MediaCmd, NotifyCmd, PhoneCmd, UsageCmd};
+use crate::commands::{CodeCmd, Command, MediaCmd, NotifyCmd, PhoneCmd, UsageCmd};
 use crate::events::{AppEvent, AppleMusicStatus, EventSink, SendHwnd, WM_APP_APPBAR, WM_APP_EVENT, WM_APP_FRAME, WM_APP_TRAY};
 use crate::gfx::{px_rect, px_union, scale_about, union_rect, Canvas, Gfx, HitMask};
 use crate::icons::Icon;
@@ -495,6 +495,11 @@ pub struct App {
     /// Its marks were wanted when last looked.
     agent_marks: bool,
     agent_generation: u32,
+    /// Code today's watcher and what it was started with (`sync_code`).
+    code_watch: Option<(services::code_today::CodeWatch, services::code_today::Choice)>,
+    code_generation: u32,
+    /// The day it was last told of.
+    code_day: u8,
     /// Show over games: the game's frames, counted while the readout shows.
     frames: Option<services::frames::Frames>,
     /// The process whose frames count (the full-screen app).
@@ -751,6 +756,9 @@ impl App {
             agent_watch: None,
             agent_marks: false,
             agent_generation: 0,
+            code_watch: None,
+            code_generation: 0,
+            code_day: 0,
             frames: None,
             game_pid: None,
             game_peek_until: 0.0,
@@ -2002,6 +2010,12 @@ impl App {
             }
             TIMER_MINUTE => {
                 self.schedule_minute_timer();
+                // A new day: the counter starts from nothing.
+                let day = clock::local_now().day;
+                if let Some((w, _)) = self.code_watch.as_ref().filter(|_| self.code_day != day) {
+                    w.nudge();
+                    self.code_day = day;
+                }
                 self.calendars_tick();
                 self.iphone_tick();
             }
@@ -2087,6 +2101,7 @@ impl App {
     /// thread starts the first time either wants it (`Services::usage_watch`).
     fn set_usage_watch(&mut self) {
         self.sync_agents();
+        self.sync_code();
         // The self-test's scenes show made-up readings: nothing is read.
         let here = !self.locked && !self.display_off && self.selftest.is_none();
         let w = services::usage::Watch {
@@ -2140,6 +2155,65 @@ impl App {
         if let Some(w) = &self.agent_watch {
             w.detail(page);
         }
+    }
+
+    /// Code today: its watcher runs while one of its two switches is on, and
+    /// starts anew when the projects change. With nobody at the PC it still
+    /// notices commits, whose pictures wait. Every frame; it does something
+    /// only on a change.
+    fn sync_code(&mut self) {
+        // The self-test shows made-up days.
+        if self.selftest.is_some() || self.in_selftest {
+            return;
+        }
+        self.st.code.still = self.animations_off || self.locked || self.display_off;
+        let s = &self.st.settings.code;
+        let want = s.on().then(|| services::code_today::Choice { counter: s.counter, added: s.added.clone(), removed: s.removed.clone() });
+        if self.code_watch.as_ref().map(|w| &w.1) != want.as_ref() && self.services.is_some() {
+            self.code_generation = self.code_generation.wrapping_add(1);
+            // The old one ends before the new one starts.
+            self.code_watch = None;
+            self.code_watch = want.and_then(|c| Some((services::code_today::CodeWatch::start(self.code_generation, c.clone(), self.sink.clone())?, c)));
+            if self.code_watch.is_none() {
+                self.st.code.clear();
+            }
+        }
+        if let Some((w, _)) = &self.code_watch {
+            w.rest(self.locked || self.display_off || self.st.power.saver);
+        }
+    }
+
+    /// "Add folder…" in Settings, Code today.
+    fn code_cmd(&mut self, c: CodeCmd) {
+        match c {
+            CodeCmd::AddFolder if self.st.code.picking => {}
+            CodeCmd::AddFolder => {
+                self.st.code.picking = true;
+                services::code_today::pick(self.sink.clone());
+            }
+        }
+    }
+
+    fn code_folder(&mut self, found: Option<Vec<String>>) {
+        self.st.code.picking = false;
+        let Some(mut found) = found else { return };
+        const MOST: usize = services::code_today::MOST_REPOS;
+        let c = &mut self.st.settings.code;
+        let none = found.is_empty();
+        let cut = c.added.len() + found.len() > MOST;
+        found.truncate(MOST.saturating_sub(c.added.len()));
+        let any = crate::settings_window::add_projects(c, found);
+        self.st.code.note = if none {
+            Some("No Git repository in that folder")
+        } else if cut {
+            Some("24 projects are the most it follows")
+        } else {
+            (!any).then_some("That one is already added")
+        };
+        if any {
+            self.st.cmd(Command::SaveSettings);
+        }
+        self.settings_dirty();
     }
 
     /// Hide and Show change the AI tab's settings; the rest is its worker's.
@@ -2278,7 +2352,8 @@ impl App {
             self.peek_game(if self.st.settings.game_peek { "peeks picked" } else { "picked to stay" });
         }
         // The AI tab's heads-up notices: its worker reads every few minutes only while they're on.
-        if before.usage != self.st.settings.usage {
+        // Code today goes along with it (`sync_code`).
+        if before.usage != self.st.settings.usage || before.code != self.st.settings.code {
             self.set_usage_watch();
         }
         // The display the island hangs on, or its width when open (the
@@ -2671,6 +2746,17 @@ impl App {
             AppEvent::Profile(report) => self.on_profile(report),
             AppEvent::Usage(ev) => self.on_usage(ev),
             // (One from a watcher already ended says nothing.)
+            AppEvent::Code(from, report) => {
+                if from == self.code_generation && (self.code_watch.is_some() || self.in_selftest) {
+                    let news = self.st.settings.code.news;
+                    let known = self.st.code.heard && self.st.code.repos == report.repos;
+                    self.st.code.report(*report, news, now);
+                    if !known {
+                        self.settings_dirty();
+                    }
+                }
+            }
+            AppEvent::CodeFolder(found) => self.code_folder(found),
             AppEvent::Agents(from, marks) => {
                 // (With the marks switched off it is there for the page only.)
                 if from == self.agent_generation && self.agent_watch.is_some() && self.st.settings.usage.working {
@@ -3444,7 +3530,7 @@ impl App {
     /// The closed island rests invisible, a strip at the top edge that only
     /// catches the pointer: the Hidden idle look, or stepped aside.
     fn rests_hidden(&self) -> bool {
-        self.mode == Mode::Aside || (self.mode == Mode::Idle && self.st.settings.idle_style == IdleStyle::Hidden && !crate::agent_mark::shows(&self.mode, &self.st))
+        self.mode == Mode::Aside || (self.mode == Mode::Idle && self.st.settings.idle_style == IdleStyle::Hidden && !crate::agent_mark::shows(&self.mode, &self.st) && !crate::code_mark::shows(&self.mode, &self.st))
     }
 
     /// Step aside: where the island rests (what it shows at rest, the clock
@@ -3593,6 +3679,10 @@ impl App {
         if !self.in_selftest && self.last_call.tick(&mut self.st, here) {
             self.request_frame();
         }
+        // A commit's, push's or pull's picture, one after another, whenever
+        // nothing else has the island.
+        let waits = self.st.notice.as_ref().is_none_or(|n| n.stays()) && self.st.hud.is_none() && self.st.voice.phase == crate::voice_ui::Phase::Idle;
+        self.st.code.tick(now, waits && !self.fullscreen_hidden && !self.locked && !self.display_off && !self.expanded);
         self.script_tick();
         // Sun & weather, System, AI usage or Downloader switched off: its tab is gone.
         let gone = match self.st.page {
@@ -4734,6 +4824,8 @@ impl App {
                     crate::autostart::report(self.sink.clone(), Some(on));
                 }
                 Command::Phone(c) => self.phone_cmd(c),
+                Command::Code(c) if !self.in_selftest => self.code_cmd(c),
+                Command::Code(_) => {}
                 Command::PhoneFolder(c) if !self.in_selftest => self.phone_folder.run(&mut self.st, &self.sink, c),
                 Command::PhoneFolder(_) => {}
                 Command::Usage(c) => self.usage_cmd(c),
@@ -5057,6 +5149,37 @@ impl App {
     /// Self-test: what the closed island shows now, and whether it stepped aside.
     pub fn selftest_mode(&self) -> (Mode, bool) {
         (self.mode, self.st.aside)
+    }
+
+    /// Self-test only: four things happen at once in Code today. Each one's
+    /// picture has its turn, then the counter rests and nothing wakes the app.
+    pub fn selftest_code_run(&mut self) -> (bool, String) {
+        use poni_core::code_today::{News, Today, What};
+        let was = (self.st.code.clone(), self.st.now);
+        self.st.code.clear();
+        let all = [What::Commit, What::Push, What::Pull, What::Commit];
+        let news = all.map(|what| News { what, repo: "notchera".into(), commits: Some(1), lines: None }).to_vec();
+        let today = Today { commits: 2, pushes: 1, pulls: 1, ..Default::default() };
+        self.on_event(AppEvent::Code(self.code_generation, Box::new(services::code_today::Report { today, news, ..Default::default() })));
+        // As the app does: look when the wake it asked for comes.
+        let mut shown = 0;
+        let mut left = 40;
+        loop {
+            self.tick();
+            let mode = self.target_mode();
+            left -= 1;
+            match crate::code_mark::next_wake(&mode, &self.st) {
+                Some(at) if left > 0 => {
+                    shown += usize::from(mode == Mode::Code);
+                    self.st.now = at.max(self.st.now + 1e-6);
+                }
+                _ => break,
+            }
+        }
+        let mode = self.target_mode();
+        let rests = left > 0 && mode != Mode::Code && crate::code_mark::shows(&mode, &self.st);
+        (self.st.code, self.st.now) = was;
+        (shown == all.len() && rests, format!("{shown} of {} pictures, then {mode:?}", all.len()))
     }
 
     /// Self-test only: start the real Phone drop service, fetch its page from

@@ -25,6 +25,8 @@ mod activities;
 #[cfg(windows)]
 mod agent_mark;
 #[cfg(windows)]
+mod code_mark;
+#[cfg(windows)]
 mod app;
 #[cfg(windows)]
 mod autostart;
