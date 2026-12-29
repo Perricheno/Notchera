@@ -1,7 +1,7 @@
 ; Notchera installer (Inno Setup 6.5+, for the PNG wizard image).
 ;
 ; Build after `cargo build -p poni --release`:
-;   iscc /DAppVersion=0.1.1 installer\notchera.iss   -> dist\Notchera-Setup-0.1.1.exe
+;   iscc /DAppVersion=0.2.0 installer\notchera.iss   -> dist\Notchera-Setup-0.2.0.exe
 ; The dictation helper is built first, in voice\ (cargo build --release): a
 ; separate GPL-3.0 program that goes beside the app with its licence.
 ;
@@ -10,7 +10,7 @@
 ; survive uninstalling (only the cache in %LOCALAPPDATA%\Notchera is removed).
 
 #ifndef AppVersion
-  #define AppVersion "0.1.1"
+  #define AppVersion "0.2.0"
 #endif
 #ifndef ExeSource
   #define ExeSource "..\target\release\notchera.exe"

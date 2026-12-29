@@ -33,9 +33,10 @@ const AT: LocalDateTime = LocalDateTime { year: 2026, month: 10, day: 29, hour: 
 /// The weather's own: Tuesday, 15 June 2027, 14:30, as its scene has it.
 const SUMMER: LocalDateTime = LocalDateTime { year: 2027, month: 6, day: 15, hour: 14, minute: 30, second: 0 };
 
-const FILMS: [(&str, fn(&mut Film)); 18] = [
+const FILMS: [(&str, fn(&mut Film)); 19] = [
     ("hero", hero),
     ("media", media),
+    ("player", player_page),
     ("control", control),
     ("terminal", terminal),
     ("today", today),
@@ -526,6 +527,31 @@ fn media(f: &mut Film) {
     f.wait(0.95);
     f.leave();
     play_out(f, 63.6, 4.8);
+}
+
+/// The Music page's own sources, one after another. Nothing plays: each view is
+/// fed what its picture in the self-test shows.
+fn player_page(f: &mut Film) {
+    show_player(f, PlayerPicture::Discover);
+    f.roll();
+    f.wait(0.3);
+    f.open(PageKind::Media);
+    f.cover();
+    f.wait(1.1);
+    for (view, picture) in [(2, PlayerPicture::RadioPlaying), (3, PlayerPicture::Sounds), (4, PlayerPicture::Mine)] {
+        f.glide_to(wid_n("player.view", view), 0.4);
+        f.click();
+        show_player(f, picture);
+        f.glide(Point::new(f.pointer.x + 16.0, 190.0), 0.35);
+        f.wait(1.1);
+    }
+    f.close();
+}
+
+fn show_player(f: &mut Film, picture: PlayerPicture) {
+    let now = clock::mono();
+    let cover = f.t.art.clone().unwrap_or_else(|| sample_icon(0x4a7dbd));
+    player::seed(f.st(), Some(picture), &cover, now);
 }
 
 fn quick_settings() -> crate::services::quick::Snapshot {

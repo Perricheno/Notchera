@@ -42,7 +42,7 @@ Drawn by the app itself with made-up data.
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/media/terminal.gif" alt="The Terminal tab: cargo test is typed and six tests pass"><br><b>Terminal.</b> A real shell inside the island.</td>
-<td width="50%" valign="top"><img src="docs/media/today.gif" alt="The Today tab: the list of events scrolls, then jumps to the day clicked in the calendar"><br><b>Today.</b> Your calendar and what comes next.</td>
+<td width="50%" valign="top"><img src="docs/media/today.gif" alt="The Today tab: a month with dots on the days that have events; a day is clicked and its events show on the right"><br><b>Today.</b> A month you can click through, and events of your own.</td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/media/shelf.gif" alt="The Shelf tab: a file is dropped on the island and joins two others"><br><b>File shelf.</b> Drop files here, take them out later.</td>
@@ -70,7 +70,7 @@ Drawn by the app itself with made-up data.
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/media/mini-notices.gif" alt="The closed island widens for a moment for each: something copied, an app opened, a screenshot, a download, headphones, a USB drive, charging, the keyboard layout, Caps Lock"><br><b>Mini notices, closed island.</b> What just happened, in one line.</td>
-<td width="50%" valign="top"></td>
+<td width="50%" valign="top"><img src="docs/media/player.gif" alt="The Music tab: songs from Audius, a jazz radio station, a mix of rain, wind and fireplace, and the songs of a folder"><br><b>Player, radio and sounds.</b> Songs, stations, rain and your own files, without a browser.</td>
 </tr>
 </table>
 
