@@ -50,6 +50,8 @@ mod icons;
 #[cfg(any(windows, target_os = "macos"))]
 mod island;
 #[cfg(any(windows, target_os = "macos"))]
+mod event_reminder;
+#[cfg(any(windows, target_os = "macos"))]
 mod last_call;
 #[cfg(any(windows, target_os = "macos"))]
 #[cfg(any(windows, target_os = "macos"))]

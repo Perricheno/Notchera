@@ -44,7 +44,6 @@ pub mod secret;
 pub mod sound;
 pub mod notifications;
 pub mod sysmon;
-pub mod sysstats;
 pub mod terminal;
 pub mod update;
 pub mod usage;

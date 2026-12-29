@@ -2,7 +2,9 @@
 
 ## Unreleased
 
+- **Script lines glide in every time.** A line no longer jumps into place after the page rested between lines.
 - **Removed:** Japanese readings (the add-on, and romaji under Japanese lyrics). Japanese lines show as they are written, and the files the add-on had downloaded are deleted. Pronunciation under Korean and Chinese lines stays.
+- **A real calendar on the Today tab** (Windows): a month grid with previous, next and Today, every day can be pressed, and the day shows on the right with its events. Open an event for its time, place, notes and calendar, with Join, Open link and Copy. Add your own events with no account: type "Dentist tomorrow 15:30" (or "завтра", "в пятницу") or use the editor; change them, delete with Undo, and be reminded. The CPU, memory and disk tiles left this tab (the System page has them).
 
 ## 0.1.1
 

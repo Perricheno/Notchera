@@ -37,9 +37,13 @@ pub enum Icon {
     /// A magnifying glass: the Clipboard page's search.
     Search,
     Calendar,
+    #[allow(dead_code)]
     Clock,
+    #[allow(dead_code)]
     Cpu,
+    #[allow(dead_code)]
     Memory,
+    #[allow(dead_code)]
     Disk,
     Battery,
     Bolt,
@@ -136,6 +140,7 @@ pub enum Icon {
     Speaker,
     SpeakerMute,
     MicOff,
+    #[allow(dead_code)]
     Power,
     /// The Screen time tab.
     Hourglass,

@@ -62,7 +62,7 @@ use crate::paths;
 use crate::png;
 use crate::state::{
     AppState, FpsAccess, GameState, Hud, HudKind, LyricsState, LyricsStatus, MediaSession, Notice, NoticeAction,
-    PhoneAsk, PhoneDrop, PhoneTransfer, PowerState, SysStats, VolumeState,
+    PhoneAsk, PhoneDrop, PhoneTransfer, PowerState, VolumeState,
 };
 use crate::ui::{wid, wid_n};
 use poni_core::addons::{Status as AddonStatus, AI_USAGE, CAFFEINE, DOWNLOADER, HEALTH, MEETING_NOTES, SCRIPT_READER, SYSTEM, WEATHER};
@@ -578,18 +578,6 @@ fn system_readings(p: crate::services::sysmon::Probe) -> (bool, String) {
         },
     );
     (ok, detail)
-}
-
-fn fake_stats() -> SysStats {
-    SysStats {
-        valid: true,
-        cpu: 0.23,
-        mem_used: GIB * 96 / 10,
-        mem_total: GIB * 16,
-        disk_free: GIB * 212,
-        disk_total: GIB * 476,
-        uptime_s: 3 * 86_400 + 4 * 3600 + 12 * 60,
-    }
 }
 
 /// The WhatsApp message in the Notifications scenes (made up: the self-test
@@ -1330,10 +1318,23 @@ enum Scene {
     MeetingPill,
     /// The Health page with steps the phone last sent three days ago.
     HealthStale,
-    /// Today with a calendar linked: the meeting on now, then the weeks.
+    /// The calendar with one linked and events of one's own, on today.
     TodayDay,
-    /// Today with a date ten days on clicked in the grid: the list starts there.
+    /// A day ten days on picked in the grid.
     TodayPicked,
+    /// A day with nothing on it.
+    TodayEmpty,
+    /// A linked event opened (notes, Join), and one's own.
+    TodayDetails,
+    TodayOwnDetails,
+    /// The editor: a new event from its title, and an old one being changed.
+    TodayAdd,
+    TodayEdit,
+    /// Just deleted: "Undo".
+    TodayUndo,
+    /// The narrowest island: a day's events, and the editor.
+    TodayNarrow,
+    TodayNarrowAdd,
     /// The shelf while files are dragged over the island.
     ShelfDrop,
     ShelfPhoneFolder,
@@ -1728,7 +1729,7 @@ const SAMPLE_SCRIPT: &str = "Hi everyone, this one takes two minutes. Today I'll
 Drop any file on the island and it waits on the Shelf. Press the phone button, scan the code, and the file is on your phone. \
 No cable, no account, nothing to install on the phone.\n\nThat's it. Thanks for watching.";
 
-const SCENES: [Scene; 209] = [
+const SCENES: [Scene; 217] = [
     Scene::IdleClock,
     Scene::IdleEyes,
     Scene::Media,
@@ -1767,6 +1768,14 @@ const SCENES: [Scene; 209] = [
     Scene::Page(PageKind::Today),
     Scene::TodayDay,
     Scene::TodayPicked,
+    Scene::TodayEmpty,
+    Scene::TodayDetails,
+    Scene::TodayOwnDetails,
+    Scene::TodayAdd,
+    Scene::TodayEdit,
+    Scene::TodayUndo,
+    Scene::TodayNarrow,
+    Scene::TodayNarrowAdd,
     Scene::TabClick,
     Scene::GearClick,
     Scene::Page(PageKind::System),
@@ -2003,6 +2012,14 @@ impl Scene {
             Scene::HealthStale => "page-health-stale".into(),
             Scene::TodayDay => "page-today-day".into(),
             Scene::TodayPicked => "page-today-picked".into(),
+            Scene::TodayEmpty => "page-today-empty".into(),
+            Scene::TodayDetails => "page-today-details".into(),
+            Scene::TodayOwnDetails => "page-today-own-details".into(),
+            Scene::TodayAdd => "page-today-add".into(),
+            Scene::TodayEdit => "page-today-edit".into(),
+            Scene::TodayUndo => "page-today-undo".into(),
+            Scene::TodayNarrow => "page-today-narrow".into(),
+            Scene::TodayNarrowAdd => "page-today-narrow-add".into(),
             Scene::ShelfDrop => "page-shelf-drop".into(),
             Scene::ShelfPhoneFolder => "page-shelf-phone-folder".into(),
             Scene::ShelfEmpty => "page-shelf-empty".into(),
@@ -2126,7 +2143,7 @@ impl Scene {
             Scene::ProfileLarge | Scene::ProfileEdit | Scene::ProfileEmpty | Scene::ProfileLong | Scene::ProfileSparse | Scene::ProfileNarrow | Scene::ProfileWide | Scene::ProfileContact | Scene::ProfileWifi | Scene::ProfileWifiSmall => Some(PageKind::Profile),
             Scene::HealthEmpty | Scene::HealthStale => Some(PageKind::Health),
             Scene::MeetingRecording | Scene::MeetingSaved => Some(PageKind::Meeting),
-            Scene::TodayDay | Scene::TodayPicked => Some(PageKind::Today),
+            Scene::TodayDay | Scene::TodayPicked | Scene::TodayEmpty | Scene::TodayDetails | Scene::TodayOwnDetails | Scene::TodayAdd | Scene::TodayEdit | Scene::TodayUndo | Scene::TodayNarrow | Scene::TodayNarrowAdd => Some(PageKind::Today),
             Scene::ShelfDrop | Scene::ShelfPhoneFolder | Scene::ShelfEmpty | Scene::ShelfPhone | Scene::ShelfPhoneAsk | Scene::ShelfPhoneReceive
             | Scene::PhoneStarting | Scene::PhoneJoin | Scene::PhoneDirect | Scene::PhoneFallback | Scene::PhoneDenied | Scene::PhoneDownload | Scene::PhoneDone => Some(PageKind::Shelf),
             Scene::TabClick => Some(PageKind::ALL[0]),
@@ -2866,7 +2883,6 @@ impl SelfTest {
         st.pinned = false;
         st.volume = VolumeState { level: 0.64, muted: false, known: true };
         st.power = fake_power(false);
-        st.stats = fake_stats();
         self.use_24h = st.settings.use_24h;
         // PONI_SELFTEST_LIGHT=waves|off: the Music page's other lights.
         match std::env::var("PONI_SELFTEST_LIGHT").map(|v| v.trim().to_ascii_lowercase()).as_deref() {
@@ -3608,7 +3624,6 @@ impl SelfTest {
         if scene == Scene::LowBatteryHud {
             st.power.percent = LOW_BATTERY;
         }
-        st.stats = fake_stats();
         st.volume = VolumeState { level: 0.64, muted: false, known: true };
         st.pinned = false;
         st.drag_hover = scene == Scene::ShelfDrop;
@@ -3705,17 +3720,13 @@ impl SelfTest {
             _ => None,
         };
         // Made-up steps (none in the empty scene, three days old in the stale
-        // one) and a made-up calendar (Today's own page shows none linked).
+        // one) and a made-up calendar (the calendar's own page shows none linked).
         st.health = match scene {
             Scene::HealthEmpty => None,
             Scene::HealthStale => Some(sample_week(st, 3)),
             _ => Some(sample_week(st, 0)),
         };
-        st.agenda = matches!(scene, Scene::TodayDay | Scene::TodayPicked).then(|| poni_core::agenda::sample(&st.day_key(), st.local.hour as i32 * 60 + st.local.minute as i32));
-        st.ui.today_pick = (scene == Scene::TodayPicked).then(|| poni_core::agenda::day_num(&st.day_key()).unwrap_or(0) + 10);
-        st.ui.today_jump = st.ui.today_pick.is_some();
-        st.ui.today_scroll = 0.0;
-        st.ui.today_drawn = now;
+        seed_calendar(st, scene, now);
         // A made-up recording (nothing is recorded), and one saved.
         sample_voice(st, scene, now);
         st.meeting = crate::state::Meeting::default();
@@ -3811,7 +3822,7 @@ impl SelfTest {
             st.app_icons.entry(path.to_string()).or_insert_with(|| Some(sample_icon(rgb)));
         }
         seed_ai(st, scene, now);
-        st.settings.expanded_width = if matches!(scene, Scene::Ai(AiPicture::Narrow | AiPicture::LiveNarrow)) { 480.0 } else { poni_core::settings::Settings::default().expanded_width };
+        st.settings.expanded_width = if matches!(scene, Scene::Ai(AiPicture::Narrow | AiPicture::LiveNarrow) | Scene::TodayNarrow | Scene::TodayNarrowAdd) { 480.0 } else { poni_core::settings::Settings::default().expanded_width };
         match scene {
             Scene::Agents(p) => crate::agent_mark::settle(st, p.marks(), p == AgentPicture::Still),
             Scene::Code(CodePicture::BigDay) => crate::agent_mark::settle(st, AgentPicture::Several.marks(), false),
@@ -5314,6 +5325,63 @@ fn sample_phone(paired: bool, now: i64) -> crate::pages::iphone::PhoneView {
         days: 12,
         latest: Some("Today: 6,420 steps \u{b7} 4.7 km \u{b7} 310 kcal \u{b7} 32 min exercise \u{b7} slept 7 h 25 min \u{b7} 61 bpm".into()),
         ..PhoneView::default()
+    }
+}
+
+/// The calendar's pictures: invented events, some of one's own and (all but
+/// its plain page) two linked calendars' sample. Nothing is read.
+fn seed_calendar(st: &mut AppState, scene: Scene, now: f64) {
+    use crate::pages::today::{CalendarUi, Form, Ref, View};
+    use poni_core::planner::{Draft, Planner, Remind};
+    let today = poni_core::agenda::day_num(&st.day_key()).unwrap_or(0);
+    st.ui.cal = CalendarUi::default();
+    st.store.planner = Planner::default();
+    let linked = Scene::Page(PageKind::Today) != scene && Scene::page(scene) == Some(PageKind::Today);
+    st.agenda = linked.then(|| poni_core::agenda::sample(&st.day_key(), st.local.hour as i32 * 60 + st.local.minute as i32));
+    st.calendars = sample_calendars(linked, st.unix);
+    if !linked {
+        return;
+    }
+    let mut add = |days: i64, title: &str, start: Option<u16>, len: u16, colour: u8| {
+        let remind = if start.is_some() { Remind::Min10 } else { Remind::None };
+        st.store.planner.add(&Draft { title: title.into(), day: today + days, start, len, colour, remind }).unwrap_or(0)
+    };
+    add(0, "Water the plants", None, 60, 3);
+    let gym = add(0, "Climbing", Some(19 * 60), 90, 5);
+    add(1, "Dentist", Some(15 * 60 + 30), 45, 1);
+    add(3, "Return the library books", None, 60, 6);
+    add(-4, "Haircut", Some(12 * 60), 30, 2);
+    add(10, "Train to the coast", Some(8 * 60 + 15), 180, 7);
+    let feed = st.agenda.as_ref().and_then(|e| e.iter().find(|e| e.description.is_some())).map(|e| Ref::Feed { calendar: e.calendar, start: e.start.clone(), title: e.title.clone() });
+    let form = |id, title: &str, start, len, colour, remind| Form { id, title: title.into(), day: today, start, len, colour, remind, day_set: id.is_some(), time_set: id.is_some(), grab: true };
+    let cal = &mut st.ui.cal;
+    match scene {
+        Scene::TodayPicked => {
+            let (y, m, _) = poni_core::datetime::civil_from_days(today + 10);
+            (cal.pick, cal.month) = (Some(today + 10), Some((y, m)));
+        }
+        Scene::TodayEmpty => {
+            let (y, m, _) = poni_core::datetime::civil_from_days(today - 20);
+            (cal.pick, cal.month) = (Some(today - 20), Some((y, m)));
+        }
+        Scene::TodayDetails => {
+            if let Some(r) = feed {
+                cal.view = View::Details(r);
+            }
+        }
+        Scene::TodayOwnDetails => cal.view = View::Details(Ref::Own(gym)),
+        Scene::TodayAdd | Scene::TodayNarrowAdd => {
+            cal.view = View::Edit;
+            cal.form = form(None, "Dentist tomorrow 15:30", Some(9 * 60), 60, 0, None);
+        }
+        Scene::TodayEdit => {
+            cal.view = View::Edit;
+            cal.form = form(Some(gym), "Climbing", Some(19 * 60), 90, 5, Some(Remind::Hour1));
+        }
+        Scene::TodayUndo => {
+            cal.undo = st.store.planner.remove(gym).map(|e| (e, now));
+        }
+        _ => {}
     }
 }
 

@@ -44,6 +44,7 @@ pub mod nowplaying;
 pub mod peek;
 pub mod phonedrop;
 pub mod phonelink;
+pub mod planner;
 pub mod places;
 pub mod pomodoro;
 pub mod power;
