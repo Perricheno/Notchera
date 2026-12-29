@@ -507,7 +507,8 @@ impl Worker {
         if id != ProviderId::Claude {
             return;
         }
-        match usage::claude::sign_in_via(&self.dirs, |p| p.is_file()) {
+        let folders = |p: &std::path::Path| std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        match usage::claude::sign_in_via(&self.dirs, |p| p.is_file(), folders) {
             SignInVia::App => {
                 crate::pinfo!("usage: claude: sign in: the Claude app");
                 open_claude_app();

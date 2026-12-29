@@ -17,7 +17,8 @@
 //! - The Claude app's own sign-in, when Claude Code has none here (someone
 //!   who runs Claude Code only through the app, on this computer or another
 //!   one over SSH): the app keeps the tokens it gives Claude Code in its
-//!   `config.json` (`oauth:tokenCacheV2`), sealed with Electron's
+//!   `config.json` (`oauth:tokenCacheV2`; the Store package's copy is under
+//!   `%LOCALAPPDATA%\Claude-Data\<package family>`), sealed with Electron's
 //!   safeStorage ([`safe_storage`]: on a Mac the keychain item "Claude Safe
 //!   Storage", so macOS asks first, like for Claude Code's own item). The
 //!   one made for Claude Code is used as it is, never renewed: the app
@@ -31,7 +32,7 @@
 //! `ClaudeScopedWeeklyLimitMapper.swift`, `ClaudeConfigPaths.swift`.
 
 use super::safe_storage::{self, Open};
-use super::{b64url, mask_email, micros, num, reply_json, time, Ctx, Dirs, Got, Money, NetFail, Os, Outcome, Provider, ProviderId, Reach, Reply, Request, Snapshot, Source, Spend, Step, Trouble, Want, Window, WindowKind};
+use super::{b64url, mask_email, micros, num, reply_json, time, Ctx, Dirs, FileRead, Got, Money, NetFail, Os, Outcome, Provider, ProviderId, Reach, Reply, Request, Snapshot, Source, Spend, Step, Trouble, Want, Window, WindowKind};
 use poni_core::sha256::{hex, sha256};
 use serde::Deserialize;
 use serde_json::Value;
@@ -63,6 +64,11 @@ const OLD_SETTINGS: usize = 1;
 const SETTINGS: usize = 2;
 const APP_CONFIG: usize = 3;
 const KEYCHAIN: usize = 4;
+/// Windows, in the keychain's place: the Store package's `config.json`.
+const PACKAGE_CONFIGS: usize = 4;
+/// How the app's package is named in `%LOCALAPPDATA%\Claude-Data`: the start
+/// of its family name, lower case. The rest is its publisher's mark.
+const PACKAGE: &str = "anthropicpbc.claude_";
 
 pub struct Claude;
 
@@ -88,6 +94,8 @@ impl Provider for Claude {
         let mut wants = vec![Want::file(dirs.join(&root, &[".credentials.json"])), Want::file(dirs.join(&root, &[".config.json"])), Want::file(settings), app];
         if dirs.os == Os::Mac {
             wants.push(Want::Keychain { service: keychain_service(dirs), account: None });
+        } else {
+            wants.push(Want::Newest { dir: package_root(dirs), suffix: "config.json", depth: 1, count: 8, tail: APP_CONFIG_MAX });
         }
         wants
     }
@@ -106,7 +114,7 @@ impl Provider for Claude {
             // No sign-in we can read: the keychain said no, or Claude Code (or
             // the app) is here but signed out, or neither is here at all.
             _ => {
-                let here = !cx.got(CREDENTIALS).is_missing() || !settings.is_missing() || !cx.got(APP_CONFIG).is_missing() || matches!(keychain, Got::Text(_));
+                let here = !cx.got(CREDENTIALS).is_missing() || !settings.is_missing() || !app_configs(cx).is_empty() || matches!(keychain, Got::Text(_));
                 return Step::Done(Err(match keychain {
                     Got::Denied => Trouble::Denied,
                     _ if here => Trouble::SignedOut,
@@ -149,6 +157,30 @@ fn app_folder(dirs: &Dirs) -> std::path::PathBuf {
     dirs.join(&dirs.config, &["Claude"])
 }
 
+/// Where the app's Store package keeps a folder of its own on Windows.
+fn package_root(dirs: &Dirs) -> std::path::PathBuf {
+    dirs.join(&dirs.local, &["Claude-Data"])
+}
+
+/// The app's folder that `path`, a `config.json` under [`package_root`], is
+/// in: only a direct child named after the app's package.
+fn package_folder(dirs: &Dirs, path: &std::path::Path) -> Option<std::path::PathBuf> {
+    let (path, root) = (path.to_string_lossy(), package_root(dirs));
+    let rest = path.strip_prefix(root.to_string_lossy().as_ref())?.strip_prefix(['\\', '/'])?;
+    let (family, file) = rest.split_once(['\\', '/'])?;
+    (family.to_ascii_lowercase().starts_with(PACKAGE) && file == "config.json").then(|| dirs.join(&root, &[family]))
+}
+
+/// Every `config.json` of the app that was read, with the folder it is in.
+fn app_configs<'a>(cx: &'a Ctx) -> Vec<(std::path::PathBuf, &'a FileRead)> {
+    let classic = match cx.got(APP_CONFIG) {
+        Got::One(f) => Some((app_folder(cx.dirs), f)),
+        _ => None,
+    };
+    let packaged: &[FileRead] = if cx.dirs.os == Os::Windows { cx.got(PACKAGE_CONFIGS).files() } else { &[] };
+    classic.into_iter().chain(packaged.iter().filter_map(|f| Some((package_folder(cx.dirs, &f.path)?, f)))).collect()
+}
+
 /// What the card's Sign in button does ([`sign_in_via`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SignInVia {
@@ -171,7 +203,8 @@ const CLI_WINDOWS: [&str; 3] = ["~/.local/bin/claude.exe", "%APPDATA%/npm/claude
 /// program is in a place its installers use; else the Claude app, when its
 /// settings are on this computer; else `claude auth login` by name, for a
 /// program kept somewhere else.
-pub fn sign_in_via(dirs: &Dirs, is_file: impl Fn(&std::path::Path) -> bool) -> SignInVia {
+/// `folders` lists what is in a folder (the app's package has one to look for).
+pub fn sign_in_via(dirs: &Dirs, is_file: impl Fn(&std::path::Path) -> bool, folders: impl Fn(&std::path::Path) -> Vec<std::path::PathBuf>) -> SignInVia {
     let places = if dirs.os == Os::Mac { &CLI_MAC[..] } else { &CLI_WINDOWS[..] };
     let place = |p: &str| match p.split_once('/') {
         Some(("~", rest)) => dirs.home_join(&[rest]),
@@ -182,7 +215,14 @@ pub fn sign_in_via(dirs: &Dirs, is_file: impl Fn(&std::path::Path) -> bool) -> S
     if let Some(cli) = places.iter().map(|p| place(p)).find(|p| is_file(p)) {
         return SignInVia::Cli(Some(cli));
     }
-    if is_file(&dirs.join(&app_folder(dirs), &["config.json"])) {
+    let in_package = || {
+        dirs.os == Os::Windows
+            && folders(&package_root(dirs)).iter().any(|folder| {
+                let config = dirs.join(folder, &["config.json"]);
+                package_folder(dirs, &config).is_some() && is_file(&config)
+            })
+    };
+    if is_file(&dirs.join(&app_folder(dirs), &["config.json"])) || in_package() {
         return SignInVia::App;
     }
     SignInVia::Cli(None)
@@ -199,12 +239,18 @@ enum App {
 }
 
 /// The Claude app's sign-in, from its sealed token cache: opened after
-/// this reader's own reads (two more on Windows, one on a Mac).
+/// this reader's own reads (two more on Windows, one on a Mac). Read only.
 fn app_sign_in(cx: &Ctx) -> App {
-    let sealed = cx.got(APP_CONFIG).json().and_then(|v| APP_TOKENS.iter().find_map(|k| b64url(v.get(k)?.as_str()?.trim())));
-    let Some(sealed) = sealed.filter(|s| !s.is_empty()) else { return App::None };
-    let first = if cx.dirs.os == Os::Mac { KEYCHAIN + 1 } else { KEYCHAIN };
-    match safe_storage::open("Claude", &app_folder(cx.dirs), cx.dirs, &sealed, cx.got.get(first..).unwrap_or(&[])) {
+    // Of the folders the app may use, the one that holds a token cache; two
+    // that do, the one written last.
+    let sealed_in = |f: &FileRead| {
+        let v: Value = serde_json::from_str(std::str::from_utf8(&f.bytes).ok()?.trim_start_matches('\u{feff}')).ok()?;
+        APP_TOKENS.iter().find_map(|k| b64url(v.get(k)?.as_str()?.trim())).filter(|s| !s.is_empty())
+    };
+    let found = app_configs(cx).into_iter().filter_map(|(folder, f)| Some((f.modified, folder, sealed_in(f)?))).max_by_key(|c| c.0);
+    let Some((_, folder, sealed)) = found else { return App::None };
+    // After the keychain's place (on Windows, the package's files).
+    match safe_storage::open("Claude", &folder, cx.dirs, &sealed, cx.got.get(KEYCHAIN + 1..).unwrap_or(&[])) {
         Open::Need(wants) => App::Need(wants),
         Open::Done(Err(t)) => App::Failed(t),
         Open::Done(Ok(plain)) => serde_json::from_slice(&plain).ok().and_then(|v| pick(&v, cx.now)).map_or(App::Failed(Trouble::SignedOut), App::Found),
@@ -386,8 +432,8 @@ fn account(settings: &Got) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{FileRead, Method, MAX_FETCHES};
-    use std::path::PathBuf;
+    use crate::{Method, MAX_FETCHES};
+    use std::path::{Path, PathBuf};
 
     /// 2026-10-27 05:00 UTC; the fixtures' sign-in expires an hour later.
     const NOW: i64 = 1_793_077_200;
@@ -460,7 +506,8 @@ mod tests {
     fn windows_reads_the_file_in_its_home() {
         let d = Dirs::sample(Os::Windows);
         let app = Want::File { path: PathBuf::from(r"C:\Users\u\AppData\Roaming\Claude\config.json"), max: APP_CONFIG_MAX };
-        let want = vec![Want::file(PathBuf::from(r"C:\Users\u\.claude\.credentials.json")), Want::file(PathBuf::from(r"C:\Users\u\.claude\.config.json")), Want::file(PathBuf::from(r"C:\Users\u\.claude.json")), app];
+        let packages = Want::Newest { dir: PathBuf::from(r"C:\Users\u\AppData\Local\Claude-Data"), suffix: "config.json", depth: 1, count: 8, tail: APP_CONFIG_MAX };
+        let want = vec![Want::file(PathBuf::from(r"C:\Users\u\.claude\.credentials.json")), Want::file(PathBuf::from(r"C:\Users\u\.claude\.config.json")), Want::file(PathBuf::from(r"C:\Users\u\.claude.json")), app, packages.clone()];
         assert_eq!(Claude.wants(&d), want);
         let (asked, out) = run(Os::Windows, &windows(file(CREDENTIALS_JSON)), Reach::Online, &[reply(200, USAGE)]);
         assert_eq!(asked.len(), 1);
@@ -507,7 +554,8 @@ mod tests {
         let mut w = Dirs::sample(Os::Windows);
         w.env.push(("CLAUDE_CONFIG_DIR".into(), r"D:\claude".into()));
         let app = Want::File { path: PathBuf::from(r"C:\Users\u\AppData\Roaming\Claude\config.json"), max: APP_CONFIG_MAX };
-        assert_eq!(Claude.wants(&w), vec![Want::file(PathBuf::from(r"D:\claude\.credentials.json")), Want::file(PathBuf::from(r"D:\claude\.config.json")), Want::file(PathBuf::from(r"D:\claude\.claude.json")), app]);
+        let packages = Want::Newest { dir: PathBuf::from(r"C:\Users\u\AppData\Local\Claude-Data"), suffix: "config.json", depth: 1, count: 8, tail: APP_CONFIG_MAX };
+        assert_eq!(Claude.wants(&w), vec![Want::file(PathBuf::from(r"D:\claude\.credentials.json")), Want::file(PathBuf::from(r"D:\claude\.config.json")), Want::file(PathBuf::from(r"D:\claude\.claude.json")), app, packages]);
         // A blank variable is no override.
         let mut blank = Dirs::sample(Os::Mac);
         blank.env.push(("CLAUDE_CONFIG_DIR".into(), " ".into()));
@@ -565,6 +613,47 @@ mod tests {
         assert_eq!((read.len(), asked[0].headers.iter().any(|(_, v)| v == "Bearer test-token")), (0, true));
     }
 
+    /// The app's Store package keeps its files under
+    /// `%LOCALAPPDATA%\Claude-Data\<package family>`, everything here made up.
+    #[test]
+    fn the_app_is_found_where_either_build_keeps_it() {
+        let d = Dirs::sample(Os::Windows);
+        let packaged = d.join(&d.local, &["Claude-Data", "anthropicpbc.claude_x1"]);
+        let classic = d.join(&d.config, &["Claude"]);
+        let at = |folder: &Path, text: &str, modified| FileRead { path: d.join(folder, &["config.json"]), bytes: text.as_bytes().to_vec(), modified: Some(modified) };
+        let got = |plain: Got, package: Vec<FileRead>| vec![Got::Missing, Got::Missing, Got::Missing, plain, Got::Many(package)];
+        // Which folder's `Local State` it goes on to read, if any.
+        let opens = |got: &[Got]| {
+            let (_, out, read) = run_with(Os::Windows, got, Reach::Online, &[], |w: &Want| {
+                assert!(matches!(w, Want::File { .. }), "{w:?}");
+                Got::Missing
+            });
+            (read.first().and_then(|w| match w {
+                Want::File { path, .. } => Some(path.clone()),
+                _ => None,
+            }), out)
+        };
+        let state = |folder: &Path| Some(d.join(folder, &["Local State"]));
+
+        assert_eq!(opens(&got(file(APP_CONFIG_JSON), vec![])).0, state(&classic));
+        assert_eq!(opens(&got(Got::Missing, vec![at(&packaged, APP_CONFIG_JSON, NOW)])).0, state(&packaged));
+        // Both there: the one that holds a token cache, else the one written last.
+        assert_eq!(opens(&got(file("{}"), vec![at(&packaged, APP_CONFIG_JSON, NOW - 9)])).0, state(&packaged));
+        assert_eq!(opens(&got(file(APP_CONFIG_JSON), vec![at(&packaged, "{}", NOW + 9)])).0, state(&classic));
+        assert_eq!(opens(&got(Got::One(at(&classic, APP_CONFIG_JSON, NOW - 9)), vec![at(&packaged, APP_CONFIG_JSON, NOW)])).0, state(&packaged));
+        // Neither, and another program's folder is not the app's.
+        assert_eq!(opens(&got(Got::Missing, vec![])), (None, Err(Trouble::NotFound)));
+        let other = d.join(&d.local, &["Claude-Data", "someoneelse.app_x1"]);
+        assert_eq!(opens(&got(Got::Missing, vec![at(&other, APP_CONFIG_JSON, NOW)])), (None, Err(Trouble::NotFound)));
+        // A damaged file: the app is here, nobody is signed in.
+        assert_eq!(opens(&got(Got::Missing, vec![at(&packaged, "{\"oauth:toke", NOW)])), (None, Err(Trouble::SignedOut)));
+        assert_eq!(opens(&got(file("\u{0}garbage"), vec![])), (None, Err(Trouble::SignedOut)));
+
+        // And the reader asks for both places.
+        let wants = Claude.wants(&d);
+        assert!(wants.iter().any(|w| matches!(w, Want::Newest { dir, .. } if *dir == d.join(&d.local, &["Claude-Data"]))), "{wants:?}");
+    }
+
     #[test]
     fn the_claude_apps_sign_in_on_windows() {
         let d = Dirs::sample(Os::Windows);
@@ -584,7 +673,7 @@ mod tests {
                 _ => Got::Missing,
             }
         };
-        let got = [Got::Missing, Got::Missing, Got::Missing, file(APP_CONFIG_JSON)];
+        let got = [Got::Missing, Got::Missing, Got::Missing, file(APP_CONFIG_JSON), Got::Missing];
         let bearer = |asked: &[Request]| asked[0].headers.iter().find(|(k, _)| k == "Authorization").map(|(_, v)| v.clone());
         let (asked, out, read) = run_with(Os::Windows, &got, Reach::Online, &[reply(200, USAGE)], windows(cache(NOW + 3600)));
         assert!(matches!(&read[..], [Want::File { .. }, Want::Unseal { .. }]));
@@ -760,20 +849,28 @@ mod tests {
         fn on<'a>(files: &'a [&str]) -> impl Fn(&std::path::Path) -> bool + 'a {
             move |p| files.iter().any(|f| p == std::path::Path::new(f))
         }
+        let none = |_: &Path| Vec::new();
         let mac = Dirs::sample(Os::Mac);
         let app = "/Users/u/Library/Application Support/Claude/config.json";
         let cli = |p: &str| SignInVia::Cli(Some(PathBuf::from(p)));
-        assert_eq!(sign_in_via(&mac, on(&["/Users/u/.local/bin/claude", app])), cli("/Users/u/.local/bin/claude"));
-        assert_eq!(sign_in_via(&mac, on(&["/opt/homebrew/bin/claude"])), cli("/opt/homebrew/bin/claude"));
+        assert_eq!(sign_in_via(&mac, on(&["/Users/u/.local/bin/claude", app]), none), cli("/Users/u/.local/bin/claude"));
+        assert_eq!(sign_in_via(&mac, on(&["/opt/homebrew/bin/claude"]), none), cli("/opt/homebrew/bin/claude"));
         // Only the app (someone who runs Claude Code through it): open it.
-        assert_eq!(sign_in_via(&mac, on(&[app])), SignInVia::App);
+        assert_eq!(sign_in_via(&mac, on(&[app]), none), SignInVia::App);
         // Neither in a known place: `claude` as the shell finds it.
-        assert_eq!(sign_in_via(&mac, on(&[])), SignInVia::Cli(None));
+        assert_eq!(sign_in_via(&mac, on(&[]), none), SignInVia::Cli(None));
         let win = Dirs::sample(Os::Windows);
-        assert_eq!(sign_in_via(&win, on(&[r"C:\Users\u\AppData\Roaming\npm\claude.cmd"])), cli(r"C:\Users\u\AppData\Roaming\npm\claude.cmd"));
-        assert_eq!(sign_in_via(&win, on(&[r"C:\Users\u\.local\bin\claude.exe"])), cli(r"C:\Users\u\.local\bin\claude.exe"));
-        assert_eq!(sign_in_via(&win, on(&[r"C:\Users\u\AppData\Roaming\Claude\config.json"])), SignInVia::App);
-        assert_eq!(sign_in_via(&win, on(&[])), SignInVia::Cli(None));
+        assert_eq!(sign_in_via(&win, on(&[r"C:\Users\u\AppData\Roaming\npm\claude.cmd"]), none), cli(r"C:\Users\u\AppData\Roaming\npm\claude.cmd"));
+        assert_eq!(sign_in_via(&win, on(&[r"C:\Users\u\.local\bin\claude.exe"]), none), cli(r"C:\Users\u\.local\bin\claude.exe"));
+        assert_eq!(sign_in_via(&win, on(&[r"C:\Users\u\AppData\Roaming\Claude\config.json"]), none), SignInVia::App);
+        assert_eq!(sign_in_via(&win, on(&[]), none), SignInVia::Cli(None));
+        // The Store package's folder, and only the app's own.
+        let data = r"C:\Users\u\AppData\Local\Claude-Data";
+        let folders = |name: &'static str| move |p: &Path| if p == Path::new(data) { vec![PathBuf::from(format!(r"{data}\{name}"))] } else { Vec::new() };
+        let packaged = r"C:\Users\u\AppData\Local\Claude-Data\anthropicpbc.claude_x1\config.json";
+        assert_eq!(sign_in_via(&win, on(&[packaged]), folders("anthropicpbc.claude_x1")), SignInVia::App);
+        let other = r"C:\Users\u\AppData\Local\Claude-Data\other.app_x1\config.json";
+        assert_eq!(sign_in_via(&win, on(&[other]), folders("other.app_x1")), SignInVia::Cli(None));
     }
 
     #[test]
