@@ -7,3 +7,5 @@ site/places/** -text
 # yt-dlp's recorded output (crates/poni-core/tests/fixtures/ytdlp): the parser
 # tests read the bytes yt-dlp wrote, so no line-ending conversion on checkout.
 crates/poni-core/tests/fixtures/ytdlp/** -text
+# The README's moving pictures.
+docs/media/*.gif binary

@@ -152,6 +152,12 @@ pub fn revision() -> u64 {
     REVISION.load(Ordering::Relaxed)
 }
 
+/// An invented history for the self-test: nothing is counted or saved.
+pub fn set_demo(history: History) {
+    *lock(&SHARED) = Some(Shared { history, tracker: Tracker::default(), writable: false, dirty: false, wiped: false });
+    REVISION.fetch_add(1, Ordering::Relaxed);
+}
+
 pub fn view(today: &LocalDateTime) -> View {
     match lock(&SHARED).as_ref() {
         Some(Shared { history: h, .. }) => View {

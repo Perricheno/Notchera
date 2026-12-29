@@ -40,6 +40,11 @@
 //! their own times), whenever CI runs it; PONI_SELFTEST_DIORAMA=night holds
 //! them at 21:30 instead: every scene in the night look.
 //!
+//! PONI_SELFTEST_REEL=<film>[,<film>...] or all takes the README's films
+//! instead of the scenes (`film.rs` has the list: hero, a tab's page key,
+//! code-today, agents): `<dir>/<film>/NNN.png`, 25 a second, for
+//! `tools/media` to turn into docs/media/*.gif.
+//!
 //! PONI_SELFTEST_ADDONS=download also downloads the add-ons'
 //! files from their release while the scenes run and checks each one
 //! (`addon-download`; Windows CI only, it needs github.com).
@@ -90,6 +95,8 @@ use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, GetWindowRect, IsWindowVisible, GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
+
+mod film;
 
 // ---------------------------------------------------------------- timing
 
@@ -2616,6 +2623,8 @@ pub struct SelfTest {
     /// PONI_SELFTEST_SCROLL=<Hz>: after the scenes, film the lyrics moving to
     /// the next line on a held clock, one frame per refresh at that rate.
     scroll_hz: Option<f64>,
+    /// PONI_SELFTEST_REEL: the films to take instead of the scenes.
+    reel: Option<String>,
     dpi_applied: bool,
     /// PONI_SELFTEST_THEME=glass|pill|diorama: run every scene in that theme.
     theme: Theme,
@@ -2717,6 +2726,7 @@ impl SelfTest {
             anim: std::env::var("PONI_SELFTEST_ANIM").is_ok_and(|v| v.trim() == "1"),
             media_loop: std::env::var("PONI_SELFTEST_LOOP").is_ok_and(|v| v.trim() == "1"),
             scroll_hz: std::env::var("PONI_SELFTEST_SCROLL").ok().and_then(|v| v.trim().parse().ok()).filter(|hz: &f64| (20.0..=500.0).contains(hz)),
+            reel: std::env::var("PONI_SELFTEST_REEL").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()),
             dpi_applied: false,
             theme,
             rests_only,
@@ -2924,8 +2934,17 @@ impl SelfTest {
         }
     }
 
+    /// This run takes films (`film.rs`), not scenes.
+    pub fn films(&self) -> bool {
+        self.reel.is_some()
+    }
+
     /// Called every ~50 ms; returns Some(exit code) when finished.
     pub fn step(&mut self, app: &mut App) -> Option<i32> {
+        if let Some(want) = &self.reel {
+            app.selftest_stand_in(SelfTest::new(self.dir.display().to_string()));
+            return Some(film::run(self, app, want));
+        }
         if !self.dpi_applied {
             let (ok, detail) = app.selftest_phone_drop();
             self.checks.push(check("phone-drop-server", ok, detail));

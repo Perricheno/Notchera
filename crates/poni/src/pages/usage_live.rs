@@ -67,6 +67,13 @@ impl LiveView {
         self.put(panels);
     }
 
+    /// Self-test: change the made-up agents, as news from the watcher would.
+    pub fn edit(&mut self, change: impl FnOnce(&mut Vec<Panel>)) {
+        let mut panels = self.panels.take().unwrap_or_default();
+        change(&mut panels);
+        self.put(panels);
+    }
+
     fn put(&mut self, panels: Vec<Panel>) {
         let ids: Vec<u64> = panels.iter().flat_map(|p| std::iter::once(p.id).chain(p.subs.iter().map(|s| s.id))).collect();
         self.cards.retain(|k, _| ids.contains(k));

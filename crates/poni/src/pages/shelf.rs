@@ -122,7 +122,7 @@ enum Action {
     Undo,
 }
 
-fn key(path: &str) -> String {
+pub fn key(path: &str) -> String {
     path.to_lowercase()
 }
 

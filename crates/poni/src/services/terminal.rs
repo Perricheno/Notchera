@@ -551,6 +551,8 @@ fn text_between(screen: &vt100::Screen, from: (u16, u16), to: (u16, u16)) -> Str
 
 thread_local! {
     static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
+    /// The self-test: invented output on a screen with no shell behind it.
+    static DEMO: RefCell<Option<vt100::Parser>> = const { RefCell::new(None) };
     static SELECTION: RefCell<Option<Selection>> = const { RefCell::new(None) };
     static ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
     /// A grid size waiting to settle: (rows, cols, due).
@@ -566,6 +568,19 @@ thread_local! {
 
 fn with_session<R>(f: impl FnOnce(&mut Session) -> R) -> Option<R> {
     SESSION.with(|s| s.borrow_mut().as_mut().map(f))
+}
+
+/// Self-test: show `output` as if a shell had written it. From the first call
+/// on no shell starts; `fresh` clears the screen.
+pub fn demo(output: &[u8], fresh: bool) {
+    let (rows, cols) = SIZE.get();
+    DEMO.with(|d| {
+        let mut d = d.borrow_mut();
+        if fresh {
+            *d = None;
+        }
+        d.get_or_insert_with(|| vt100::Parser::new(rows, cols, 0)).process(output);
+    });
 }
 
 fn start(rows: u16, cols: u16) {
@@ -589,6 +604,10 @@ fn start(rows: u16, cols: u16) {
 /// new grid size once it has held for a moment.
 pub fn ensure_started(rows: u16, cols: u16, now: f64) {
     SIZE.set((rows, cols));
+    let demo = DEMO.with(|d| d.borrow_mut().as_mut().map(|p| p.screen_mut().set_size(rows, cols)).is_some());
+    if demo {
+        return;
+    }
     let Some(size) = SESSION.with(|s| s.borrow().as_ref().map(|s| s.size)) else {
         // After a failure only Restart tries again.
         if ERROR.with(|e| e.borrow().is_none()) {
@@ -642,6 +661,9 @@ pub fn exit_code() -> Option<u32> {
 /// Look at the screen (scrolled as the user left it). Keep `f` short: output
 /// waits meanwhile.
 pub fn with_screen<R>(f: impl FnOnce(&vt100::Screen) -> R) -> Option<R> {
+    if DEMO.with(|d| d.borrow().is_some()) {
+        return DEMO.with(|d| d.borrow().as_ref().map(|p| f(p.screen())));
+    }
     with_session(|s| f(s.shared.parser().screen()))
 }
 

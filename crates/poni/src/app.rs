@@ -429,6 +429,9 @@ pub struct App {
     /// The self-test runs (for the whole run: `selftest` itself is taken out
     /// while a step runs).
     in_selftest: bool,
+    /// The self-test is filming for the README (`selftest/film.rs`): the
+    /// window stays hidden and never takes the focus.
+    filming: bool,
     /// The glass was still changing on the last frame (turning light or dark).
     glass_moving: bool,
     /// The Music page's light, and Windows' Animation effects switched off
@@ -724,6 +727,7 @@ impl App {
             glass: crate::glass::Glass::new(services::apps_use_light_theme()),
             last_call: Default::default(),
             in_selftest: selftest.is_some(),
+            filming: false,
             glass_moving: false,
             light: Default::default(),
             animations_off: crate::settings_host::animations_off(),
@@ -877,6 +881,8 @@ impl App {
         }
         self.schedule_minute_timer();
         if let Some(t) = self.selftest.as_mut() {
+            self.filming = t.films();
+            self.shown |= self.filming;
             t.begin(&mut self.st);
             unsafe { SetTimer(self.hwnd, TIMER_SELFTEST, 50, None) };
         }
@@ -2997,7 +3003,8 @@ impl App {
     }
 
     fn set_stats(&mut self, on: bool) {
-        if on == self.stats_on {
+        // (A film shows made-up readings only.)
+        if on == self.stats_on || self.filming {
             return;
         }
         self.stats_on = on;
@@ -3456,6 +3463,9 @@ impl App {
             return;
         }
         self.text_focus = true;
+        if self.filming {
+            return;
+        }
         unsafe {
             self.prev_foreground = GetForegroundWindow();
             self.set_noactivate(false);
@@ -3470,6 +3480,9 @@ impl App {
             return;
         }
         self.text_focus = false;
+        if self.filming {
+            return;
+        }
         self.set_noactivate(true);
         unsafe {
             if !self.prev_foreground.is_invalid() && IsWindow(self.prev_foreground).as_bool() && GetForegroundWindow() == self.hwnd {
@@ -3637,7 +3650,7 @@ impl App {
     fn refresh_time(&mut self) {
         self.st.now = clock::mono();
         self.st.local = clock::local_shown();
-        self.st.unix = clock::unix_now();
+        self.st.unix = clock::unix_shown();
     }
 
     fn tick(&mut self) {
@@ -5334,6 +5347,42 @@ impl App {
     /// The middle of a widget drawn in the last frame, found by its id.
     pub fn selftest_hit_center(&self, id: crate::ui::WidgetId) -> Option<Point> {
         self.hits.iter().find(|h| h.id == id).map(|h| h.rect.center())
+    }
+
+    /// Film: `t` stands in for the running self-test while it films, so
+    /// everything that rests during a self-test goes on resting.
+    pub fn selftest_stand_in(&mut self, t: selftest::SelfTest) {
+        self.selftest = Some(t);
+    }
+
+    /// Film: the pointer (window DIPs) with the left button going down or
+    /// coming up there, the wheel, and keys for the field that has the focus.
+    /// Nothing goes through Windows, so the real pointer has no part in it.
+    pub fn selftest_film_button(&mut self, down: bool) {
+        let Some(p) = self.input.mouse else { return };
+        let under = self.hit_at(p).map(|h| h.id);
+        self.input.down = down;
+        if down {
+            (self.input.pressed_id, self.input.just_pressed, self.input.press_pos) = (under, true, Some(p));
+        } else if let Some(id) = self.input.pressed_id.take() {
+            self.input.released = Some((id, p));
+            if under == Some(id) {
+                self.input.clicked = Some((id, MouseButton::Left));
+            }
+        }
+    }
+
+    /// Film: the press ends without a click (the film shows what it does).
+    pub fn selftest_film_let_go(&mut self) {
+        (self.input.down, self.input.pressed_id) = (false, None);
+    }
+
+    pub fn selftest_film_wheel(&mut self, notches: f32) {
+        self.input.wheel += notches;
+    }
+
+    pub fn selftest_film_key(&mut self, k: crate::ui::KeyInput) {
+        self.input.keys.push(k);
     }
 
     pub fn selftest_click(&mut self, p: Point) {

@@ -88,6 +88,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect);  // draw and handle inp
 | `settings_window.rs`, `settings_host.rs` | the Advanced settings window |
 | `dragdrop.rs`, `shell.rs`, `tray.rs`, `autostart.rs` | OS integration |
 | `selftest.rs` | `notchera.exe --selftest <dir>`: every state drawn, checked and saved as screenshots |
+| `selftest/film.rs` | the README's films (`PONI_SELFTEST_REEL`), which `tools/media` turns into `docs/media/*.gif` |
 
 ## Data
 

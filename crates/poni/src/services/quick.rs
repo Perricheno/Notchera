@@ -169,6 +169,11 @@ pub fn snapshot() -> Snapshot {
     lock(&SNAPSHOT).clone().unwrap_or_default()
 }
 
+/// Invented readings for the self-test: no worker runs there, so they stay.
+pub fn set_demo(s: Snapshot) {
+    *lock(&SNAPSHOT) = Some(s);
+}
+
 /// The page is showing: start the worker (no-op if it runs).
 pub fn opened() {
     let mut worker = lock(&WORKER);

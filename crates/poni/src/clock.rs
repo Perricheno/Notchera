@@ -1,7 +1,7 @@
 //! Clocks: monotonic seconds for animation/timers, local wall time for display.
 
 use poni_core::datetime::{civil_from_days, LocalDateTime};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use windows::Win32::Foundation::SYSTEMTIME;
@@ -15,6 +15,8 @@ static HELD: AtomicU64 = AtomicU64::new(u64::MAX);
 /// year, then a byte each for the month, day, hour, minute and second;
 /// `u64::MAX` = not held).
 static HELD_LOCAL: AtomicU64 = AtomicU64::new(u64::MAX);
+/// A README film holds the Unix time the island shows here (`i64::MAX` = not held).
+static HELD_UNIX: AtomicI64 = AtomicI64::new(i64::MAX);
 
 /// Monotonic seconds since the process started.
 pub fn mono() -> f64 {
@@ -33,6 +35,20 @@ pub fn hold(t: Option<f64>) {
 
 pub fn unix_now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// The Unix time the island shows: now, unless a film holds another
+/// ([`hold_unix`]) that goes with its made-up date.
+pub fn unix_shown() -> i64 {
+    match HELD_UNIX.load(Ordering::Relaxed) {
+        i64::MAX => unix_now(),
+        held => held,
+    }
+}
+
+/// Self-test only, as [`hold_local`]: hold `unix_shown()` at `t`.
+pub fn hold_unix(t: Option<i64>) {
+    HELD_UNIX.store(t.unwrap_or(i64::MAX), Ordering::Relaxed);
 }
 
 /// 100-ns ticks since 1601-01-01 UTC (Windows FILETIME / WinRT DateTime).

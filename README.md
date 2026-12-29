@@ -7,6 +7,8 @@
 
 Notchera is a small black island at the top of your screen. While it rests it shows the time or what is playing; hover it and it opens into pages. It needs no account.
 
+<p align="center"><img src="docs/media/hero.gif" width="830" alt="The closed island opens on Music, steps through Control, Today, Clipboard and Screen time, and closes"></p>
+
 ## Features
 
 - **Music with lyrics.** What plays on your PC, with cover art, controls and time-synced lyrics. Romaji under Japanese, Korean and Chinese lines. A soft live light in the album's colours: Glow, Waves or Off.
@@ -26,6 +28,45 @@ Notchera is a small black island at the top of your screen. While it rests it sh
 - **Appearance.** Classic, Glass, Pill and Diorama themes, and a choice of what the resting island shows.
 
 The **+** tab has more add-ons, among them a teleprompter, a meeting recorder, caffeine tracking, sun and weather, AI coding plan usage and a video downloader. Each stays off until you switch it on.
+
+## See it
+
+Drawn by the app itself with made-up data.
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/media/media.gif" alt="The Music tab: a cover, player buttons and lyrics that move with the song over a coloured light"><br><b>Music.</b> Cover, controls and lyrics in time with the song.</td>
+<td width="50%" valign="top"><img src="docs/media/control.gif" alt="The Control tab: Bluetooth is switched on, the volume drawn up, the microphone muted"><br><b>Control centre.</b> Wi-Fi, Bluetooth, volume, brightness and the microphone.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/media/terminal.gif" alt="The Terminal tab: cargo test is typed and six tests pass"><br><b>Terminal.</b> A real shell inside the island.</td>
+<td width="50%" valign="top"><img src="docs/media/today.gif" alt="The Today tab: the list of events scrolls, then jumps to the day clicked in the calendar"><br><b>Today.</b> Your calendar and what comes next.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/media/shelf.gif" alt="The Shelf tab: a file is dropped on the island and joins two others"><br><b>File shelf.</b> Drop files here, take them out later.</td>
+<td width="50%" valign="top"><img src="docs/media/clipboard.gif" alt="The Clipboard tab: the history scrolls, then shows pictures only"><br><b>Clipboard.</b> What you copied, as text, pictures and files.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/media/tasks.gif" alt="The Tasks tab: a task is typed and added, another is ticked off"><br><b>Tasks.</b> Type, press Enter, tick it off.</td>
+<td width="50%" valign="top"><img src="docs/media/focus.gif" alt="The Focus tab: a 25-minute timer starts, counts down and is reset"><br><b>Focus timer.</b> Work and break phases.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/media/screentime.gif" alt="The Screen time tab: a chart of today by the hour, then of the week by the day"><br><b>Screen time.</b> Today by the hour, the week by the day.</td>
+<td width="50%" valign="top"><img src="docs/media/profile.gif" alt="The Profile tab: the QR code changes from a website to an email address and a contact"><br><b>Profile card.</b> Your contacts as a QR code.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/media/ai.gif" alt="The AI tab: live steps of Claude Code and Codex, below them how much of each plan is used"><br><b>AI agents.</b> What each agent does now, and what is left of your plan.</td>
+<td width="50%" valign="top"><img src="docs/media/weather.gif" alt="The Weather tab: a countdown to sunset, then the forecast by the hour and by the day"><br><b>Sun and weather.</b> The next sunrise or sunset, and the forecast.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/media/system.gif" alt="The System tab: processor, graphics and memory, with charts and the busiest apps"><br><b>System stats.</b> What the PC is busy with.</td>
+<td width="50%" valign="top"><img src="docs/media/voice.gif" alt="Dictation on the closed island: words appear as they are spoken, then the Voice tab lists them"><br><b>Dictation.</b> Speak, and the words are typed.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/media/code-today.gif" alt="The closed island shows a commit, a push and a pull, then the day's totals"><br><b>Code today, closed island.</b> A commit, a push, a pull, then the day's count.</td>
+<td width="50%" valign="top"><img src="docs/media/agents.gif" alt="The closed island with the marks of Claude and Codex: working, waiting for an answer, finished"><br><b>Agents, closed island.</b> Who is working, who waits for you, who is done.</td>
+</tr>
+</table>
 
 ## Install
 

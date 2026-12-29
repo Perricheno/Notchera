@@ -21,7 +21,7 @@ use crate::events::{AppEvent, EventSink};
 use crate::gfx::{Image, ImageData};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{LazyLock, Mutex, MutexGuard};
+use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 use windows::core::{Interface, Result as WinResult, HRESULT, HSTRING};
 use windows::Win32::Foundation::{
@@ -335,9 +335,19 @@ fn status_key(path: &str) -> String {
     path.trim().to_lowercase()
 }
 
+/// The paths of a README film's Shelf, which are on no disk.
+static DEMO: OnceLock<HashMap<String, PathKind>> = OnceLock::new();
+
+pub fn set_demo(paths: &[(&str, PathKind)]) {
+    let _ = DEMO.set(paths.iter().map(|(p, k)| (status_key(p), *k)).collect());
+}
+
 /// Last known state of `path` (None until the worker has looked at it).
 /// Cheap and non-blocking enough for the UI thread: a map lookup.
 pub fn path_kind(path: &str) -> Option<PathKind> {
+    if let Some(demo) = DEMO.get() {
+        return demo.get(&status_key(path)).copied();
+    }
     lock(&STATUS).get(&status_key(path)).copied()
 }
 
