@@ -262,6 +262,8 @@ pub struct Settings {
     pub usage: UsageSettings,
     /// Commits, pushes, pulls and lines of today on the closed island.
     pub code: CodeSettings,
+    /// One line on the closed island for a moment: a copy, a download, ...
+    pub mini: crate::mini::MiniSettings,
     /// The Record page's choices (the recorder app).
     pub record: RecordSettings,
     /// Notifications' choices: which apps the island shows, and
@@ -467,6 +469,7 @@ impl Default for Settings {
             game_peek: false,
             usage: UsageSettings::default(),
             code: CodeSettings::default(),
+            mini: Default::default(),
             record: RecordSettings::default(),
             notifications: crate::notifications::NotificationSettings::default(),
             codes: Default::default(),
@@ -637,6 +640,16 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"idle_style":"eyes","water":{"goal_ml":1500}}"#).unwrap();
         assert_eq!(s.idle_style, IdleStyle::Eyes);
         assert_eq!(s.pomodoro.focus_min, 25);
+    }
+
+    #[test]
+    fn mini_notices_come_on_with_an_older_file() {
+        let s: Settings = serde_json::from_str(r#"{"hud_volume":false}"#).unwrap();
+        assert!(s.mini.copied && s.mini.caps && !s.mini.opened);
+        let s: Settings = serde_json::from_str(r#"{"mini":{"copied":false}}"#).unwrap();
+        assert!(!s.mini.copied && s.mini.usb && !s.mini.opened);
+        let again: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(again.mini, s.mini);
     }
 
     #[test]

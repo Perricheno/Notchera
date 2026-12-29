@@ -42,7 +42,7 @@
 //!
 //! PONI_SELFTEST_REEL=<film>[,<film>...] or all takes the README's films
 //! instead of the scenes (`film.rs` has the list: hero, a tab's page key,
-//! code-today, agents): `<dir>/<film>/NNN.png`, 25 a second, for
+//! code-today, mini-notices, agents): `<dir>/<film>/NNN.png`, 25 a second, for
 //! `tools/media` to turn into docs/media/*.gif.
 //!
 //! PONI_SELFTEST_ADDONS=download also downloads the add-ons'
@@ -869,6 +869,104 @@ impl CodePicture {
     }
 }
 
+/// Mini notices (`mini_mark`), all made up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MiniPicture {
+    Text,
+    Picture,
+    Link,
+    Files,
+    Opened,
+    Screenshot,
+    Downloaded,
+    /// A name far too long for the island.
+    LongName,
+    Usb,
+    Layout,
+    CapsOn,
+    CapsOff,
+    /// The icon as it pops in.
+    Pop,
+    /// Windows' animations are off, at the first moment.
+    Still,
+    /// Over a song, and from under the Hidden look.
+    Music,
+    Hidden,
+}
+
+impl MiniPicture {
+    const ALL: [Self; 16] = [
+        Self::Text,
+        Self::Picture,
+        Self::Link,
+        Self::Files,
+        Self::Opened,
+        Self::Screenshot,
+        Self::Downloaded,
+        Self::LongName,
+        Self::Usb,
+        Self::Layout,
+        Self::CapsOn,
+        Self::CapsOff,
+        Self::Pop,
+        Self::Still,
+        Self::Music,
+        Self::Hidden,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Text => "mini-copied-text",
+            Self::Picture => "mini-copied-picture",
+            Self::Link => "mini-copied-link",
+            Self::Files => "mini-copied-files",
+            Self::Opened => "mini-app-opened",
+            Self::Screenshot => "mini-screenshot",
+            Self::Downloaded => "mini-downloaded",
+            Self::LongName => "mini-downloaded-long",
+            Self::Usb => "mini-usb",
+            Self::Layout => "mini-layout",
+            Self::CapsOn => "mini-caps-on",
+            Self::CapsOff => "mini-caps-off",
+            Self::Pop => "mini-pop",
+            Self::Still => "mini-still",
+            Self::Music => "mini-over-music",
+            Self::Hidden => "mini-hidden",
+        }
+    }
+
+    fn mini(self) -> poni_core::mini::Mini {
+        use poni_core::mini::{Copied, Mini};
+        match self {
+            Self::Text | Self::Pop | Self::Still => Mini::Copied(Copied::Text),
+            Self::Picture => Mini::Copied(Copied::Picture),
+            Self::Link | Self::Music => Mini::Copied(Copied::Link),
+            Self::Files => Mini::Copied(Copied::Files(3)),
+            Self::Opened => Mini::Opened { name: "Sketchbook".into(), path: MINI_APP.into() },
+            Self::Screenshot | Self::Hidden => Mini::Screenshot,
+            Self::Downloaded => Mini::Downloaded { name: "paper-boats.zip".into(), count: 1 },
+            Self::LongName => Mini::Downloaded { name: "The complete guide to folding paper boats, second edition.pdf".into(), count: 1 },
+            Self::Usb => Mini::Usb,
+            Self::Layout => Mini::Layout { from: "EN".into(), to: "RU".into() },
+            Self::CapsOn => Mini::Caps(true),
+            Self::CapsOff => Mini::Caps(false),
+        }
+    }
+
+    fn seed(self, st: &mut AppState) {
+        st.app_icons.entry(MINI_APP.into()).or_insert_with(|| Some(sample_icon(0xF08A5D)));
+        let age = match self {
+            Self::Pop => 0.12,
+            Self::Still => 0.0,
+            _ => 1.0,
+        };
+        crate::mini_mark::settle(st, self.mini(), age, self == Self::Still);
+    }
+}
+
+/// An invented program, never opened.
+const MINI_APP: &str = "C:\\Demo\\Sketchbook.exe";
+
 /// The Clipboard page's pictures, all on invented entries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ClipPicture {
@@ -1416,6 +1514,8 @@ enum Scene {
     Agents(AgentPicture),
     /// Commits, pushes, pulls and lines of the day (`code_mark`).
     Code(CodePicture),
+    /// "Copied", "Downloaded" and the like for a moment (`mini_mark`).
+    Mini(MiniPicture),
     /// The AI tab's heads-up notice: Claude Code close to its 5-hour limit.
     AiNotice,
     /// ...and Codex out of it.
@@ -1587,6 +1687,8 @@ fn first_scene() -> usize {
         SCENES.iter().position(|&s| s == Scene::Agents(AgentPicture::Claude)).unwrap_or(0)
     } else if std::env::var("PONI_SELFTEST_ONLY").is_ok_and(|v| v.trim() == "code") {
         SCENES.iter().position(|&s| s == Scene::Code(CodePicture::Lines)).unwrap_or(0)
+    } else if std::env::var("PONI_SELFTEST_ONLY").is_ok_and(|v| v.trim() == "mini") {
+        SCENES.iter().position(|&s| s == Scene::Mini(MiniPicture::Text)).unwrap_or(0)
     } else {
         0
     }
@@ -1664,7 +1766,7 @@ const SAMPLE_SCRIPT: &str = "Hi everyone, this one takes two minutes. Today I'll
 Drop any file on the island and it waits on the Shelf. Press the phone button, scan the code, and the file is on your phone. \
 No cable, no account, nothing to install on the phone.\n\nThat's it. Thanks for watching.";
 
-const SCENES: [Scene; 195] = [
+const SCENES: [Scene; 211] = [
     Scene::IdleClock,
     Scene::IdleEyes,
     Scene::Media,
@@ -1862,6 +1964,23 @@ const SCENES: [Scene; 195] = [
     Scene::Code(CodePicture::Still),
     Scene::Code(CodePicture::Hidden),
     Scene::Code(CodePicture::HiddenWorking),
+    // Mini notices (PONI_SELFTEST_ONLY=mini starts here).
+    Scene::Mini(MiniPicture::Text),
+    Scene::Mini(MiniPicture::Picture),
+    Scene::Mini(MiniPicture::Link),
+    Scene::Mini(MiniPicture::Files),
+    Scene::Mini(MiniPicture::Opened),
+    Scene::Mini(MiniPicture::Screenshot),
+    Scene::Mini(MiniPicture::Downloaded),
+    Scene::Mini(MiniPicture::LongName),
+    Scene::Mini(MiniPicture::Usb),
+    Scene::Mini(MiniPicture::Layout),
+    Scene::Mini(MiniPicture::CapsOn),
+    Scene::Mini(MiniPicture::CapsOff),
+    Scene::Mini(MiniPicture::Pop),
+    Scene::Mini(MiniPicture::Still),
+    Scene::Mini(MiniPicture::Music),
+    Scene::Mini(MiniPicture::Hidden),
     // Not the Terminal page: drawing it starts a real shell.
     Scene::Page(PageKind::Control),
     Scene::Page(PageKind::ScreenTime),
@@ -2016,6 +2135,7 @@ impl Scene {
             Scene::Clipboard(p) => p.name().into(),
             Scene::Agents(p) => p.name().into(),
             Scene::Code(p) => p.name().into(),
+            Scene::Mini(p) => p.name().into(),
             Scene::VoicePageListening => "voice-page-listening".into(),
             Scene::VoiceQuiet => "voice-card-quiet".into(),
             Scene::VoiceListening => "voice-card-listening".into(),
@@ -2138,7 +2258,7 @@ impl Scene {
     }
 
     fn media_playing(self) -> bool {
-        matches!(self, Scene::Media | Scene::MediaTimer | Scene::MediaLyric | Scene::AsideLyric | Scene::AsidePeek | Scene::IslandDrag | Scene::Agents(AgentPicture::Music) | Scene::Code(CodePicture::Music | CodePicture::Lyric)) || self.expanded()
+        matches!(self, Scene::Media | Scene::MediaTimer | Scene::MediaLyric | Scene::AsideLyric | Scene::AsidePeek | Scene::IslandDrag | Scene::Agents(AgentPicture::Music) | Scene::Code(CodePicture::Music | CodePicture::Lyric) | Scene::Mini(MiniPicture::Music)) || self.expanded()
     }
 
     /// The island is off the middle of the screen.
@@ -3540,6 +3660,7 @@ impl SelfTest {
             Scene::IdleStatus => IdleStyle::Status,
             Scene::Agents(AgentPicture::Hidden) | Scene::Code(CodePicture::Hidden | CodePicture::HiddenWorking) => IdleStyle::Hidden,
             Scene::Code(CodePicture::Status) => IdleStyle::Status,
+            Scene::Mini(MiniPicture::Hidden) => IdleStyle::Hidden,
             _ => IdleStyle::Clock,
         };
         if st.settings.theme != self.theme {
@@ -3799,6 +3920,10 @@ impl SelfTest {
         match scene {
             Scene::Code(p) => p.seed(st),
             _ => st.code = Default::default(),
+        }
+        match scene {
+            Scene::Mini(p) => p.seed(st),
+            _ => st.mini = Default::default(),
         }
         seed_clipboard(st, scene);
         if let Some(p) = scene.page() {
@@ -4218,7 +4343,7 @@ impl SelfTest {
             }
             // (The marks of who is working and the day's code lie on the
             // picture: not compared.)
-            if picture && !matches!(scene, Scene::Agents(_) | Scene::Code(_)) {
+            if picture && !matches!(scene, Scene::Agents(_) | Scene::Code(_) | Scene::Mini(_)) {
                 let sight = Sight::of(&app.st, rest);
                 let origin = app.selftest_capture_rect();
                 diorama_checks(&frame, app.island_body(), (origin.left, origin.top), scale, &sight, crate::pill::diorama::geom(&app.st), &mut checks);
@@ -4306,6 +4431,23 @@ impl SelfTest {
                 app.st.page = PageKind::Media;
                 let opened = app.selftest_press(at);
                 checks.push(check("agents-click", opened && app.st.page == PageKind::Ai, format!("opened: {opened}, on page '{}'", app.st.page.key())));
+            }
+        }
+        if let Scene::Mini(p) = scene {
+            let (mode, _) = app.selftest_mode();
+            checks.push(check("mini-shown", mode == Mode::Mini, format!("{mode:?}")));
+            // Still once its icon is in: no frame is drawn for it.
+            if p != MiniPicture::Pop {
+                checks.push(check("mini-frame-clock", !wants_frames, format!("the frame clock is {}", if wants_frames { "running" } else { "parked" })));
+            }
+            // As high as what rests there, whatever the theme and the size.
+            let rest = crate::activities::geom(&crate::activities::resting_mode(&app.st), &app.st).h;
+            if p != MiniPicture::Hidden {
+                checks.push(check("mini-height", (body.h - rest).abs() < 0.6, format!("{:.1} high, {rest:.1} at rest", body.h)));
+            }
+            if p == MiniPicture::Text {
+                let (ok, detail) = app.selftest_mini_run();
+                checks.push(check("mini-one-by-one", ok, detail));
             }
         }
         if let Scene::Code(p) = scene {

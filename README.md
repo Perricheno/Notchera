@@ -15,6 +15,7 @@ Notchera is a small black island at the top of your screen. While it rests it sh
 - **One-time codes.** Sign-in codes from new Gmail messages show on the island, ready to copy. You add your address and an app password in Settings.
 - **Coding agents.** What Claude Code and Codex used and have left, who is working right now, and what each agent reads, edits or runs, live.
 - **Code today.** Today's commits, pushes, pulls and changed lines on the closed island, with a short animation for each.
+- **Mini notices.** The closed island says for a moment what just happened: copied, screenshot saved, download finished, USB drive, keyboard layout, Caps Lock.
 - **Dictation.** Speak in any app and the words are typed for you, recognised on your PC.
 - **Control centre.** Wi-Fi, Bluetooth, volume, microphone, brightness, dark theme, keep awake, and one-tap actions such as screenshot, lock and sleep.
 - **Terminal.** PowerShell inside the island, with a button that starts [Claude Code](https://docs.claude.com/en/docs/claude-code) if it is installed. Start any other command-line shell or program from the prompt.
@@ -66,6 +67,10 @@ Drawn by the app itself with made-up data.
 <td width="50%" valign="top"><img src="docs/media/code-today.gif" alt="The closed island shows a commit, a push and a pull, then the day's totals"><br><b>Code today, closed island.</b> A commit, a push, a pull, then the day's count.</td>
 <td width="50%" valign="top"><img src="docs/media/agents.gif" alt="The closed island with the marks of Claude and Codex: working, waiting for an answer, finished"><br><b>Agents, closed island.</b> Who is working, who waits for you, who is done.</td>
 </tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/media/mini-notices.gif" alt="The closed island widens for a moment for each: something copied, an app opened, a screenshot, a download, headphones, a USB drive, charging, the keyboard layout, Caps Lock"><br><b>Mini notices, closed island.</b> What just happened, in one line.</td>
+<td width="50%" valign="top"></td>
+</tr>
 </table>
 
 ## Install
@@ -112,6 +117,7 @@ Notchera has no account, ads, analytics or tracking.
 - **Dictation:** speech is recognised on your PC. Its model is downloaded from [Hugging Face](https://huggingface.co/TelegramMessenger/TinyASR) when you switch it on.
 - **Add-ons:** their files are downloaded from GitHub. Japanese readings switches itself on the first time a Japanese song needs it; you can switch it off.
 - **Sun & weather:** nothing is sent until you choose a place or allow location. Then the place, rounded to about 10 km, goes to [Open-Meteo](https://open-meteo.com) for the forecast (weather data by Open-Meteo.com, CC BY 4.0), what you type in the place search goes to Open-Meteo's search, and the name of your location is looked up in files on GitHub. Sunrise, sunset and the moon are worked out on your PC.
+- **Mini notices:** look at what kind of thing was copied, not at what it says. A short text is checked in memory for being a link and kept nowhere. Key presses are not read.
 - **Code today:** reads the files Git keeps in your projects and asks the Git on your PC to count lines. It changes nothing in them and nothing leaves the PC ([details](docs/code-today.md)).
 - **AI usage:** reads each service's sign-in on your PC and asks that service only ([details](docs/ai-usage.md)).
 - **Downloader:** contacts the site of the link you paste.

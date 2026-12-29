@@ -501,6 +501,9 @@ pub struct App {
     /// Code today's watcher and what it was started with (`sync_code`).
     code_watch: Option<(services::code_today::CodeWatch, services::code_today::Choice)>,
     code_generation: u32,
+    /// The mini notices' watcher, and what it was asked for.
+    mini_watch: Option<(services::mini::MiniWatch, poni_core::mini::MiniSettings)>,
+    mini_generation: u32,
     /// The day it was last told of.
     code_day: u8,
     /// Show over games: the game's frames, counted while the readout shows.
@@ -762,6 +765,8 @@ impl App {
             agent_generation: 0,
             code_watch: None,
             code_generation: 0,
+            mini_watch: None,
+            mini_generation: 0,
             code_day: 0,
             frames: None,
             game_pid: None,
@@ -2108,6 +2113,7 @@ impl App {
     fn set_usage_watch(&mut self) {
         self.sync_agents();
         self.sync_code();
+        self.sync_mini();
         // The self-test's scenes show made-up readings: nothing is read.
         let here = !self.locked && !self.display_off && self.selftest.is_none();
         let w = services::usage::Watch {
@@ -2187,6 +2193,58 @@ impl App {
         if let Some((w, _)) = &self.code_watch {
             w.rest(self.locked || self.display_off || self.st.power.saver);
         }
+    }
+
+    /// Mini notices: their watcher runs while one of their switches is on, and
+    /// starts anew when a switch changes. Every frame; it does something only
+    /// on a change.
+    fn sync_mini(&mut self) {
+        // The self-test shows made-up ones.
+        if self.selftest.is_some() || self.in_selftest {
+            return;
+        }
+        self.st.mini.still = self.animations_off || self.locked || self.display_off;
+        let want = Some(self.st.settings.mini.clone()).filter(|m| m.any());
+        if self.mini_watch.as_ref().map(|w| &w.1) != want.as_ref() && self.services.is_some() {
+            self.mini_generation = self.mini_generation.wrapping_add(1);
+            // (The old one's thread ends on its own.)
+            self.mini_watch = want.and_then(|c| Some((services::mini::MiniWatch::start(self.mini_generation, c.clone(), self.sink.clone())?, c)));
+        }
+        if let Some((w, _)) = &self.mini_watch {
+            w.rest(self.locked || self.display_off || self.fullscreen_on, self.st.power.saver);
+        }
+    }
+
+    /// Whether the closed island has a moment for a mini notice. They come
+    /// last: whatever else pops up or records goes first.
+    fn room_for_mini(&self) -> poni_core::mini::Room {
+        use poni_core::mini::Room;
+        let st = &self.st;
+        let unseen = self.locked || self.display_off || self.fullscreen_on || self.fullscreen_hidden || self.expanded || st.aside;
+        let recording = (st.rec_live() && st.record_on()) || st.meeting.since.is_some();
+        if unseen || recording || st.game.active {
+            Room::Closed
+        } else if st.notice.is_some() || st.hud.is_some() || st.code.has_news() || st.voice.phase != crate::voice_ui::Phase::Idle {
+            Room::Taken
+        } else {
+            Room::Free
+        }
+    }
+
+    /// One arrived; false when there is nothing to show of it.
+    fn on_mini(&mut self, m: poni_core::mini::Mini, now: f64) -> bool {
+        use poni_core::mini::{Mini, Room};
+        if !self.st.settings.mini.wants(&m) || self.room_for_mini() == Room::Closed {
+            return false;
+        }
+        match &m {
+            // The Downloader tells of its own files.
+            Mini::Downloaded { name, .. } if self.st.downloads.busy() || self.st.downloads.saved(name) => return false,
+            Mini::Opened { path, .. } => self.st.cmds.push(Command::LoadAppIcon(path.clone())),
+            _ => {}
+        }
+        self.st.mini.push(m, now);
+        true
     }
 
     /// "Add folder…" in Settings, Code today.
@@ -2359,7 +2417,7 @@ impl App {
         }
         // The AI tab's heads-up notices: its worker reads every few minutes only while they're on.
         // Code today goes along with it (`sync_code`).
-        if before.usage != self.st.settings.usage || before.code != self.st.settings.code {
+        if before.usage != self.st.settings.usage || before.code != self.st.settings.code || before.mini != self.st.settings.mini {
             self.set_usage_watch();
         }
         // The display the island hangs on, or its width when open (the
@@ -2486,7 +2544,7 @@ impl App {
         // A download's bytes coming in while nobody can see the island (locked,
         // display off) wait for the next frame something else asks for: the
         // pill catches up then, as nothing else of it moves on its own.
-        let unseen = matches!(ev, AppEvent::Download { line: poni_core::ytdlp::Line::Progress { .. }, .. }) && (self.locked || self.display_off);
+        let mut unseen = matches!(ev, AppEvent::Download { line: poni_core::ytdlp::Line::Progress { .. }, .. }) && (self.locked || self.display_off);
         match ev {
             AppEvent::Calendar(done) => self.calendar_done(done),
             AppEvent::Iphone(e) => self.iphone_event(e),
@@ -2593,6 +2651,7 @@ impl App {
             }
             AppEvent::Fullscreen(on) => {
                 self.fullscreen_on = on;
+                self.sync_mini();
                 // The readout and its peeks first, then whether the island shows.
                 self.sync_game();
             }
@@ -2760,6 +2819,11 @@ impl App {
                     if !known {
                         self.settings_dirty();
                     }
+                }
+            }
+            AppEvent::Mini(from, m) => {
+                if from != self.mini_generation || (self.mini_watch.is_none() && !self.in_selftest) || !self.on_mini(m, now) {
+                    unseen = true;
                 }
             }
             AppEvent::CodeFolder(found) => self.code_folder(found),
@@ -3696,6 +3760,9 @@ impl App {
         // nothing else has the island.
         let waits = self.st.notice.as_ref().is_none_or(|n| n.stays()) && self.st.hud.is_none() && self.st.voice.phase == crate::voice_ui::Phase::Idle;
         self.st.code.tick(now, waits && !self.fullscreen_hidden && !self.locked && !self.display_off && !self.expanded);
+        // Then the mini notices, for whatever moment is left.
+        let room = self.room_for_mini();
+        self.st.mini.tick(now, room);
         self.script_tick();
         // Sun & weather, System, AI usage or Downloader switched off: its tab is gone.
         let gone = match self.st.page {
@@ -5193,6 +5260,48 @@ impl App {
         let rests = left > 0 && mode != Mode::Code && crate::code_mark::shows(&mode, &self.st);
         (self.st.code, self.st.now) = was;
         (shown == all.len() && rests, format!("{shown} of {} pictures, then {mode:?}", all.len()))
+    }
+
+    /// Self-test only: mini notices through the real event and clock. Three
+    /// copies are one notice, the next kinds follow it, a volume change goes
+    /// first, and nothing is kept for later while the island is open.
+    pub fn selftest_mini_run(&mut self) -> (bool, String) {
+        use poni_core::mini::{Copied, Mini};
+        let was = (self.st.mini.clone(), self.st.now, self.st.hud.take());
+        let send = |app: &mut Self, m: Mini| app.on_event(AppEvent::Mini(app.mini_generation, m));
+        self.st.mini.clear();
+        for m in [Mini::Copied(Copied::Text), Mini::Copied(Copied::Text), Mini::Copied(Copied::Text), Mini::Screenshot, Mini::Usb] {
+            send(self, m);
+        }
+        // As the app does: look when the wake it asked for comes.
+        let mut shown = Vec::new();
+        for _ in 0..20 {
+            self.tick();
+            let mode = self.target_mode();
+            if mode != Mode::Mini {
+                break;
+            }
+            shown.push(activities::geom(&mode, &self.st).h);
+            match crate::mini_mark::next_wake(&mode, &self.st) {
+                Some(at) => self.st.now = at.max(self.st.now + 1e-6),
+                None => break,
+            }
+        }
+        let rest = activities::geom(&activities::resting_mode(&self.st), &self.st).h;
+        let one_each = shown.len() == 3 && shown.iter().all(|h| *h == rest) && self.target_mode() != Mode::Mini;
+        send(self, Mini::Usb);
+        self.st.hud = Some(crate::state::Hud { kind: HudKind::Volume { level: 0.5, muted: false }, until: self.st.now + 1.0 });
+        self.tick();
+        let gives_way = matches!(self.target_mode(), Mode::Hud(_));
+        self.st.hud = None;
+        self.st.mini.clear();
+        self.expanded = true;
+        send(self, Mini::Usb);
+        self.expanded = false;
+        self.tick();
+        let not_later = !self.st.mini.showing();
+        (self.st.mini, self.st.now, self.st.hud) = was;
+        (one_each && gives_way && not_later, format!("{} shown one by one; gives way to a pop-up: {gives_way}; none from while it was open: {not_later}", shown.len()))
     }
 
     /// Self-test only: start the real Phone drop service, fetch its page from

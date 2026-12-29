@@ -33,7 +33,7 @@ const AT: LocalDateTime = LocalDateTime { year: 2026, month: 10, day: 29, hour: 
 /// The weather's own: Tuesday, 15 June 2027, 14:30, as its scene has it.
 const SUMMER: LocalDateTime = LocalDateTime { year: 2027, month: 6, day: 15, hour: 14, minute: 30, second: 0 };
 
-const FILMS: [(&str, fn(&mut Film)); 17] = [
+const FILMS: [(&str, fn(&mut Film)); 18] = [
     ("hero", hero),
     ("media", media),
     ("control", control),
@@ -50,6 +50,7 @@ const FILMS: [(&str, fn(&mut Film)); 17] = [
     ("system", system),
     ("voice", voice),
     ("code-today", code_today),
+    ("mini-notices", mini_notices),
     ("agents", agents),
 ];
 
@@ -107,12 +108,12 @@ struct Film<'a> {
 impl<'a> Film<'a> {
     fn new(t: &'a SelfTest, app: &'a mut App, name: &str) -> Self {
         let size = match name {
-            "code-today" | "agents" => (W, STRIP_H),
+            "code-today" | "mini-notices" | "agents" => (W, STRIP_H),
             _ => (W, H),
         };
         // The page and the card's edge fit the same picture at every width.
         app.selftest_set_dpi(match name {
-            "code-today" | "agents" => 240,
+            "code-today" | "mini-notices" | "agents" => 240,
             "terminal" => 106,
             "ai" => 128,
             _ => 144,
@@ -1033,6 +1034,44 @@ fn code_today(f: &mut Film) {
     f.wait(4.2);
     f.st().code.clear();
     f.wait(0.6);
+}
+
+/// Every mini notice, one after another, with the two pop-ups that were there
+/// before them (headphones and the charger) in their places. Each stays a
+/// little shorter than in the app.
+fn mini_notices(f: &mut Film) {
+    use poni_core::mini::{Copied, Mini};
+    const EACH: f64 = 1.4;
+    let (_, path, _) = APPS[0];
+    let mini = |f: &mut Film, m: Mini| {
+        let now = f.start + f.now();
+        f.st().hud = None;
+        f.st().mini.clear();
+        f.st().mini.push(m, now);
+        f.wait(EACH);
+    };
+    let pop_up = |f: &mut Film, kind: HudKind| {
+        let until = f.start + f.now() + 30.0;
+        f.st().mini.clear();
+        f.st().hud = Some(Hud { kind, until });
+        f.wait(EACH);
+    };
+    f.roll();
+    f.wait(0.6);
+    mini(f, Mini::Copied(Copied::Text));
+    mini(f, Mini::Copied(Copied::Picture));
+    mini(f, Mini::Copied(Copied::Link));
+    mini(f, Mini::Copied(Copied::Files(3)));
+    mini(f, Mini::Opened { name: APPS[0].0.into(), path: path.into() });
+    mini(f, Mini::Screenshot);
+    mini(f, Mini::Downloaded { name: "paper-boats.zip".into(), count: 1 });
+    pop_up(f, HudKind::Bluetooth { name: "Headphones".into(), connected: true, battery: Some(80), audio: true });
+    mini(f, Mini::Usb);
+    pop_up(f, HudKind::Charging { percent: 76, plugged: true });
+    mini(f, Mini::Layout { from: "EN".into(), to: "RU".into() });
+    mini(f, Mini::Caps(true));
+    f.st().mini.clear();
+    f.wait(1.2);
 }
 
 /// Claude starts, Codex joins, Claude asks, both finish.

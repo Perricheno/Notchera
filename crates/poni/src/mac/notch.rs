@@ -110,8 +110,8 @@ pub fn fit(m: &Mode, st: &AppState) -> Fit {
         // is a line.
         Mode::Activity(Activity::Media) if pill::lyric::current(st).is_some() => Fit::Below,
         Mode::Activity(_) => Fit::Ears,
-        // (`Code` comes on Windows only.)
-        Mode::Hud(_) | Mode::Notice | Mode::Code | Mode::Expanded(_) => Fit::Below,
+        // (`Code` and `Mini` come on Windows only.)
+        Mode::Hud(_) | Mode::Notice | Mode::Code | Mode::Mini | Mode::Expanded(_) => Fit::Below,
     }
 }
 
@@ -128,7 +128,7 @@ fn pill_fit(m: &Mode, st: &AppState) -> Fit {
         Mode::Idle if pill::diorama::shows(st) => Fit::Below,
         Mode::Idle if st.settings.idle_style == IdleStyle::Eyes => Fit::Ears,
         Mode::Idle | Mode::Aside => Fit::Inside,
-        Mode::Activity(_) | Mode::Hud(_) | Mode::Notice | Mode::Code | Mode::Expanded(_) => Fit::Below,
+        Mode::Activity(_) | Mode::Hud(_) | Mode::Notice | Mode::Code | Mode::Mini | Mode::Expanded(_) => Fit::Below,
     }
 }
 

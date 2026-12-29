@@ -372,6 +372,13 @@ pub enum Key {
     HudVolume,
     HudPower,
     HudBluetooth,
+    MiniCopied,
+    MiniOpened,
+    MiniScreenshot,
+    MiniDownloaded,
+    MiniUsb,
+    MiniLayout,
+    MiniCaps,
     RememberPage,
     StartPage,
     Tab(PageKind),
@@ -735,14 +742,33 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
             Block::Note("Only new mail is looked at. Nothing is marked read, moved or deleted."),
             Block::Note(if st.notify_can { "Codes from Windows notifications show too." } else { "Codes from Windows notifications need the packaged version of Notchera." }),
         ],
-        Section::Popups => vec![Block::Group(
-            Some("The island shows a pop-up for"),
-            vec![
-                switch(Key::HudVolume, "Volume", Some("When you change the volume or mute"), s.hud_volume),
-                switch(Key::HudPower, "Charger and battery", Some("When you plug in, unplug or run low"), s.hud_power),
-                switch(Key::HudBluetooth, "Bluetooth", Some("When headphones and other devices connect"), s.hud_bluetooth),
-            ],
-        )],
+        Section::Popups => {
+            let mut blocks = vec![Block::Group(
+                Some("The island shows a pop-up for"),
+                vec![
+                    switch(Key::HudVolume, "Volume", Some("When you change the volume or mute"), s.hud_volume),
+                    switch(Key::HudPower, "Charger and battery", Some("When you plug in, unplug or run low"), s.hud_power),
+                    switch(Key::HudBluetooth, "Bluetooth", Some("When headphones and other devices connect"), s.hud_bluetooth),
+                ],
+            )];
+            if cfg!(windows) {
+                let m = &s.mini;
+                blocks.push(Block::Group(
+                    Some("Mini notices: one line for a moment"),
+                    vec![
+                        switch(Key::MiniCopied, "Copied", Some("Only what kind of thing, never what it says"), m.copied),
+                        switch(Key::MiniScreenshot, "Screenshot saved", None, m.screenshot),
+                        switch(Key::MiniDownloaded, "Download finished", Some("New files in Downloads"), m.downloaded),
+                        switch(Key::MiniUsb, "USB drive connected", None, m.usb),
+                        switch(Key::MiniLayout, "Keyboard layout", Some("When you switch the language you type in"), m.layout),
+                        switch(Key::MiniCaps, "Caps Lock", None, m.caps),
+                        switch(Key::MiniOpened, "App opened", Some("When an app opens its first window"), m.opened),
+                    ],
+                ));
+                blocks.push(Block::Note("Quiet over full-screen apps, and on Windows 11 while Do not disturb is on."));
+            }
+            blocks
+        }
         Section::Tabs => {
             let pages = start_pages(st);
             let start = PageKind::from_key(&s.start_page);
@@ -1044,6 +1070,13 @@ pub fn apply(st: &mut AppState, key: Key, act: Act) {
         Key::HudVolume => s.hud_volume = !s.hud_volume,
         Key::HudPower => s.hud_power = !s.hud_power,
         Key::HudBluetooth => s.hud_bluetooth = !s.hud_bluetooth,
+        Key::MiniCopied => s.mini.copied = !s.mini.copied,
+        Key::MiniOpened => s.mini.opened = !s.mini.opened,
+        Key::MiniScreenshot => s.mini.screenshot = !s.mini.screenshot,
+        Key::MiniDownloaded => s.mini.downloaded = !s.mini.downloaded,
+        Key::MiniUsb => s.mini.usb = !s.mini.usb,
+        Key::MiniLayout => s.mini.layout = !s.mini.layout,
+        Key::MiniCaps => s.mini.caps = !s.mini.caps,
         Key::RememberPage => s.remember_page = !s.remember_page,
         Key::StartPage => {
             let pages = start_pages(st);

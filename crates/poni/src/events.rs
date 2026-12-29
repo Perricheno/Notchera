@@ -201,6 +201,8 @@ pub enum AppEvent {
     /// Commits, pushes, pulls and lines of today, and which watcher says so
     /// (`services::code_today`).
     Code(u32, Box<crate::services::code_today::Report>),
+    /// Something for a mini notice, from the watcher with this number.
+    Mini(u32, poni_core::mini::Mini),
     /// The projects in the folder the person picked; `None` = they picked none.
     CodeFolder(Option<Vec<String>>),
 

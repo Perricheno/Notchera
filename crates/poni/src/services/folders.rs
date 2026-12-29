@@ -5,12 +5,12 @@ use std::ffi::OsString;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{CloseHandle, BOOL, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, BOOL, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_FILE_NAME,
     FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
-use windows::Win32::System::Threading::CreateEventW;
+use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 /// A Windows handle, closed when dropped.
 pub struct Handle(pub HANDLE);
@@ -97,6 +97,25 @@ impl Folder {
 
     /// [`changed`](Self::changed), without asking for the next notice yet.
     pub fn take(&mut self) -> Result<Vec<PathBuf>, bool> {
+        Ok(self.read()?.into_iter().map(|c| c.1).collect())
+    }
+
+    /// Something changed since the last look.
+    pub fn told(&self) -> bool {
+        unsafe { WaitForSingleObject(self.event.0, 0) == WAIT_OBJECT_0 }
+    }
+
+    /// [`changed`](Self::changed), each with what happened to it
+    /// (`FILE_ACTION_ADDED` and so on), in order.
+    pub fn changes(&mut self) -> Result<Vec<(u32, PathBuf)>, bool> {
+        let got = self.read();
+        if got != Err(true) && !self.arm() {
+            return Err(true);
+        }
+        got
+    }
+
+    fn read(&mut self) -> Result<Vec<(u32, PathBuf)>, bool> {
         let mut bytes = 0;
         let got = unsafe { GetOverlappedResult(self.dir.0, &*self.io, &mut bytes, false) };
         let mut out = Vec::new();
@@ -106,9 +125,9 @@ impl Folder {
             // (The last name can end halfway through a word.)
             let words = &self.names[..(bytes as usize).div_ceil(4).min(self.names.len())];
             let mut at = 0;
-            while let Some(&[next, _, len]) = words.get(at..at + 3) {
+            while let Some(&[next, action, len]) = words.get(at..at + 3) {
                 let name = words[at + 3..].iter().flat_map(|w| [*w as u16, (*w >> 16) as u16]).take(len as usize / 2).collect::<Vec<_>>();
-                out.push(self.path.join(OsString::from_wide(&name)));
+                out.push((action, self.path.join(OsString::from_wide(&name))));
                 if next == 0 {
                     break;
                 }
@@ -140,8 +159,6 @@ impl Drop for Folder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::Foundation::WAIT_OBJECT_0;
-    use windows::Win32::System::Threading::WaitForSingleObject;
 
     #[test]
     fn any_path_becomes_a_long_one() {

@@ -25,7 +25,7 @@ use windows::Win32::System::DataExchange::{
     SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
-use windows::Win32::System::Ole::{CF_DIB, CF_DIBV5, CF_HDROP, CF_UNICODETEXT};
+use windows::Win32::System::Ole::{CF_BITMAP, CF_DIB, CF_DIBV5, CF_HDROP, CF_UNICODETEXT};
 use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -876,16 +876,51 @@ enum Read {
     Got(Payload),
 }
 
-/// What is worth keeping; the clipboard must be open. Marked content is not
-/// even read.
-unsafe fn read_clipboard() -> Read {
+/// The program that copied asks others to leave it be; the clipboard must be
+/// open.
+unsafe fn marked_private() -> bool {
     let can = format_id(w!("CanIncludeInClipboardHistory"));
     let can_include = available(can).then(|| bytes_of(can).and_then(|b| Some(u32::from_le_bytes(b.get(..4)?.try_into().ok()?))));
-    if core::is_private(
+    core::is_private(
         available(format_id(w!("ExcludeClipboardContentFromMonitorProcessing"))),
         available(format_id(w!("Clipboard Viewer Ignore"))),
         can_include,
-    ) {
+    )
+}
+
+/// What kind of thing is on the clipboard, for the mini notices, whether the
+/// history is on or not. Nothing for what this app put there itself or what is
+/// marked private. Only a text short enough to be a link is read, and
+/// forgotten at once.
+pub(crate) fn glance(hwnd: HWND) -> Option<poni_core::mini::Copied> {
+    use poni_core::mini::{Formats, LINK_MAX};
+    let (hdrop, unicode) = (u32::from(CF_HDROP.0), u32::from(CF_UNICODETEXT.0));
+    let picture = [format_id(w!("PNG")), u32::from(CF_DIB.0), u32::from(CF_DIBV5.0), u32::from(CF_BITMAP.0)];
+    let _open = OpenGuard::open(hwnd)?;
+    if available(format_id(OWN_MARK)) || unsafe { marked_private() } {
+        return None;
+    }
+    let owner = unsafe { GetClipboardOwner() }.unwrap_or_default();
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(owner, Some(&mut pid)) };
+    // (In the tests this process is the other program too.)
+    if pid == std::process::id() && !cfg!(test) {
+        return None;
+    }
+    let files = || unsafe { GetClipboardData(hdrop) }.map_or(0, |h| unsafe { DragQueryFileW(HDROP(h.0), u32::MAX, None) });
+    let text = || unsafe {
+        let short = size_of_format(unicode) <= 2 * (LINK_MAX as u64 + 8);
+        let bytes = short.then(|| bytes_of(unicode)).flatten()?;
+        let units: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&u| u != 0).collect();
+        Some(String::from_utf16_lossy(&units))
+    };
+    Formats { files: available(hdrop), text: available(unicode), picture: picture.into_iter().any(available) }.kind(files, text)
+}
+
+/// What is worth keeping; the clipboard must be open. Marked content is not
+/// even read.
+unsafe fn read_clipboard() -> Read {
+    if marked_private() {
         return Read::Nothing;
     }
     let (hdrop, unicode) = (u32::from(CF_HDROP.0), u32::from(CF_UNICODETEXT.0));

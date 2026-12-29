@@ -136,6 +136,11 @@ impl CodeView {
         self.showing
     }
 
+    /// ...or waits for it.
+    pub fn has_news(&self) -> bool {
+        self.showing || !self.queue.is_empty()
+    }
+
     fn eased(&self, now: f64) -> f32 {
         if self.still {
             return 1.0;

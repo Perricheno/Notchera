@@ -718,6 +718,9 @@ pub struct AppState {
     /// Today's commits, pushes, pulls and lines, there too (`code_mark`).
     #[cfg(windows)]
     pub code: crate::code_mark::CodeView,
+    /// "Copied", "Downloaded" and the like, there for a moment (`mini_mark`).
+    #[cfg(windows)]
+    pub mini: crate::mini_mark::MiniView,
     /// Calendar links: Settings' rows, and the events for the Today page.
     pub calendars: crate::pages::calendars::Calendars,
     /// The iPhone link: Settings' rows, and the readings for the Health page.
@@ -807,6 +810,8 @@ impl AppState {
             agent_live: Default::default(),
             #[cfg(windows)]
             code: Default::default(),
+            #[cfg(windows)]
+            mini: Default::default(),
             calendars: Default::default(),
             iphone: Default::default(),
             cmds: Vec::new(),

@@ -38,6 +38,7 @@ pub mod lrclib;
 pub mod mail;
 pub mod mediaremote;
 pub mod meeting;
+pub mod mini;
 pub mod notifications;
 pub mod nowplaying;
 pub mod peek;

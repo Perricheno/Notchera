@@ -105,6 +105,31 @@ fn settle() {
     std::thread::sleep(Duration::from_millis(300));
 }
 
+/// The mini notices' look at the clipboard, with the history off.
+fn glances(other: &Other) {
+    use poni_core::mini::Copied;
+    let see = || glance(other.0);
+    let exclude = (format_id(w!("ExcludeClipboardContentFromMonitorProcessing")), vec![0; 4]);
+    let not_kept = (format_id(w!("CanIncludeInClipboardHistory")), vec![0; 4]);
+    other.text("a few words", &[]);
+    assert_eq!(see(), Some(Copied::Text));
+    other.text(&"long ".repeat(4000), &[]);
+    assert_eq!(see(), Some(Copied::Text));
+    other.text("https://example.com/boats", &[]);
+    assert_eq!(see(), Some(Copied::Link));
+    other.text("secret", &[exclude]);
+    assert_eq!(see(), None);
+    other.text("secret", &[not_kept]);
+    assert_eq!(see(), None);
+    assert!(crate::services::clipboard::set_secret_text(other.0, "482913"));
+    assert_eq!(see(), None);
+    other.copy(&[(u32::from(CF_HDROP.0), drop_files(&["C:\\a".into(), "C:\\b".into(), "C:\\c".into()]))]);
+    assert_eq!(see(), Some(Copied::Files(3)));
+    other.copy(&[(u32::from(CF_DIB.0), vec![0; 44])]);
+    assert_eq!(see(), Some(Copied::Picture));
+    assert!(view().items.is_empty(), "nothing is kept");
+}
+
 fn child() {
     let station = station_name();
     assert!(!station.eq_ignore_ascii_case("WinSta0"), "refusing to touch the real clipboard");
@@ -112,6 +137,7 @@ fn child() {
     init_at(dir.clone());
     assert!(!listening(), "off until turned on");
     let other = Other(make_window().expect("a window"));
+    glances(&other);
     other.text("before turning on", &[]);
     turn_on();
     until("listening", listening);

@@ -53,6 +53,8 @@ pub enum Mode {
     Notice,
     /// A commit, push or pull just happened (`code_mark`; Windows only).
     Code,
+    /// One line about a copy, a download, ... (`mini_mark`; Windows only).
+    Mini,
     Expanded(PageKind),
     /// Stepped aside (`AppState::aside`): an app window sits under where
     /// the island rests (a maximized browser's tabs), so what would rest
@@ -112,6 +114,7 @@ pub fn content_key(m: &Mode) -> u32 {
         Mode::Hud(t) => 10 + *t as u32,
         Mode::Notice => 20,
         Mode::Code => 25,
+        Mode::Mini => 26,
         Mode::Expanded(_) => 30,
         Mode::Aside => 40,
     }
@@ -189,6 +192,8 @@ pub fn collapsed_mode(st: &AppState) -> Mode {
         Mode::Hud(hud_tag(&h.kind))
     } else if code_news(st) {
         Mode::Code
+    } else if mini_news(st) {
+        Mode::Mini
     } else if st.aside && !new_song_peek(st) {
         // What rests waits out of the way; what just happened (the pop-ups
         // and notices above, a new song's title) still drops down.
@@ -202,6 +207,17 @@ pub fn collapsed_mode(st: &AppState) -> Mode {
 fn code_news(st: &AppState) -> bool {
     #[cfg(windows)]
     return st.code.showing();
+    #[cfg(not(windows))]
+    {
+        let _ = st;
+        false
+    }
+}
+
+/// A mini notice has its turn.
+fn mini_news(st: &AppState) -> bool {
+    #[cfg(windows)]
+    return st.mini.showing();
     #[cfg(not(windows))]
     {
         let _ = st;
@@ -285,8 +301,9 @@ pub(crate) fn pick_accent(settings: &poni_core::settings::Settings, theme: Color
 fn closed_sized(m: &Mode, st: &AppState, g: Geom) -> Geom {
     let applies = match m {
         Mode::Idle => st.settings.idle_style != IdleStyle::Hidden && !crate::pill::diorama::shows(st),
-        // A commit's picture is one of the closed island's own.
-        Mode::Activity(_) | Mode::Code => true,
+        // A commit's picture is one of the closed island's own, as is a
+        // mini notice.
+        Mode::Activity(_) | Mode::Code | Mode::Mini => true,
         _ => false,
     };
     let Some((w, h, r)) = closed_least(st).filter(|_| applies) else { return g };
@@ -367,8 +384,10 @@ fn classic_geom(m: &Mode, st: &AppState) -> Geom {
         }
         #[cfg(windows)]
         Mode::Code => crate::code_mark::card_geom(st),
+        #[cfg(windows)]
+        Mode::Mini => crate::mini_mark::geom(st),
         #[cfg(not(windows))]
-        Mode::Code => hidden_strip(),
+        Mode::Code | Mode::Mini => hidden_strip(),
         Mode::Aside => hidden_strip(),
     }
 }
@@ -437,7 +456,7 @@ pub fn next_wake(m: &Mode, st: &AppState) -> Option<f64> {
         consider(t);
     }
     #[cfg(windows)]
-    for t in [crate::agent_mark::next_wake(m, st), crate::code_mark::next_wake(m, st)].into_iter().flatten() {
+    for t in [crate::agent_mark::next_wake(m, st), crate::code_mark::next_wake(m, st), crate::mini_mark::next_wake(m, st)].into_iter().flatten() {
         consider(t);
     }
     next
@@ -483,8 +502,10 @@ fn draw_mode(ui: &mut Ui, st: &mut AppState, m: &Mode, body: Rect) {
         Mode::Notice => draw_notice(ui, st, body),
         #[cfg(windows)]
         Mode::Code => crate::code_mark::draw_card(ui, st, body),
+        #[cfg(windows)]
+        Mode::Mini => crate::mini_mark::draw(ui, st, body),
         #[cfg(not(windows))]
-        Mode::Code => {}
+        Mode::Code | Mode::Mini => {}
         Mode::Expanded(_) | Mode::Aside => {}
     }
 }

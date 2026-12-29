@@ -22,6 +22,7 @@ use std::sync::{mpsc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HMODULE, HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::System::Power::{CallNtPowerInformation, SystemExecutionState};
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{
@@ -30,8 +31,9 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, FindWindowExW, GetClassNameW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, KillTimer, PeekMessageW,
-    PostThreadMessageW, SetTimer, EVENT_SYSTEM_FOREGROUND, MSG, PM_NOREMOVE, WINEVENT_OUTOFCONTEXT, WM_APP, WM_QUIT, WM_TIMER,
+    DispatchMessageW, FindWindowExW, GetClassNameW, GetForegroundWindow, GetMessageW, GetWindow, GetWindowLongW, GetWindowTextLengthW,
+    GetWindowThreadProcessId, IsWindowVisible, KillTimer, PeekMessageW, PostThreadMessageW, SetTimer, EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GW_OWNER, MSG,
+    PM_NOREMOVE, WINEVENT_OUTOFCONTEXT, WM_APP, WM_QUIT, WM_TIMER, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
 /// Idle is noticed, and a step kept short, this often.
@@ -293,11 +295,16 @@ thread_local! {
     static NAMES: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
 }
 
-fn front_app() -> Option<App> {
-    let hwnd = unsafe { GetForegroundWindow() };
-    if hwnd.is_invalid() {
-        return None;
-    }
+/// The program a window belongs to.
+pub(crate) struct Program {
+    pid: u32,
+    /// Its file's name, lower case.
+    key: String,
+    pub path: String,
+}
+
+/// None for the island's own windows and for what isn't an app.
+pub(crate) fn program_of(hwnd: HWND) -> Option<Program> {
     let mut pid = window_pid(hwnd);
     if pid == 0 || pid == unsafe { GetCurrentProcessId() } {
         return None;
@@ -313,9 +320,11 @@ fn front_app() -> Option<App> {
     let key = exe_name(&path);
     let mut class = [0u16; 128];
     let n = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
-    if !counts(&key, &String::from_utf16_lossy(&class[..n.min(class.len())])) {
-        return None;
-    }
+    counts(&key, &String::from_utf16_lossy(&class[..n.min(class.len())])).then_some(Program { pid, key, path })
+}
+
+pub(crate) fn app_of(hwnd: HWND) -> Option<App> {
+    let Program { pid, key, path } = program_of(hwnd)?;
     let name = NAMES.with(|names| {
         names
             .borrow_mut()
@@ -324,6 +333,28 @@ fn front_app() -> Option<App> {
             .clone()
     });
     Some(App { key, name, path })
+}
+
+/// A window the person sees as an app's own: on screen, with a title, not a
+/// dialog of another one and not a tool window.
+pub(crate) fn app_window(hwnd: HWND) -> bool {
+    unsafe {
+        let mut cloaked = 0u32;
+        let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&mut cloaked as *mut u32).cast(), 4);
+        IsWindowVisible(hwnd).as_bool()
+            && cloaked == 0
+            && GetWindow(hwnd, GW_OWNER).map_or(true, |o| o.is_invalid())
+            && GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) == 0
+            && GetWindowTextLengthW(hwnd) > 0
+    }
+}
+
+fn front_app() -> Option<App> {
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.is_invalid() {
+        return None;
+    }
+    app_of(hwnd)
 }
 
 // ------------------------------------------------------------------ the thread

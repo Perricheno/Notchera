@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- **Mini notices** (Windows): the closed island widens for about two seconds to say what just happened: something was copied (text, a picture, a link or files), a screenshot was saved, a download finished, a USB drive was connected, the keyboard layout or Caps Lock changed, or, once you switch it on, an app was opened. Each has its own switch in Settings, Pop-ups. Never what was copied, only its kind, and nothing for what password managers mark as private. Quiet over full-screen apps, and on Windows 11 while Do not disturb is on.
+- **Fixed:** Code today could, rarely, show the last commit, push or pull twice.
+
 ## 0.1.0
 
 First Notchera release. Notchera starts from Oyenza Studio (MIT) and changes this:

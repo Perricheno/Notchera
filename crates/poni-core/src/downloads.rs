@@ -231,6 +231,11 @@ impl Jobs {
         self.list.iter().any(|j| j.state.live())
     }
 
+    /// A file called `name` is one of those it saved.
+    pub fn saved(&self, name: &str) -> bool {
+        self.list.iter().any(|j| matches!(&j.state, State::Done { path, .. } if path.rsplit(['\\', '/']).next().is_some_and(|n| n.eq_ignore_ascii_case(name))))
+    }
+
     /// The bar under job `id`, 0..1, all its parts together. While it
     /// downloads it never goes back, not even when the sound starts from 0
     /// after the picture; full while finishing. None until a size is known,

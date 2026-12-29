@@ -121,6 +121,11 @@ pub enum Icon {
     OpenRouter,
     /// A padlock.
     Lock,
+    /// Two links of a chain, a USB stick and the Caps Lock key's arrow (mini
+    /// notices).
+    Link,
+    Usb,
+    CapsLock,
     /// The Terminal tab.
     Terminal,
     /// Quick settings (the Control page).
@@ -294,6 +299,9 @@ pub fn parts(icon: Icon) -> &'static [Part] {
         MiniMax => p![f(MINIMAX)],
         OpenRouter => p![f(OPENROUTER)],
         Lock => p![f(PH_LOCK)],
+        Link => p![line("M10 14a4.4 4.4 0 0 0 6.2 0l3-3a4.4 4.4 0 0 0-6.2-6.2L11.8 6"), line("M14 10a4.4 4.4 0 0 0-6.2 0l-3 3a4.4 4.4 0 0 0 6.2 6.2L12.2 18")],
+        Usb => p![line("M6.5 10.5h11V18a3 3 0 0 1-3 3h-5a3 3 0 0 1-3-3Z"), line("M9 10V3.5h6V10")],
+        CapsLock => p![line("M12 3.5l8 8.5h-4v4.5H8V12H4Z"), line("M8 20.5h8")],
         Terminal => p![f(PH_TERMINAL)],
         Wifi => p![f(PH_WIFI)],
         Airplane => p![f(PH_AIRPLANE)],
@@ -404,7 +412,7 @@ mod tests {
         Icon::Recorder, Icon::Screen, Icon::AppWindow, Icon::Area, Icon::Camera, Icon::Mic, Icon::Dictation, Icon::Bell, Icon::Message,
         Icon::Ai, Icon::OpenAi, Icon::Claude, Icon::OpenCode, Icon::Gemini, Icon::Antigravity, Icon::Cursor, Icon::Copilot, Icon::Kimi, Icon::Zai,
         Icon::MiniMax, Icon::OpenRouter,
-        Icon::Lock,
+        Icon::Lock, Icon::Link, Icon::Usb, Icon::CapsLock,
         Icon::Terminal, Icon::Wifi, Icon::Airplane, Icon::Sun, Icon::Speaker, Icon::SpeakerMute, Icon::MicOff,
         Icon::Power, Icon::Hourglass, Icon::ChevronLeft, Icon::ChevronRight, Icon::ChevronUp, Icon::ChevronDown,
         Icon::Person, Icon::Send, Icon::Globe, Icon::Envelope, Icon::Brackets, Icon::Video, Icon::PhotoCamera, Icon::People, Icon::Pencil, Icon::Picture, Icon::Commit, Icon::ArrowUp, Icon::ArrowDown,

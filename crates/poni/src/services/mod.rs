@@ -30,6 +30,7 @@ pub mod mail;
 pub mod mail_tls;
 pub mod media;
 pub mod meeting;
+pub mod mini;
 pub mod phonedrop;
 pub mod power;
 #[cfg(windows)]
