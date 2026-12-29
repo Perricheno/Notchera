@@ -588,6 +588,21 @@ pub(super) mod live {
             _ => panic!("no artwork answer"),
         }
     }
+
+    /// The real station directory, one search.
+    #[test]
+    #[ignore = "network"]
+    fn the_station_search_answers() {
+        let (tx, rx) = mpsc::channel();
+        crate::services::player_files::search("jazz".into(), EventSink::new(tx, SendHwnd(0)));
+        match next(&rx, 40) {
+            Some(PlayerEvent::Found { got: Ok(l), .. }) => {
+                println!("{} stations, first {:?}", l.len(), l.first().map(|s| (&s.name, &s.about)));
+                assert!(!l.is_empty());
+            }
+            other => panic!("{other:?}"),
+        }
+    }
     #[test]
     #[ignore = "network"]
     fn a_dead_address_says_so() {
