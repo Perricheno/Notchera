@@ -1,0 +1,76 @@
+name: addons
+
+# Publishes the add-ons' files, each add-on on its own pre-release that the
+# app downloads from (poni_core::addons). A file that is not byte for byte
+# the one the app expects is never published, and a release already there is
+# left alone.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/addons.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: addons
+
+jobs:
+  japanese:
+    name: Japanese readings
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: addon-ja-1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check and publish
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then echo "$TAG is out already"; exit 0; fi
+          mkdir out
+          cp crates/poni-core/data/ja-readings.dic.zst addons/ja/NOTICE.txt out/
+          cd out
+          sha256sum --check - <<'EOF'
+          4950e5e42a2a48ad50396304c6bfbb8f9a97b33947e147007943361d65d856c8  ja-readings.dic.zst
+          99ad06f072fee3e578265fe0e3612aaacb6e06c8244493356cebda9f69883af2  NOTICE.txt
+          EOF
+          sha256sum * > ../SHA256SUMS && mv ../SHA256SUMS .
+          gh release create "$TAG" * --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Add-on: Japanese readings 1" \
+            --notes "Files Notchera downloads by itself when a Japanese song needs readings. Nothing to install by hand."
+
+  downloader:
+    name: Downloader's ffmpeg.exe
+    # The compilers that make the pinned bytes (addons/downloader/FFMPEG.md).
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: addon-downloader-1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build, check and publish
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then echo "$TAG is out already"; exit 0; fi
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-mingw-w64-x86-64-win32
+          x86_64-w64-mingw32-gcc --version | head -1
+          bash tools/build-ffmpeg-min.sh dist/ffmpeg
+          mkdir out
+          cp dist/ffmpeg/windows/ffmpeg.exe dist/ffmpeg/ffmpeg-9.0.2.tar.xz addons/downloader/NOTICE.txt addons/downloader/FFMPEG.md out/
+          tar -xJOf dist/ffmpeg/ffmpeg-9.0.2.tar.xz ffmpeg-9.0.2/COPYING.LGPLv2.1 > out/COPYING.LGPLv2.1
+          cd out
+          sha256sum --check - <<'EOF'
+          8a42638bc2c9bed20670a3e89ccb7117345a941e245d8151aa60066cac0b3993  ffmpeg.exe
+          f83c660380356f370b2319cf09e9af544b92cf279fdc8499d7a3fddca4e094b1  NOTICE.txt
+          8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e  ffmpeg-9.0.2.tar.xz
+          246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30  COPYING.LGPLv2.1
+          EOF
+          sha256sum * > ../SHA256SUMS && mv ../SHA256SUMS .
+          gh release create "$TAG" * --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Add-on: Downloader 1" \
+            --notes "Files Notchera downloads when the Downloader add-on is switched on, with FFmpeg's source and licence (LGPL 2.1 or later). Nothing to install by hand."

@@ -82,9 +82,8 @@ SHA-256, builds Windows and Linux in about two minutes on six cores, checks
 that every part yt-dlp uses is in, and prints sizes and SHA-256s
 (`<out>/SHA256SUMS`). It needs gcc, make, curl and
 `x86_64-w64-mingw32-gcc` (`apt install gcc-mingw-w64-x86-64-win32`); no nasm.
-The `ci` workflow's `downloader-ffmpeg` job runs it on ubuntu-24.04 and uploads
-the artifact `downloader-ffmpeg` (`ffmpeg.exe`, `SHA256SUMS`, the tarball). It
-builds again only when the script changes.
+The `addons` workflow runs it on ubuntu-24.04 and publishes the file only when
+its SHA-256 is the one above.
 
 ## On a Mac
 
