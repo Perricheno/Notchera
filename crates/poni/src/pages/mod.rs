@@ -377,6 +377,16 @@ pub fn step_tab(p: PageKind, st: &AppState, forward: bool) -> PageKind {
     tabs[if forward { (i + 1) % n } else { (i + n - 1) % n }]
 }
 
+/// The page beside page under a finger that has gone going across. A
+/// swipe already under way keeps the one it shows: a hidden page just left
+/// is no longer in the row to be stepped back to.
+pub fn swipe_neighbour(st: &AppState, page: PageKind, going: f32) -> PageKind {
+    match st.ui.swipe {
+        Some(s) if s.page == page && s.other != page && s.dx != 0.0 && (s.dx < 0.0) == (going < 0.0) => s.other,
+        _ => step_tab(page, st, going < 0.0),
+    }
+}
+
 pub fn content_height(p: PageKind, st: &AppState) -> f32 {
     match p {
         PageKind::Media => media::height(st),
@@ -705,6 +715,8 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
     // A page that isn't in the row counts as the first tab.
     let place = |p: PageKind| row.iter().position(|t| *t == p).unwrap_or(0);
     let (fi, pi) = (place(from), place(page));
+    // A hidden page just left has no tab to glide or fade from.
+    let from_in = row.contains(&from);
 
     // Right side: the clock ends on the content column's right edge (where
     // every page's trailing control ends). Today already shows the date
@@ -767,7 +779,7 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
 
     // Selection pill, gliding from the old tab to the new one. To or from
     // Settings it stays on its tab and fades while the gear takes it.
-    let (a, b) = (if from.tabbed() { fi } else { pi }, if page.tabbed() { pi } else { fi });
+    let (a, b) = (if from_in { fi } else { pi }, if page.tabbed() { pi } else { fi });
     // No pill on an empty row (every tab hidden).
     let pill = lay_from.get(a).zip(lay_to.get(b)).map(|(a, b)| Rect::new(lerp(a.0, b.0, e), cy - TAB_H / 2.0, lerp(a.1, b.1, e), TAB_H));
     if scrolls {
@@ -791,7 +803,7 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
             ui.c.fill_rrect(tr, TAB_H / 2.0, palette::SURFACE);
             hover = Some((i, tr));
         }
-        let k = if active { e } else if from.tabbed() && i == fi { 1.0 - e } else { 0.0 };
+        let k = if active { e } else if from_in && i == fi { 1.0 - e } else { 0.0 };
         let ic = if resp.hovered { palette::TEXT } else { Color::lerp(palette::TEXT_FAINT, palette::TEXT, k) };
         let ix = snap(tr.x + (TAB_W - TAB_ICON) / 2.0, scale);
         ui.c.icon(p.icon(), Rect::new(ix, snap(cy - TAB_ICON / 2.0, scale), TAB_ICON, TAB_ICON), ic);
@@ -802,7 +814,7 @@ pub(crate) fn draw_header(ui: &mut Ui, st: &mut AppState, r: Rect, page: PageKin
             }
         }
     }
-    if from.tabbed() && !row.is_empty() && (fi != pi || !page.tabbed()) {
+    if from_in && (fi != pi || !page.tabbed()) {
         draw_tab_label(ui, from, tabs[fi], &label_st, 1.0 - e);
     }
     if page.tabbed() && !row.is_empty() {
@@ -1010,6 +1022,29 @@ mod tests {
         settings.hidden_tabs = vec!["media".into(), "today".into()];
         assert_eq!(AppState::new(settings, Store::default()).page, Control);
     }
+    #[test]
+    fn a_swipe_with_tabs_hidden_stays_or_keeps_its_neighbour() {
+        use PageKind::*;
+        let mut st = state();
+        st.settings.hidden_tabs = PageKind::ALL.iter().map(|p| p.key().to_string()).collect();
+        // All hidden: nowhere to go, from Settings or from an open page.
+        for page in [Settings, Shelf] {
+            st.page = page;
+            assert_eq!((swipe_neighbour(&st, page, -50.0), swipe_neighbour(&st, page, 50.0)), (page, page));
+        }
+        // Swiped off a hidden Today: it is still the page beside, on its side,
+        // though the row no longer has it.
+        st.settings.hidden_tabs = vec!["today".into()];
+        st.page = Today;
+        let next = swipe_neighbour(&st, Today, -50.0);
+        assert_eq!(next, Shelf);
+        st.page = next;
+        st.ui.swipe = Some(Swipe { page: next, other: Today, dx: 200.0, vel: 0.0, h: 200.0, other_h: 200.0 });
+        assert_eq!(swipe_neighbour(&st, next, 150.0), Today);
+        // Dragged past its place, the other side's page from the row.
+        assert_ne!(swipe_neighbour(&st, next, -20.0), Today);
+    }
+
     #[test]
     fn a_picked_order_moves_tabs_their_slides_and_their_steps() {
         use PageKind::*;

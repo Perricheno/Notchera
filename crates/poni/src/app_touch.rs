@@ -440,7 +440,7 @@ impl App {
         let page = self.st.page;
         let dx = self.st.ui.swipe.filter(|s| s.page == page).map_or(0.0, |s| s.dx);
         let going = dx + by;
-        let mut other = pages::step_tab(page, &self.st, going < 0.0);
+        let mut other = pages::swipe_neighbour(&self.st, page, going);
         let dx = if other == page { dx + by * RESIST } else { going };
         if dx == 0.0 {
             other = page;
@@ -749,6 +749,54 @@ impl App {
         out.push(("touch-land", landed && !back && worst < stride * 0.3, format!("{} to {}, biggest step {worst:.0} of {stride:.0} DIP, heights {:.0} to {:.0}", from.key(), self.st.page.key(), heights[0], self.island.current().h)));
         let (median, p95) = stats(&mut ms);
         out.push(("touch-swipe-time", median < BUDGET_MS, format!("median {median:.2} ms, p95 {p95:.2} ms a frame, budget {BUDGET_MS:.1}")));
+        // Profile beside the page under the finger asks for nothing; landed
+        // on, it asks for its photo.
+        self.st.settings.tab_order.clear();
+        self.st.profile.photo = crate::pages::profile::Photo::Unread;
+        self.st.page = PageKind::ScreenTime;
+        self.st.ui.swipe = None;
+        for _ in 0..60 {
+            step(self, &mut t);
+        }
+        self.finger_down(3, at);
+        for k in 1..=20 {
+            self.finger_moved(3, Point::new(at.x - 10.0 * k as f32, at.y));
+            step(self, &mut t);
+        }
+        let beside = self.st.ui.swipe.map(|s| s.other);
+        let untouched = matches!(self.st.profile.photo, crate::pages::profile::Photo::Unread);
+        self.finger_up(3, Point::new(at.x - 200.0, at.y), &mut Vec::new());
+        for _ in 0..90 {
+            step(self, &mut t);
+        }
+        let asked = !matches!(self.st.profile.photo, crate::pages::profile::Photo::Unread);
+        out.push(("touch-preview", beside == Some(PageKind::Profile) && untouched && self.st.page == PageKind::Profile && asked, format!("beside {:?}, untouched {untouched}, on {}, asked {asked}", beside.map(|p| p.key()), self.st.page.key())));
+
+        // Every tab hidden: swipes both ways go nowhere, from an open page and
+        // from Settings.
+        self.st.settings.hidden_tabs = PageKind::ALL.iter().map(|p| p.key().to_string()).collect();
+        let mut stayed = true;
+        for (n, page) in [PageKind::Shelf, PageKind::Settings].into_iter().enumerate() {
+            self.st.page = page;
+            for way in [-1.0f32, 1.0] {
+                for _ in 0..60 {
+                    step(self, &mut t);
+                }
+                let id = 4 + 2 * n as u32 + u32::from(way > 0.0);
+                self.finger_down(id, at);
+                for k in 1..=12 {
+                    self.finger_moved(id, Point::new(at.x + way * 12.0 * k as f32, at.y));
+                    step(self, &mut t);
+                }
+                self.finger_up(id, Point::new(at.x + way * 144.0, at.y), &mut Vec::new());
+                for _ in 0..60 {
+                    step(self, &mut t);
+                }
+                stayed &= self.st.page == page && self.st.ui.swipe.is_none();
+            }
+        }
+        out.push(("touch-all-hidden", stayed, format!("stayed: {stayed}")));
+        self.st.settings.hidden_tabs.clear();
         clock::hold(None);
         self.end_touch_hold();
         self.collapse();

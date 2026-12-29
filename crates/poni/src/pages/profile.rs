@@ -127,11 +127,18 @@ pub fn height(st: &AppState) -> f32 {
     }
 }
 
-pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
-    if matches!(st.profile.photo, Photo::Unread) {
+/// Ask for the kept photo, once. Not from a page drawn beside the one on
+/// screen mid-swipe: what it asks for is dropped, and the photo would stay
+/// "being read" for good.
+fn load_photo(ui: &Ui, st: &mut AppState) {
+    if !ui.preview && matches!(st.profile.photo, Photo::Unread) {
         st.profile.photo = Photo::Reading;
         st.cmd(Command::Profile(ProfileCmd::Load));
     }
+}
+
+pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
+    load_photo(ui, st);
     if st.profile.editing {
         let done = form(ui, st, area, true);
         if done {
@@ -307,10 +314,7 @@ fn field(i: usize) -> (Option<Network>, &'static str, Icon, usize) {
 /// The card's fields, what the focused one will encode, and the photo's
 /// buttons; with `done`, a button that closes the form (true once pressed).
 pub fn form(ui: &mut Ui, st: &mut AppState, r: Rect, done: bool) -> bool {
-    if matches!(st.profile.photo, Photo::Unread) {
-        st.profile.photo = Photo::Reading;
-        st.cmd(Command::Profile(ProfileCmd::Load));
-    }
+    load_photo(ui, st);
     let accent = st.accent;
     let col_w = (r.w - 8.0) / 2.0;
     let mut focused = None;
