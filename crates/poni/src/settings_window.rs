@@ -50,7 +50,7 @@ const TITLE_H: f32 = 30.0;
 const CONTENT_Y: f32 = 70.0;
 /// Sidebar rows.
 const NAV_Y: f32 = 64.0;
-const NAV_H: f32 = 28.0;
+const NAV_H: f32 = 26.0;
 const NAV_GAP: f32 = 1.0;
 const NAV_TILE: f32 = 22.0;
 /// Rows: one line, or a label over a dim line.
@@ -163,6 +163,8 @@ pub enum Section {
     Mail,
     Tabs,
     Calendar,
+    /// The Profile page's card (Windows).
+    Profile,
     Iphone,
     PhoneFolder,
     Addons,
@@ -176,7 +178,7 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 17] = [
+    pub const ALL: [Section; 18] = [
         Section::General,
         Section::Appearance,
         Section::Island,
@@ -185,6 +187,7 @@ impl Section {
         Section::Mail,
         Section::Tabs,
         Section::Calendar,
+        Section::Profile,
         Section::Iphone,
         Section::PhoneFolder,
         Section::Addons,
@@ -207,6 +210,7 @@ impl Section {
             Section::PhoneFolder => "iPhone folder",
             Section::Tabs => "Tabs",
             Section::Calendar => "Calendar",
+            Section::Profile => "Profile",
             Section::Iphone => "iPhone",
             Section::Addons => "Add-ons",
             Section::Clipboard => "Clipboard",
@@ -230,6 +234,7 @@ impl Section {
             Section::PhoneFolder => "phone-folder",
             Section::Tabs => "tabs",
             Section::Calendar => "calendar",
+            Section::Profile => "profile",
             Section::Iphone => "iphone",
             Section::Addons => "addons",
             Section::Clipboard => "clipboard",
@@ -252,6 +257,7 @@ impl Section {
             Section::PhoneFolder => Icon::Phone,
             Section::Tabs => Icon::App,
             Section::Calendar => Icon::Calendar,
+            Section::Profile => Icon::Person,
             Section::Iphone => Icon::Phone,
             Section::Addons => Icon::Addons,
             Section::Clipboard => Icon::Clipboard,
@@ -275,6 +281,7 @@ impl Section {
             Section::PhoneFolder => palette::BLUE,
             Section::Tabs => palette::GREEN,
             Section::Calendar => palette::RED,
+            Section::Profile => palette::CYAN,
             Section::Iphone => Color::hex(0x5856D6),
             Section::Addons => Color::hex(0x0A84FF),
             Section::Clipboard => Color::hex(0x64A0FF),
@@ -297,7 +304,7 @@ impl Section {
             // The mail connection is Windows' only for now.
             Section::Mail | Section::PhoneFolder => cfg!(windows),
             // Read and kept by the Windows app.
-            Section::Calendar | Section::Iphone => cfg!(windows),
+            Section::Calendar | Section::Profile | Section::Iphone => cfg!(windows),
             _ => true,
         }
     }
@@ -447,6 +454,9 @@ mod phone_folder;
 pub enum Block {
     #[cfg(windows)]
     PhoneFolder,
+    /// The Profile page's form (pages/profile.rs).
+    #[cfg(windows)]
+    Profile,
     /// Rows on one card, with a caption above it.
     Group(Option<&'static str>, Vec<Item>),
     /// This copy's version, Check now, and a new version when there is one.
@@ -740,6 +750,10 @@ pub fn blocks(section: Section, st: &AppState) -> Vec<Block> {
         }
         Section::Addons => vec![Block::Addons],
         Section::Calendar => vec![Block::Calendars],
+        #[cfg(windows)]
+        Section::Profile => vec![Block::Profile, Block::Note("Your card shows on the Profile tab. Drop a picture there to use it as the photo.")],
+        #[cfg(not(windows))]
+        Section::Profile => vec![],
         Section::Iphone => vec![Block::Iphone],
         Section::Focus => {
             let p = &s.pomodoro;
@@ -1576,6 +1590,8 @@ fn block_h(st: &AppState, b: &Block) -> f32 {
         Block::Addons => crate::pages::addons::height(st),
         Block::Mail => mail::height(st),
         Block::Calendars => crate::pages::calendars::calendar_height(st),
+        #[cfg(windows)]
+        Block::Profile => crate::pages::profile::FORM_H,
         Block::Iphone => crate::pages::iphone::phone_height(st),
         #[cfg(windows)]
         Block::PhoneFolder => phone_folder::HEIGHT,
@@ -1626,6 +1642,10 @@ fn draw_block(ui: &mut Ui, st: &mut AppState, b: &Block, bi: usize, at: Rect, vi
         Block::Addons => crate::pages::addons::draw(ui, st, r),
         Block::Mail => mail::draw(ui, st, r, sf),
         Block::Calendars => crate::pages::calendars::draw_calendar(ui, st, r, view, sf.group),
+        #[cfg(windows)]
+        Block::Profile => {
+            crate::pages::profile::form(ui, st, r, false);
+        }
         Block::Iphone => crate::pages::iphone::draw_phone(ui, st, r, view, sf.group),
         #[cfg(windows)]
         Block::PhoneFolder => phone_folder::draw(ui, st, r, view, sf),

@@ -645,6 +645,9 @@ pub struct AppState {
     pub update: UpdateView,
     /// The Sun & weather add-on, while it is on.
     pub weather: WeatherState,
+    /// The Profile page.
+    #[cfg(windows)]
+    pub profile: crate::pages::profile::ProfileState,
     /// The PC's region (two letters), for the weather's units.
     pub region: String,
     /// The Script page's reading (its script and pace are in `store.script`).
@@ -745,6 +748,8 @@ impl AppState {
             addons: BTreeMap::new(),
             update: UpdateView::default(),
             weather: WeatherState::default(),
+            #[cfg(windows)]
+            profile: Default::default(),
             region: String::new(),
             script: poni_core::script::Reader::default(),
             script_note: None,

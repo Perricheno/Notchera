@@ -239,6 +239,8 @@ pub struct Settings {
     pub addons: BTreeMap<String, bool>,
     /// The Sun & weather add-on's choices.
     pub weather: WeatherSettings,
+    /// The Profile page's card (crate::profile).
+    pub profile: crate::profile::Profile,
     /// The choices of the page Sun & weather replaced, read once from an old
     /// file (a city picked by hand comes over) and never written again.
     #[serde(rename = "prayer", skip_serializing)]
@@ -424,6 +426,7 @@ impl Default for Settings {
             system_history: true,
             addons: BTreeMap::new(),
             weather: WeatherSettings::default(),
+            profile: Default::default(),
             old_prayer: None,
             caffeine: crate::caffeine::Prefs::default(),
             game_stats: false,
@@ -571,6 +574,7 @@ impl Settings {
             self.hide_in_fullscreen = false;
         }
         self.hover_delay_ms = self.hover_delay_ms.min(2000);
+        self.profile.sanitize();
         self.lyrics_offset_ms = self.lyrics_offset_ms.clamp(-5000, 5000);
         self.collapse_delay_ms = self.collapse_delay_ms.min(5000);
         if !self.expanded_width.is_finite() {
