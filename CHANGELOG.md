@@ -7,6 +7,8 @@
 - **iPhone folder**: share one folder with the iPhone's Files app over your private network (SMB 3, encrypted). The iPhone can add files unless you make it read only. It is reachable only through the PC's own Wi-Fi and wired connections; if you turned it on in an earlier test build, clean it up and turn it on again.
 - **Faster phone transfers:** several files go at once, with speed and time left shown on the phone and the Shelf.
 - **Fast mode** for the phone: the PC makes a temporary 5 GHz Wi-Fi network for the phone and turns it off when you are done. A hotspot you already had on is left alone. The phone also gets the PC's internet while it is connected.
+- **Transfer results:** after a phone transfer the Shelf shows its size, time, average and best speed, and the PC's Wi-Fi band and link rate where Windows says.
+- **Every tab can be hidden** in Settings, add-ons' tabs too; a hidden tab's add-on keeps working.
 - **AI usage** also works from the Claude desktop app's sign-in.
 
 ## 0.1.0

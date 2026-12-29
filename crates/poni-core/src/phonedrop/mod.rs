@@ -27,7 +27,7 @@ pub mod server;
 pub mod token;
 
 pub use qr::QrMatrix;
-pub use server::{Ask, AskFile, Config, Event, Server};
+pub use server::{Ask, AskFile, Config, Event, Server, Summary};
 
 /// Short, human label for a phone from its browser's User-Agent.
 pub fn device_label(user_agent: &str) -> &'static str {

@@ -4734,6 +4734,7 @@ impl App {
             }
             PhoneEvent::Ask(a) => {
                 pd.outcome = None;
+                pd.last = None;
                 pd.visitor.get_or_insert_with(|| a.from.clone());
                 let files: Vec<(String, u64)> = a.files.iter().map(|f| (f.name.clone(), f.size)).collect();
                 pinfo!("phone drop: {} asks to send {}", a.from, files_label(files.len()));
@@ -4747,6 +4748,16 @@ impl App {
                     pd.outcome = Some((format!("{} stopped waiting", a.from), false, until));
                 }
                 self.maybe_schedule_collapse();
+            }
+            PhoneEvent::Done(sum) => {
+                let (speeds, link) = (sum.speeds(), sum.link());
+                pinfo!("phone drop: {} {speeds}; {}", if sum.to_phone { "sent" } else { "received" }, link.as_deref().unwrap_or("link unknown"));
+                // A hotspot's band is the one it was started on.
+                let link = match pd.band.filter(|_| pd.fast && sum.band.is_none()) {
+                    Some(band) => Some(link.map_or_else(|| band.to_string(), |l| format!("{band} · {l}"))),
+                    None => link,
+                };
+                pd.last = Some((speeds, link));
             }
             PhoneEvent::Download(speed) => pd.download = speed,
             PhoneEvent::Progress { id, file, files, done, total, bps } => {

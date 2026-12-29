@@ -112,6 +112,8 @@ pub enum Event {
         total: u64,
         bps: u64,
     },
+    /// A transfer ended well, either way: what it really did.
+    Done(Summary),
     /// Combined progress of native browser downloads. None when they finish.
     Download(Option<Speed>),
     /// Every file arrived and was moved into the inbox, in the order sent.
@@ -163,20 +165,68 @@ pub struct Speed {
     pub bps: u64,
 }
 
+/// A finished transfer, timed from its first byte to its last. No names and
+/// no addresses: it goes to the log as it is.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Summary {
+    /// PC to phone.
+    pub to_phone: bool,
+    pub bytes: u64,
+    /// Milliseconds.
+    pub ms: u64,
+    /// Bytes per second over the whole of it.
+    pub avg: u64,
+    /// The fastest sample; the average where there was no full one.
+    pub best: u64,
+    /// The PC's side of the network, where Windows says (the app fills these).
+    pub band: Option<&'static str>,
+    pub link_mbit: Option<u32>,
+}
+
+impl Summary {
+    pub fn speeds(&self) -> String {
+        format!("{} in {:.1} s · {:.1} MB/s avg, {:.1} best", super::fmt_bytes(self.bytes), self.ms as f64 / 1e3, self.avg as f64 / 1e6, self.best as f64 / 1e6)
+    }
+
+    pub fn link(&self) -> Option<String> {
+        let rate = self.link_mbit.map(|m| format!("PC link {m} Mbit/s"));
+        match (self.band, rate) {
+            (Some(band), Some(rate)) => Some(format!("{band} · {rate}")),
+            (band, rate) => band.map(str::to_string).or(rate),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Meter {
     speed: Speed,
     sample: Option<(Instant, u64)>,
+    first: Option<Instant>,
+    last: Option<Instant>,
+    best: u64,
 }
 
 impl Meter {
     fn start(&mut self, total: u64) {
         self.speed = Speed { total, ..Speed::default() };
-        self.sample = Some((Instant::now(), 0));
+        let now = Instant::now();
+        self.sample = Some((now, 0));
+        self.first = Some(now);
+        self.last = None;
+        self.best = 0;
+    }
+
+    fn summary(&self, to_phone: bool) -> Summary {
+        let secs = self.first.zip(self.last).map_or(0.0, |(a, b)| (b - a).as_secs_f64()).max(0.001);
+        let avg = (self.speed.done as f64 / secs) as u64;
+        Summary { to_phone, bytes: self.speed.done, ms: (secs * 1e3).round() as u64, avg, best: self.best.max(avg), ..Summary::default() }
     }
 
     fn add(&mut self, bytes: u64) -> bool {
         self.speed.done += bytes;
+        if bytes > 0 {
+            self.last = Some(Instant::now());
+        }
         let Some((then, prev)) = self.sample else {
             return false;
         };
@@ -185,6 +235,7 @@ impl Meter {
             return false;
         }
         let rate = ((self.speed.done - prev) as f64 / elapsed.as_secs_f64()) as u64;
+        self.best = self.best.max(rate);
         self.speed.bps = if self.speed.bps == 0 { rate } else { (self.speed.bps + rate) / 2 };
         self.sample = Some((Instant::now(), self.speed.done));
         true
@@ -703,6 +754,7 @@ fn serve_upload(shared: &Shared, w: &mut TcpStream, head: &Head, rest: Vec<u8>, 
             Ok(paths) => {
                 drop(t.staging);
                 touch(shared);
+                (shared.sink)(Event::Done(t.meter.summary(false)));
                 (shared.sink)(Event::Received { id, from: t.from, paths });
                 reply(w, true, json!({ "done": true }))
             }
@@ -853,6 +905,9 @@ fn serve_download(shared: &Shared, w: &mut TcpStream, generation: &str, n: &str)
     st.outgoing.add(pending);
     if st.downloads == 0 {
         touch(shared);
+        if !st.download_failed {
+            (shared.sink)(Event::Done(st.outgoing.summary(true)));
+        }
         if std::mem::take(&mut st.download_visible) {
             (shared.sink)(Event::Download(None));
         }
@@ -1013,6 +1068,9 @@ mod tests {
         assert_eq!(f.request("PUT", &p(&format!("up/{t}/2")), b"abc").0, 200);
         let (_, done) = f.request("PUT", &p(&format!("up/{t}/1")), b"");
         assert_eq!(json(&done)["done"], true);
+        let Event::Done(sum) = f.next_major() else { panic!("expected the summary") };
+        assert_eq!((sum.to_phone, sum.bytes), (false, 8));
+        assert!(sum.ms > 0 && sum.best >= sum.avg, "{sum:?}");
         let Event::Received { id, from, paths } = f.next_major() else { panic!("expected received") };
         assert_eq!((id, from.as_str()), (t, "iPhone"));
         let names: Vec<String> = paths.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
@@ -1024,6 +1082,17 @@ mod tests {
         let left: Vec<_> = fs::read_dir(f.inbox()).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(left.len(), 3);
         assert!(!f.server().busy());
+    }
+
+    #[test]
+    fn a_summary_says_size_time_speeds_and_the_link() {
+        let mut s = Summary { bytes: 41_900_000, ms: 6_040, avg: 6_937_000, best: 9_800_000, ..Summary::default() };
+        assert!(s.speeds().ends_with(" in 6.0 s · 6.9 MB/s avg, 9.8 best"), "{}", s.speeds());
+        assert_eq!(s.link(), None);
+        s.band = Some("5 GHz");
+        assert_eq!(s.link().unwrap(), "5 GHz");
+        s.link_mbit = Some(866);
+        assert_eq!(s.link().unwrap(), "5 GHz · PC link 866 Mbit/s");
     }
 
     #[test]
@@ -1092,6 +1161,8 @@ mod tests {
         assert_eq!(v["files"], json!([{ "n": 1, "name": "Résumé.pdf", "size": 13 }]), "folders and missing files are left out");
         let (code, got) = f.request("GET", &p(&format!("get/{generation}/1")), b"");
         assert_eq!((code, got.as_slice()), (200, b"%PDF-1.7 tiny".as_slice()));
+        let Event::Done(sum) = f.next_major() else { panic!("expected the summary") };
+        assert_eq!((sum.to_phone, sum.bytes), (true, 13));
         assert_eq!(f.request("GET", &p(&format!("get/{generation}/0")), b"").0, 404, "a folder isn't served");
         assert_eq!(f.request("GET", &p(&format!("get/{}/1", generation + 1)), b"").0, 404, "a stale list isn't served");
         // A changed Shelf starts a new generation; the same list doesn't.

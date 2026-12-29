@@ -252,6 +252,12 @@ fn fake_phone(scene: Scene) -> Option<PhoneDrop> {
         Scene::PhoneDirect => Some(PhoneDrop { fast: true, band: Some("5 GHz"), ..ready }),
         Scene::PhoneFallback => Some(PhoneDrop { fast: true, band: Some("2.4 GHz fallback · slower"), ..ready }),
         Scene::PhoneDenied => Some(PhoneDrop { fast: true, error: Some("Windows denied hotspot access (wiFiControl).".into()), ..Default::default() }),
+        Scene::PhoneDone => Some(PhoneDrop {
+            visitor: Some("iPhone".into()),
+            outcome: Some(("25 files from iPhone are on the Shelf".into(), true, 1e12)),
+            last: Some(("41.9 MB in 6.1 s · 6.9 MB/s avg, 9.8 best".into(), Some("5 GHz · PC link 866 Mbit/s".into()))),
+            ..ready
+        }),
         Scene::PhoneDownload => Some(PhoneDrop {
             fast: true, band: Some("5 GHz"), visitor: Some("iPhone".into()),
             download: Some(poni_core::phonedrop::server::Speed { done: 351_000_000, total: 1_000_000_000, bps: 47_500_000 }),
@@ -1007,6 +1013,7 @@ enum Scene {
     PhoneFallback,
     PhoneDenied,
     PhoneDownload,
+    PhoneDone,
     /// Click the first header tab on the Today page; expect the Music page.
     TabClick,
     /// Click the gear in the header on the Health page; expect Settings.
@@ -1141,6 +1148,7 @@ enum Scene {
     /// Settings in the Store copy: Notifications' chip beside the island's
     /// own pages, on as everyone's starts, and its bell in the header's row.
     SettingsTabsStore,
+    SettingsTabsAddons,
     /// A song playing on the closed island, which a real press, a move
     /// sideways and the release drag to the right (`Phase::Drag`): it
     /// stays closed there, and a click on it there still opens it.
@@ -1357,7 +1365,7 @@ const SAMPLE_SCRIPT: &str = "Hi everyone, this one takes two minutes. Today I'll
 Drop any file on the island and it waits on the Shelf. Press the phone button, scan the code, and the file is on your phone. \
 No cable, no account, nothing to install on the phone.\n\nThat's it. Thanks for watching.";
 
-const SCENES: [Scene; 141] = [
+const SCENES: [Scene; 143] = [
     Scene::IdleClock,
     Scene::IdleEyes,
     Scene::Media,
@@ -1388,6 +1396,7 @@ const SCENES: [Scene; 141] = [
     Scene::PhoneFallback,
     Scene::PhoneDenied,
     Scene::PhoneDownload,
+    Scene::PhoneDone,
     // Last of the shelf scenes: hiding the items resets their fade-in.
     Scene::ShelfEmpty,
     Scene::Page(PageKind::Tasks),
@@ -1498,6 +1507,7 @@ const SCENES: [Scene; 141] = [
     // the Store copy, with Notifications' chip.
     Scene::SettingsTabs,
     Scene::SettingsTabsStore,
+    Scene::SettingsTabsAddons,
     // The island dragged along the top edge, closed, then open at the edge.
     Scene::IslandDrag,
     Scene::IslandOpenAtEdge,
@@ -1573,6 +1583,7 @@ impl Scene {
             Scene::PhoneFallback => "phone-fallback".into(),
             Scene::PhoneDenied => "phone-denied".into(),
             Scene::PhoneDownload => "phone-download".into(),
+            Scene::PhoneDone => "phone-done".into(),
             Scene::TabClick => "tab-click-media".into(),
             // Reached by clicking the gear: the signed-out Settings page.
             Scene::GearClick => "page-settings".into(),
@@ -1584,6 +1595,7 @@ impl Scene {
             Scene::SettingsStayOnTop => "page-settings-stay-on-top".into(),
             Scene::SettingsTabs => "page-settings-tabs".into(),
             Scene::SettingsTabsStore => "page-settings-tabs-store".into(),
+            Scene::SettingsTabsAddons => "page-settings-tabs-addons".into(),
             Scene::SystemGpu => "page-system-gpu".into(),
             Scene::AddonsDownloading => "page-addons-downloading".into(),
             Scene::AddonsOn => "page-addons-on".into(),
@@ -1672,12 +1684,13 @@ impl Scene {
             Scene::MeetingRecording | Scene::MeetingSaved => Some(PageKind::Meeting),
             Scene::TodayDay | Scene::TodayPicked => Some(PageKind::Today),
             Scene::ShelfDrop | Scene::ShelfPhoneFolder | Scene::ShelfEmpty | Scene::ShelfPhone | Scene::ShelfPhoneAsk | Scene::ShelfPhoneReceive
-            | Scene::PhoneStarting | Scene::PhoneJoin | Scene::PhoneDirect | Scene::PhoneFallback | Scene::PhoneDenied | Scene::PhoneDownload => Some(PageKind::Shelf),
+            | Scene::PhoneStarting | Scene::PhoneJoin | Scene::PhoneDirect | Scene::PhoneFallback | Scene::PhoneDenied | Scene::PhoneDownload | Scene::PhoneDone => Some(PageKind::Shelf),
             Scene::TabClick => Some(PageKind::ALL[0]),
             Scene::GearClick
             | Scene::SettingsStayOnTop
             | Scene::SettingsTabs
             | Scene::SettingsTabsStore
+            | Scene::SettingsTabsAddons
             | Scene::SettingsAsideStay
             | Scene::SettingsUpdate
             | Scene::UpdateSheet
@@ -3181,7 +3194,7 @@ impl SelfTest {
         // Hide in full-screen apps (the default), except in the Stay on top scene.
         st.settings.hide_in_fullscreen = scene != Scene::SettingsStayOnTop;
         // Every tab in the row, except in the scene that hides two.
-        st.settings.hidden_tabs = if scene == Scene::SettingsTabs { vec!["today".into(), "tasks".into()] } else { Vec::new() };
+        st.settings.hidden_tabs = if scene == Scene::SettingsTabs { vec!["today".into(), "tasks".into(), "addons".into()] } else { Vec::new() };
         // Step aside is off in the app since 0.2.6; the self-test keeps drawing what's left of it.
         st.settings.step_aside = scene != Scene::SettingsAsideStay;
         // In the middle, except where the drag left it (`Phase::Drag`) and at the right edge.
@@ -3334,6 +3347,15 @@ impl SelfTest {
         let tab = scene.downloader() && scene != Scene::AddonsDownloader;
         st.addons.insert(DOWNLOADER.id, if tab { AddonStatus::Ready } else { AddonStatus::Off });
         seed_downloads(st, scene);
+        // Add-ons' tabs in Settings: chips in two rows, one add-on's tab hidden.
+        if scene == Scene::SettingsTabsAddons {
+            st.downloader_offered = true;
+            for id in [SYSTEM.id, HEALTH.id, MEETING_NOTES.id, AI_USAGE.id, CAFFEINE.id, WEATHER.id, SCRIPT_READER.id, DOWNLOADER.id, poni_core::addons::DICTATION.id] {
+                st.settings.set_addon(id, true);
+                st.addons.insert(id, AddonStatus::Ready);
+            }
+            st.settings.hidden_tabs = vec!["health".into()];
+        }
         seed_notifications(st, scene);
         if scene.media_playing() {
             st.lyrics.wants_ja_readings = self.lyrics.wants_ja_readings || matches!(scene, Scene::JaOffer | Scene::JaGetting);
