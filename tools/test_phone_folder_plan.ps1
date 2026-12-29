@@ -46,3 +46,26 @@ if (Test-FolderLan 3 '10.0.0.2' $adapters $profiles $addresses) { throw 'VPN end
 if (Test-FolderLan 7 '192.168.1.20' @() @() @()) { throw 'no network' }
 '6 fake network cases passed.'
 
+$pfn = 'Microsoft.Win32WebViewHost_cw5n1h2txyewy'
+foreach ($case in @(
+        @('TCP', @('445'), $true), @('TCP', @('Any'), $true), @('Any', @('Any'), $true), @('TCP', @('100-500'), $true),
+        @('TCP', @('80','139'), $true), @('UDP', @('445'), $false), @('TCP', @('2869'), $false), @('TCP', @('446-500'), $false))) {
+    if ((Test-FolderPort $case[0] $case[1]) -ne $case[2]) { throw "port $($case[0]) $($case[1])" }
+}
+# Rules of an app's container, and of a transport something registers.
+if (!(Test-FolderLimited 0 $pfn '' 'Any')) { throw 'a package rule' }
+if (!(Test-FolderLimited 0 '' 'S-1-15-2-1' 'Any')) { throw 'a container SID' }
+if (!(Test-FolderLimited 32 '' '' 'System')) { throw 'Wi-Fi Direct driver' }
+if (!(Test-FolderLimited 64 '' '' 'System')) { throw 'UPnP over Teredo' }
+foreach ($bad in @(@('', '', 'Any'), @('', '', 'System'), @($pfn, '', 'System'), @('*', '', 'Any'), @('', 'S-1-5-18', 'Any'), @('', 'Any', 'Any'))) {
+    if (Test-FolderLimited 0 $bad[0] $bad[1] $bad[2]) { throw "not proof: $($bad -join ',')" }
+}
+# Really wide SMB rules are still refused.
+if (!(Test-FolderWide 'Any' 'Any' @('Any'))) { throw 'everything' }
+if (!(Test-FolderWide 'LanmanServer' 'Private' @('Any'))) { throw 'any remote' }
+if (!(Test-FolderWide 'Any' 'Domain, Private' @('LocalSubnet'))) { throw 'more profiles' }
+if (!(Test-FolderWide 'Any' 'Private' @())) { throw 'no remote' }
+if (!(Test-FolderWide 'Any' 'Private' @('LocalSubnet','10.0.0.0/8'))) { throw 'a wider remote' }
+if (Test-FolderWide 'Any' 'Private' @('LocalSubnet')) { throw 'this subnet' }
+if (Test-FolderWide 'Spooler' 'Any' @('Any')) { throw 'another service' }
+'Rule cases passed.'

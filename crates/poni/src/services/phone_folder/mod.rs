@@ -11,7 +11,7 @@ use crate::icons::Icon;
 use crate::state::AppState;
 use admin::Receipt;
 use poni_core::geom::palette;
-use poni_core::phone_folder::{allowed, change, Folder, Operation, State, PRIVATE, RECOVER};
+use poni_core::phone_folder::{allowed, change, only_a_receipt, Folder, Operation, State, PRIVATE, RECOVER};
 use std::path::{Path, PathBuf};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
 use windows::Win32::UI::Shell::FOLDERID_Profile;
@@ -246,7 +246,19 @@ fn perform(action: &Action, mut folder: Folder, hwnd: SendHwnd) -> Result<Model,
             m.folder.path = selected;
         }
     }
-    let exists = path.try_exists().map_err(|_| UNREADABLE)?;
+    let mut exists = path.try_exists().map_err(|_| UNREADABLE)?;
+    let journal = admin::journal();
+    // Nothing on the machine: an unfinished setup, or one being cleaned up,
+    // is only a receipt here.
+    let pending = exists && Receipt::load().is_none_or(|r| r.pending);
+    let look = matches!(action, Action::Load | Action::Refresh | Action::Remove);
+    if look && only_a_receipt(journal, exists, pending, *action == Action::Remove) {
+        crate::services::secret::delete(&path).map_err(|_| "Could not forget the unfinished setup.")?;
+        exists = false;
+        if *action != Action::Refresh {
+            return Ok(m);
+        }
+    }
     let machine = admin::recovery();
     if !exists && machine.is_none() && *action != Action::Enable {
         return match action {

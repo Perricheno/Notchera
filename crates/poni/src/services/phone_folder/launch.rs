@@ -25,7 +25,7 @@ use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::System::Threading::{GetCurrentProcess, CREATE_NO_WINDOW};
 
 pub const HELPER: &str = "--phone-folder";
-const PROGRAM: &str = concat!(include_str!("plan.ps1"), "\n", include_str!("admin.ps1"));
+const PROGRAM: &str = concat!(include_str!("plan.ps1"), "\n", include_str!("common.ps1"), "\n", include_str!("admin.ps1"));
 
 fn valid_id(id: &str) -> bool {
     id.len() == 26 && id.bytes().all(|c| c.is_ascii_uppercase() || (b'2'..=b'7').contains(&c))
@@ -159,10 +159,97 @@ fn pin_paths<'a>(image: &Path, parents: impl Iterator<Item = &'a Path>) -> Optio
 // protected DACL and Administrators owner are applied by CreateDirectoryW
 // itself. The parent is system-owned. An existing name is always an error.
 const ACL: windows::core::PCWSTR = w!("O:BAG:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)");
-struct Scratch(PathBuf);
+const SCRATCH: &str = "Notchera-PhoneFolder-";
+
+/// The protected folder, held so that another run's sweep leaves it alone.
+struct Scratch(PathBuf, Option<File>);
+
+fn hold(path: &Path, access: u32, share: u32) -> std::io::Result<File> {
+    OpenOptions::new()
+        .access_mode(access)
+        .share_mode(share)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0 | FILE_FLAG_BACKUP_SEMANTICS.0)
+        .open(path)
+}
+
+/// Exactly a name `Scratch::create` makes.
+fn scratch_name(name: &str) -> bool {
+    name.strip_prefix(SCRATCH).is_some_and(valid_id)
+}
+
+/// Whether the folder's owner is the Administrators group, as `ACL` makes it.
+fn owned_by_administrators(path: &Path) -> bool {
+    use windows::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+    use windows::Win32::Security::{IsWellKnownSid, WinBuiltinAdministratorsSid, OWNER_SECURITY_INFORMATION, PSID};
+    let wide = HSTRING::from(path.as_os_str());
+    let (mut owner, mut descriptor) = (PSID::default(), PSECURITY_DESCRIPTOR::default());
+    unsafe {
+        let got = GetNamedSecurityInfoW(&wide, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, Some(&mut owner), None, None, None, &mut descriptor);
+        if got.is_err() {
+            return false;
+        }
+        let is = IsWellKnownSid(owner, WinBuiltinAdministratorsSid).as_bool();
+        let _ = LocalFree(HLOCAL(descriptor.0));
+        is
+    }
+}
+
+/// Remove scratch folders earlier runs left in `root`: our exact names, real
+/// folders (not links) that `ours` accepts and that nobody holds.
+fn sweep(root: &Path, ours: impl Fn(&Path) -> bool) {
+    let Ok(entries) = std::fs::read_dir(root) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !entry.file_name().to_str().is_some_and(scratch_name) {
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 || !ours(&path) {
+            continue;
+        }
+        // DELETE, sharing everything: refused while a run holds it.
+        if hold(&path, 0x0001_0000, 7).is_ok() {
+            remove(&path);
+        }
+    }
+}
+
+/// A scanner or the compiler may still be closing a file: wait a little, and
+/// take the read-only mark off whatever has it. Links are removed, not followed.
+fn remove(path: &Path) {
+    fn writable(dir: &Path) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+                continue;
+            }
+            if meta.is_dir() {
+                writable(&entry.path());
+            }
+            let mut permissions = meta.permissions();
+            if permissions.readonly() {
+                #[allow(clippy::permissions_set_readonly_false)]
+                permissions.set_readonly(false);
+                let _ = std::fs::set_permissions(entry.path(), permissions);
+            }
+        }
+    }
+    for delay in [0, 50, 150, 500, 1000, 2000] {
+        if delay > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+            writable(path);
+        }
+        match std::fs::remove_dir_all(path) {
+            Ok(()) => return,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(_) => {}
+        }
+    }
+}
+
 impl Scratch {
     fn create(system: &Path) -> Option<Self> {
-        let path = system.join(format!("Notchera-PhoneFolder-{}", admin::random()?));
+        let path = system.join(format!("{SCRATCH}{}", admin::random()?));
         let wide = HSTRING::from(path.as_os_str());
         let mut descriptor = PSECURITY_DESCRIPTOR::default();
         unsafe {
@@ -176,27 +263,19 @@ impl Scratch {
             let _ = LocalFree(HLOCAL(descriptor.0));
             result.ok()?;
         }
-        Some(Self(path))
+        // Listing access: sharing is only checked for real access.
+        let held = hold(&path, 0x0001, 3).ok();
+        Some(Self(path, held))
     }
 }
 impl Drop for Scratch {
     fn drop(&mut self) {
         // Only our freshly created, protected directory can reach here.
-        // Also runs on spawn failure. A scanner can still be closing a
-        // compiler output when the child exits. Retry briefly, never poll.
-        for delay in [0, 50, 150] {
-            if delay > 0 {
-                std::thread::sleep(std::time::Duration::from_millis(delay));
-            }
-            match std::fs::remove_dir_all(&self.0) {
-                Ok(()) => break,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
-                Err(_) => {}
-            }
-        }
+        // Also runs on spawn failure.
+        self.1 = None;
+        remove(&self.0);
     }
 }
-
 fn powershell(system: &Path, scratch: &Path, receipt: &Path, body: &str) -> Option<Command> {
     let win = system.parent()?;
     let drive = win.components().next()?.as_os_str();
@@ -234,6 +313,7 @@ pub fn helper(args: &[String]) -> i32 {
     fn run(args: &[String]) -> Option<i32> {
         let body = script(args)?;
         let system = system_dir()?;
+        sweep(&system, owned_by_administrators);
         let scratch = Scratch::create(&system)?;
         let mut child = powershell(&system, &scratch.0, &admin::path()?, &body)?.spawn().ok()?;
         // Wait for PowerShell and its synchronous compiler before cleanup.
@@ -294,6 +374,82 @@ mod tests {
             let mut args: Vec<_> = s.split_whitespace().map(str::to_owned).collect();
             args.insert(1, ID.into());
             assert!(script(&args).is_none());
+        }
+    }
+
+    #[test]
+    fn only_our_old_scratch_folders_are_swept() {
+        assert!(scratch_name(&format!("{SCRATCH}{ID}")));
+        for bad in ["Notchera-PhoneFolder-", "Notchera-PhoneFolder-abc", "Notchera-PhoneFolder-ABCDEFGHIJKLMNOPQRSTUVWXY1", "drivers"] {
+            assert!(!scratch_name(bad), "{bad}");
+        }
+        let root = std::env::temp_dir().join(format!("notchera-sweep-{}", std::process::id()));
+        let old = root.join(format!("{SCRATCH}{ID}"));
+        let held = root.join(format!("{SCRATCH}{}", "B".repeat(26)));
+        let other = root.join("Notchera-PhoneFolder-mine");
+        for dir in [&old, &held, &other] {
+            std::fs::create_dir_all(dir.join("deeper")).unwrap();
+        }
+        let file = old.join("deeper").join("kept open once");
+        std::fs::write(&file, b"x").unwrap();
+        let mut permissions = std::fs::metadata(&file).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&file, permissions).unwrap();
+        // A folder of this user's is not one Administrators made.
+        sweep(&root, owned_by_administrators);
+        assert!(old.exists());
+        let running = hold(&held, 0x0001, 3).unwrap();
+        sweep(&root, |_| true);
+        assert!(!old.exists(), "swept");
+        assert!(held.join("deeper").exists(), "a running one stays whole");
+        assert!(other.exists(), "not our name");
+        drop(running);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The real questions, on this PC, without elevation and with a program
+    /// that can change nothing: a script that doesn't work here shows.
+    #[test]
+    fn the_checks_run_here_unelevated() {
+        const CHECK: &str = concat!(include_str!("plan.ps1"), "\n", include_str!("common.ps1"), "\n", include_str!("check.ps1"));
+        for verb in ["New-", "Set-", "Remove-", "Enable-", "Disable-", "Rename-", "Clear-", "Copy-", "Move-"] {
+            for noun in ["Local", "Smb", "Net", "Item", "Content"] {
+                assert!(!CHECK.contains(&format!("{verb}{noun}")), "{verb}{noun}");
+            }
+        }
+        for call in ["CreateSubKey", "DeleteSubKey", "DeleteValue", "SetValue", "SetAccessControl", "LsaAdd", "LsaRemove", "::Delete", "::Write", "CreateDirectory"] {
+            assert!(!CHECK.contains(call), "{call}");
+        }
+        // The elevated program is the same questions plus the changes.
+        assert!(PROGRAM.contains(include_str!("common.ps1")));
+
+        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+        let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let lan = super::super::watch::lan().ok().flatten();
+        if com.is_ok() {
+            unsafe { CoUninitialize() }
+        }        let (index, ip) = lan.map_or((0, std::net::Ipv4Addr::UNSPECIFIED), |l| (l.index, l.ip));
+        let script = format!("$op='Check';$id='{ID}';$lanIndex=[uint32]{index};$lanIP='{ip}';\n{CHECK}");
+        assert!(script.encode_utf16().count() < 30000);
+        let system = system_dir().unwrap();
+        // Inside the build output, which is inside the profile on a dev PC.
+        let work = std::env::current_exe().unwrap().parent().unwrap().join(format!("phone-check-{}", std::process::id()));
+        std::fs::create_dir_all(&work).unwrap();
+        let out = powershell(&system, &work, Path::new("no receipt"), &script)
+            .unwrap()
+            .env("NOTCHERA_FOLDER", &work)
+            .stdout(Stdio::piped())
+            .output()
+            .expect("Windows PowerShell");
+        let _ = std::fs::remove_dir_all(&work);
+        let said = String::from_utf8_lossy(&out.stdout);
+        println!("{said}");
+        for stage in ["modules", "types", "network", "server", "collision", "isolation", "folder"] {
+            let line = said.lines().find(|l| l.split(' ').nth(1) == Some(stage)).unwrap_or_else(|| panic!("no answer for {stage}:\n{said}"));
+            assert!(line.starts_with("ok ") || line.starts_with("refused "), "{line}");
+        }
+        for stage in ["modules", "types"] {
+            assert!(said.lines().any(|l| l == format!("ok {stage}")), "{said}");
         }
     }
 

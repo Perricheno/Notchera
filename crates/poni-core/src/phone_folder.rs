@@ -36,12 +36,29 @@ pub fn select_lan(adapters: &[Adapter]) -> Option<Endpoint> {
     lan.private.then_some(lan.endpoint)
 }
 
-#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Folder {
     pub path: String,
     pub write: bool,
     pub unencrypted: bool,
+}
+
+/// The iPhone can put files in unless the owner says otherwise (it can't be
+/// changed while sharing is on).
+impl Default for Folder {
+    fn default() -> Self {
+        Folder { path: String::new(), write: true, unencrypted: false }
+    }
+}
+
+/// Whether what is left of a setup is only this user's receipt, to be
+/// forgotten without asking for administrator approval. The machine journal
+/// is written before anything else and deleted last: without it nothing was
+/// created. `cleaning`: Clean up was chosen (otherwise only an unfinished
+/// setup, `pending`, is let go).
+pub fn only_a_receipt(journal: bool, receipt: bool, pending: bool, cleaning: bool) -> bool {
+    !journal && receipt && (cleaning || pending)
 }
 
 /// Only ordinary names below the owner's local data folders. The helper
@@ -214,6 +231,25 @@ mod tests {
         }
         assert!(allowed(root, r"c:\users\sam\Notchera"));
         assert!(allowed(root, r"C:\Users\Sam\Documents\Trip photos\夏"));
+    }
+
+    #[test]
+    fn the_iphone_can_write_unless_told_not_to() {
+        assert!(Folder::default().write);
+    }
+
+    #[test]
+    fn a_setup_that_made_nothing_is_only_forgotten() {
+        // Interrupted before the journal: forgotten on its own.
+        assert!(only_a_receipt(false, true, true, false));
+        assert!(only_a_receipt(false, true, true, true));
+        // Clean up, whatever the receipt says.
+        assert!(only_a_receipt(false, true, false, true));
+        // Anything on the machine goes through the administrator.
+        assert!(!only_a_receipt(true, true, true, true));
+        assert!(!only_a_receipt(true, true, true, false));
+        assert!(!only_a_receipt(false, false, false, true));
+        assert!(!only_a_receipt(false, true, false, false));
     }
 
     #[derive(Default)]

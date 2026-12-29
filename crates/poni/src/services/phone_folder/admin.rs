@@ -55,6 +55,42 @@ pub(super) fn installed() -> bool {
     field(w!("Id")).is_some()
 }
 
+/// Whether the machine journal is there at all. One that can't be told is.
+pub(super) fn journal() -> bool {
+    use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+    use windows::Win32::System::Registry::{RegCloseKey, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_WOW64_64KEY};
+    let mut key = HKEY::default();
+    let opened = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, w!(r"SOFTWARE\Notchera.PhoneFolder"), 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &mut key) };
+    if opened.is_ok() {
+        unsafe {
+            let _ = RegCloseKey(key);
+        }
+    }
+    opened != ERROR_FILE_NOT_FOUND
+}
+
+/// What the helper's exit code means (admin.ps1 gives each stage its own).
+/// `journal`: whether the machine journal is there afterwards; without it
+/// nothing was created, whatever went wrong.
+pub(super) fn outcome(op: Operation, code: u32, journal: bool) -> Outcome {
+    let why = match code {
+        0 => return Outcome::Success,
+        10 => PRIVATE,
+        11 => "Requires Windows SMB2/3 with SMB1 off and guest mapping disabled.",
+        12 => "Other shares or firewall settings prevent private sharing.",
+        13 => "Choose a local NTFS folder without links or protected paths.",
+        14 => "A share, account or setup already exists. Nothing replaced.",
+        15 => "Windows refused setup. All changes rolled back.",
+        16 => "Approve with this Windows account. Check the protected settings.",
+        20 => "Failed loading Windows modules. Nothing was changed.",
+        21 => "Another setup is still running. Nothing was changed.",
+        22 => "Failed preparing the helper. Nothing was changed.",
+        _ if op == Operation::Enable && !journal => "Setup could not start. Nothing was changed.",
+        _ => return Outcome::Incomplete,
+    };
+    Outcome::Refused(why)
+}
+
 pub(super) fn recovery() -> Option<Receipt> {
     if field(w!("Owner"))? != super::super::frames::account_sid_string()? {
         return None;
@@ -161,17 +197,23 @@ impl Admin for Windows {
                 let _ = GetExitCodeProcess(info.hProcess, &mut code);
             }
             let _ = CloseHandle(info.hProcess);
-            match code {
-                0 => Outcome::Success,
-                10 => Outcome::Refused(PRIVATE),
-                11 => Outcome::Refused("Requires Windows SMB2/3 with SMB1 off and guest mapping disabled."),
-                12 => Outcome::Refused("Other shares or firewall settings prevent private sharing."),
-                13 => Outcome::Refused("Choose a local NTFS folder without links or protected paths."),
-                14 => Outcome::Refused("A share, account or setup already exists. Nothing replaced."),
-                15 => Outcome::Refused("Windows refused setup. All changes rolled back."),
-                16 => Outcome::Refused("Approve with this Windows account. Check the protected settings."),
-                _ => Outcome::Incomplete,
-            }
+            outcome(op, code, journal())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_that_changed_nothing_needs_no_clean_up() {
+        for code in [1, 9, 10, 11, 12, 13, 14, 15, 16, 20, 21, 22, 0xC000_0005] {
+            assert!(matches!(outcome(Operation::Enable, code, false), Outcome::Refused(_)), "{code}");
+        }
+        // With a journal there, an unexplained end may have left something.
+        assert!(matches!(outcome(Operation::Enable, 1, true), Outcome::Incomplete));
+        assert!(matches!(outcome(Operation::Remove, 1, false), Outcome::Incomplete));
+        assert!(matches!(outcome(Operation::Enable, 0, true), Outcome::Success));
     }
 }
