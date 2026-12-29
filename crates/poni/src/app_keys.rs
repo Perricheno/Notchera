@@ -11,7 +11,7 @@ const HOTKEY_NEXT: i32 = 4;
 impl App {
     /// The terminal has the keyboard.
     fn term_focused(&self) -> bool {
-        self.input.focused == Some(wid(pages::terminal::VIEW_ID))
+        terminal_keys(self.expanded, self.st.page, self.input.focused == Some(wid(pages::terminal::VIEW_ID)))
     }
 
     /// A UTF-16 unit of `WM_CHAR` as a character, once it has both halves.
@@ -118,6 +118,11 @@ impl App {
     /// screen time follow what the island shows and whether anyone is there.
     /// Only comparisons, unless something changed.
     pub(super) fn after_message(&mut self) {
+        // Some things change the page by themselves (a transfer, a notice):
+        // a terminal no longer on screen lets go of the keyboard.
+        if self.input.focused == Some(wid(pages::terminal::VIEW_ID)) && !self.term_focused() {
+            self.blur_text();
+        }
         let wanted = self.arrows_wanted();
         self.set_arrows(wanted);
         if self.selftest.is_some() {
@@ -150,5 +155,23 @@ impl App {
         services::terminal::shutdown();
         services::screentime::stop();
         services::cliphistory::stop();
+    }
+}
+
+/// Keys go to the shell only while its page is what the island shows.
+fn terminal_keys(expanded: bool, page: PageKind, focused: bool) -> bool {
+    focused && expanded && page == PageKind::Terminal
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_terminal_off_screen_gets_no_keys() {
+        assert!(terminal_keys(true, PageKind::Terminal, true));
+        assert!(!terminal_keys(true, PageKind::Shelf, true), "a transfer switched the page");
+        assert!(!terminal_keys(false, PageKind::Terminal, true), "the island closed");
+        assert!(!terminal_keys(true, PageKind::Terminal, false));
     }
 }

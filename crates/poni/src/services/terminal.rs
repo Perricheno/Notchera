@@ -11,7 +11,7 @@
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -40,6 +40,11 @@ const SCROLLBACK: usize = 3000;
 const RESIZE_SETTLE_S: f64 = 0.15;
 /// Largest paste.
 const MAX_PASTE: usize = 256 * 1024;
+/// Input waiting for a program that isn't reading it: no more than this.
+const MAX_QUEUED: usize = 1024 * 1024;
+/// How long a paste that would run lines waits to be pressed again, and how
+/// long "input was dropped" shows.
+const ASK_S: f64 = 4.0;
 
 // ---------------------------------------------------------------- key encoding
 
@@ -230,6 +235,16 @@ struct Shared {
     parser: Mutex<vt100::Parser>,
     /// The shell's exit code, -1 while it runs.
     exit: AtomicI64,
+    /// Bytes handed to the writer and not yet written.
+    queued: AtomicUsize,
+}
+
+/// Hand `bytes` to the writer without waiting. False, and nothing sent, when
+/// too much is already waiting.
+fn enqueue(queued: &AtomicUsize, input: &Sender<Vec<u8>>, bytes: Vec<u8>) -> bool {
+    let n = bytes.len();
+    let room = queued.fetch_update(Ordering::AcqRel, Ordering::Acquire, |q| q.checked_add(n).filter(|&all| all <= MAX_QUEUED));
+    room.is_ok() && input.send(bytes).is_ok()
 }
 
 impl Shared {
@@ -255,6 +270,8 @@ struct Session {
     console: HPCON,
     job: Owned,
     size: (u16, u16),
+    /// Nothing typed or pasted since it started: surely at its prompt.
+    untouched: bool,
 }
 
 impl Session {
@@ -281,21 +298,21 @@ impl Session {
 
             // Reading before the process starts, so closing the console never
             // blocks on unread output.
-            let shared = Arc::new(Shared { parser: Mutex::new(vt100::Parser::new(rows, cols, SCROLLBACK)), exit: AtomicI64::new(-1) });
+            let shared = Arc::new(Shared { parser: Mutex::new(vt100::Parser::new(rows, cols, SCROLLBACK)), exit: AtomicI64::new(-1), queued: AtomicUsize::new(0) });
             let (tx, rx) = channel::<Vec<u8>>();
             read_thread(out_read, shared.clone(), tx.clone());
-            write_thread(in_write, rx);
+            write_thread(in_write, rx, shared.clone());
 
             // From here `session`'s drop closes the console and the job.
-            let session = Session { shared, input: tx, console, job, size: (rows, cols) };
+            let session = Session { shared, input: tx, console, job, size: (rows, cols), untouched: true };
             let process = start_process(console, command_line, dir, session.job.0)?;
             wait_thread(process, session.shared.clone());
             Ok(session)
         }
     }
 
-    fn send(&self, bytes: Vec<u8>) {
-        let _ = self.input.send(bytes);
+    fn send(&self, bytes: Vec<u8>) -> bool {
+        enqueue(&self.shared.queued, &self.input, bytes)
     }
 
     fn resize(&mut self, rows: u16, cols: u16) {
@@ -338,14 +355,14 @@ fn read_thread(output: Owned, shared: Arc<Shared>, replies: Sender<Vec<u8>>) {
                 break;
             }
             feed(&mut shared.parser(), &mut scanner, &buf[..n as usize], |r| {
-                let _ = replies.send(r);
+                enqueue(&shared.queued, &replies, r);
             });
             crate::events::wake_ui();
         }
     });
 }
 
-fn write_thread(input: Owned, rx: Receiver<Vec<u8>>) {
+fn write_thread(input: Owned, rx: Receiver<Vec<u8>>, shared: Arc<Shared>) {
     std::thread::spawn(move || {
         let input = input;
         // Ends when the session and the reader let go of their senders.
@@ -358,6 +375,7 @@ fn write_thread(input: Owned, rx: Receiver<Vec<u8>>) {
                 }
                 rest = &rest[n as usize..];
             }
+            shared.queued.fetch_sub(bytes.len(), Ordering::AcqRel);
         }
     });
 }
@@ -540,6 +558,10 @@ thread_local! {
     /// The grid the page last drew: (rows, cols).
     static SIZE: Cell<(u16, u16)> = const { Cell::new((24, 100)) };
     static CLIP_WINDOW: Cell<isize> = const { Cell::new(0) };
+    /// A paste waiting to be asked for again, and until when.
+    static ASKING: RefCell<Option<(String, f64)>> = const { RefCell::new(None) };
+    /// Input was dropped: said until then.
+    static DROPPED: Cell<f64> = const { Cell::new(0.0) };
 }
 
 fn with_session<R>(f: impl FnOnce(&mut Session) -> R) -> Option<R> {
@@ -675,15 +697,46 @@ pub fn paste() {
         text.truncate(cut);
     }
     let bracketed = with_screen(|s| s.bracketed_paste()).unwrap_or(false);
-    type_bytes(encode_paste(&text, bracketed));
+    let send = ASKING.with(|a| paste_now(&text, bracketed, &mut a.borrow_mut(), crate::clock::mono()));
+    if send {
+        type_bytes(encode_paste(&text, bracketed));
+    } else {
+        crate::events::wake_ui();
+    }
+}
+
+/// Without bracketed paste every line break is Enter, so text with one runs as
+/// it lands: it goes only when the same paste is asked for a second time.
+fn paste_now(text: &str, bracketed: bool, asking: &mut Option<(String, f64)>, now: f64) -> bool {
+    let runs = !bracketed && text.contains(['\n', '\r']);
+    let again = asking.as_ref().is_some_and(|(t, until)| t == text && now < *until);
+    *asking = (runs && !again).then(|| (text.to_string(), now + ASK_S));
+    !runs || again
+}
+
+/// What to say under the screen about input, and until when.
+pub fn input_note(now: f64) -> Option<(String, f64)> {
+    let asking = ASKING.with(|a| {
+        a.borrow().as_ref().filter(|(_, until)| now < *until).map(|(t, until)| {
+            let lines = t.trim_end().lines().count().max(1);
+            let what = if lines == 1 { "1 line runs".to_string() } else { format!("{lines} lines run") };
+            (format!("{what} as soon as pasted  \u{b7}  Paste again to go on"), *until)
+        })
+    });
+    let dropped = DROPPED.get();
+    asking.or_else(|| (now < dropped).then(|| ("The program isn't reading: input was dropped".to_string(), dropped)))
 }
 
 /// Send input as if typed: the view returns to the newest line.
 pub fn type_bytes(bytes: Vec<u8>) {
     SELECTION.set(None);
+    ASKING.set(None);
     with_session(|s| {
         s.shared.parser().screen_mut().set_scrollback(0);
-        s.send(bytes);
+        s.untouched = false;
+        if !s.send(bytes) {
+            DROPPED.set(crate::clock::mono() + ASK_S);
+        }
     });
     crate::events::wake_ui();
 }
@@ -696,16 +749,39 @@ pub fn tap(vk: u16, ctrl: bool) {
     }
 }
 
-/// Type `claude` and Enter. `Err` says why not.
-pub fn run_claude() -> Result<(), &'static str> {
-    let cmd = claude_command().ok_or("Claude Code (claude) wasn't found on PATH or in .local\\bin")?;
-    if exit_code().is_some() {
-        restart();
-    }
-    type_bytes(format!("{cmd}\r").into_bytes());
-    Ok(())
+/// What the Claude button does about the shell there is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Claude {
+    /// At its prompt for sure: type there.
+    Type,
+    /// A new shell first.
+    Fresh,
+    /// It may be running something: ending it takes a second click.
+    Ask,
 }
 
+fn claude_plan(running: bool, untouched: bool, confirmed: bool) -> Claude {
+    match (running, untouched, confirmed) {
+        (true, true, _) => Claude::Type,
+        (true, false, false) => Claude::Ask,
+        _ => Claude::Fresh,
+    }
+}
+
+/// Type `claude` and Enter, only ever at a prompt: in an untouched shell, or
+/// else in a new one. `Ok(false)`: it needs `confirmed` to end the shell that
+/// is there. `Err` says why not.
+pub fn run_claude(confirmed: bool) -> Result<bool, &'static str> {
+    let cmd = claude_command().ok_or("Claude Code (claude) wasn't found on PATH or in .local\\bin")?;
+    let untouched = with_session(|s| s.untouched).unwrap_or(false);
+    match claude_plan(exit_code().is_none() && error().is_none(), untouched, confirmed) {
+        Claude::Ask => return Ok(false),
+        Claude::Fresh => restart(),
+        Claude::Type => {}
+    }
+    type_bytes(format!("{cmd}\r").into_bytes());
+    Ok(true)
+}
 /// Lines scrolled back (positive `lines` goes further back).
 fn scroll_history(lines: i32) {
     SELECTION.set(None);
@@ -839,6 +915,35 @@ mod tests {
     fn paste_keeps_lines_and_brackets() {
         assert_eq!(encode_paste("a\r\nb\nc", false), b"a\rb\rc");
         assert_eq!(encode_paste("x\x1b[201~y", true), b"\x1b[200~x[201~y\x1b[201~");
+    }
+
+    #[test]
+    fn a_paste_that_would_run_lines_is_asked_about_first() {
+        let mut asking = None;
+        assert!(paste_now("ls", false, &mut asking, 0.0));
+        assert!(paste_now("a\nb", true, &mut asking, 0.0), "the program takes it as a block");
+        assert!(!paste_now("rm x\n", false, &mut asking, 0.0), "a trailing newline runs it");
+        assert!(!paste_now("other\nthing", false, &mut asking, 1.0), "not what was asked about");
+        assert!(paste_now("other\nthing", false, &mut asking, 2.0));
+        assert!(asking.is_none() && !paste_now("other\nthing", false, &mut asking, 3.0), "once per yes");
+        assert!(!paste_now("other\nthing", false, &mut asking, 60.0), "the yes came too late");
+    }
+
+    #[test]
+    fn claude_only_goes_to_a_prompt() {
+        assert_eq!(claude_plan(true, true, false), Claude::Type);
+        assert_eq!(claude_plan(true, false, false), Claude::Ask, "it may be in an editor or a remote shell");
+        assert_eq!(claude_plan(true, false, true), Claude::Fresh);
+        assert_eq!(claude_plan(false, false, false), Claude::Fresh);
+    }
+
+    #[test]
+    fn input_nobody_reads_stops_piling_up() {
+        let (tx, rx) = channel::<Vec<u8>>();
+        let queued = AtomicUsize::new(0);
+        let taken = (0..100).filter(|_| enqueue(&queued, &tx, vec![0; MAX_PASTE])).count();
+        assert_eq!(taken, MAX_QUEUED / MAX_PASTE);
+        assert_eq!(rx.try_iter().map(|b| b.len()).sum::<usize>(), MAX_QUEUED);
     }
 
     #[test]

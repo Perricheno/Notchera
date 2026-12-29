@@ -40,6 +40,8 @@ thread_local! {
     static NOTE: Cell<Option<(&'static str, f64)>> = const { Cell::new(None) };
     /// "New" was clicked once: waiting for the second click until then.
     static CONFIRM: Cell<Option<f64>> = const { Cell::new(None) };
+    /// "Claude" asked to end a shell: waiting for the second click until then.
+    static CLAUDE: Cell<Option<f64>> = const { Cell::new(None) };
     /// Wheel travel not yet worth a notch.
     static WHEEL: Cell<f32> = const { Cell::new(0.0) };
 }
@@ -49,7 +51,7 @@ pub fn height(_st: &AppState) -> f32 {
 }
 
 pub fn next_wake(st: &AppState) -> Option<f64> {
-    [term::resize_due(), NOTE.get().map(|n| n.1), CONFIRM.get()].into_iter().flatten().map(|t| t.max(st.now)).reduce(f64::min)
+    [term::resize_due(), NOTE.get().map(|n| n.1), CONFIRM.get(), CLAUDE.get(), term::input_note(st.now).map(|n| n.1)].into_iter().flatten().map(|t| t.max(st.now)).reduce(f64::min)
 }
 
 // ---------------------------------------------------------------- colours
@@ -287,6 +289,9 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
     if CONFIRM.get().is_some_and(|t| now >= t) {
         CONFIRM.set(None);
     }
+    if CLAUDE.get().is_some_and(|t| now >= t) {
+        CLAUDE.set(None);
+    }
     let (view, bar) = area.split_top((area.h - PILL_REGULAR - BAR_GAP).max(0.0));
     let bar = Rect::new(bar.x, bar.bottom() - PILL_REGULAR, bar.w, PILL_REGULAR);
 
@@ -343,7 +348,9 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, area: Rect) {
         c.unclip();
     });
     // A line over the bottom of the screen: what happened, or where we are.
-    let message = if let Some(e) = term::error() {
+    let message = if let Some((note, _)) = term::input_note(now) {
+        Some(note)
+    } else if let Some(e) = term::error() {
         Some(format!("{e}  ·  Enter or Restart tries again"))
     } else if let Some(code) = exit {
         Some(format!("The shell ended (code {code})  ·  Enter or Restart starts a new one"))
@@ -378,10 +385,15 @@ fn draw_bar(ui: &mut Ui, bar: Rect, ended: bool) {
     let now = ui.now;
     let mut used = false;
     let mut x = bar.x;
-    if button(ui, bar, &mut x, "terminal.claude", "Claude", PillStyle::Primary(palette::ORANGE)) {
+    let asked = CLAUDE.get().is_some();
+    let (label, look) = if asked { ("End shell for Claude?", PillStyle::Primary(palette::RED)) } else { ("Claude", PillStyle::Primary(palette::ORANGE)) };
+    if button(ui, bar, &mut x, "terminal.claude", label, look) {
         used = true;
-        if let Err(why) = term::run_claude() {
-            NOTE.set(Some((why, now + NOTE_S)));
+        CLAUDE.set(None);
+        match term::run_claude(asked) {
+            Ok(true) => {}
+            Ok(false) => CLAUDE.set(Some(now + CONFIRM_S)),
+            Err(why) => NOTE.set(Some((why, now + NOTE_S))),
         }
     }
     let confirming = CONFIRM.get().is_some();
